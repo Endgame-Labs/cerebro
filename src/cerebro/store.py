@@ -28,13 +28,13 @@ of the block goes to its constructor as a keyword argument, or to its `from_sett
 `root`, if it overrides that, as the SQLite store's does when it is named so:
 
     store:
-      class: example_stores:PostgresStore
-      dsn: postgresql://localhost/cerebro
+      class: cerebro.store:SQLiteStore
+      path: .cerebro/cerebro.sqlite
 
-Such a class subclasses `Store` and passes the `Store` suite. The SQLite store stamps its file with a schema
-version, and refuses a file of another version, which it never upgrades. Each write is one short transaction under the
-file's write lock. One that cannot take the lock in time raises `StoreBusy`, and one the file or its disk refuses
-raises `StoreUnwritable`.
+Such a class subclasses `Store`, implements the contract its methods list, and passes the `Store` suite, as
+docs/stores.md says. The SQLite store stamps its file with a schema version, and refuses a file of another version,
+which it never upgrades. Each write is one short transaction under the file's write lock. One that cannot take the lock
+in time raises `StoreBusy`, and one the file or its disk refuses raises `StoreUnwritable`.
 """
 
 from __future__ import annotations
@@ -323,32 +323,8 @@ class Store:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    # -- what the engine asks of a store beside its data
-    @classmethod
-    def exists(cls, root: Path, **options: Any) -> bool:
-        """Whether the store a workspace's settings name exists yet, found without making it: a trust check reads a
-        workspace whose store does not exist as no workspace yet. `options` are as `from_settings` takes them. A store
-        that cannot tell without opening says True."""
-        return True
-
-    def brief_wait(self, seconds: float = OPEN_WAIT) -> AbstractContextManager[None]:
-        """A block whose writes wait at most `seconds` for another process's write, then raise `StoreBusy`, for a
-        write a read makes only to keep a cache, such as the search index, and can go on without. The bound is this
-        thread's alone: another thread's writes on this store, such as the request log's when `writer` gives this
-        store itself, keep their own. A store whose writes never wait behind another process's leaves them as they
-        are."""
-        return nullcontext()
-
-    def writer(self) -> Store:
-        """A store on the same data for a thread of its own to write on, as the request log does after the answer,
-        so its wait for another process never holds this store's readers. This store itself, unless a write holds
-        its reads, as a SQLite connection's does. One that is not this store is closed by whoever asked for it."""
-        return self
-
-    def search_index(self) -> Index:
-        """The index `matching` ranks articles with, which `sync` keeps up with the store. A store with no index of
-        its own gives one in memory, built again at each start."""
-        return SQLiteIndex()
+    # == The contract a store implements, in two groups.
+    # Required: every data method from `create` to `changed_since`, then `migrate_layout`, `backup` and `restore`.
 
     # -- articles
     def create(self, identity: Identity) -> None:
@@ -550,24 +526,42 @@ class Store:
 
     # -- moving the store forward, and backing it up first
     def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
-        """A line for each step of the store's own layout, its tables, columns and indexes, that this Cerebro needs,
-        in order, each taken unless `dry_run`: none when the layout is this Cerebro's. A release that changes a
-        store's layout ships its steps here, and Cerebro runs on no store that has steps left."""
+        """Bring the store's own tables and indexes to this Cerebro's layout, unless `dry_run`, and give a line for each
+        step, none when it is current. Cerebro runs on no store that gives a step. A store with no layout gives none."""
         return []
 
     def backup(self, label: str) -> str:
-        """Copy the whole store as it stands under `label`, letters, digits, dots and dashes, and give the reference
-        `restore` takes back. A store keeps its copy where it likes, a database store inside itself."""
+        """Copy the whole store under `label`, letters, digits, dots and dashes, wherever the store likes, and give the
+        reference `restore` takes. `cerebro upgrade` refuses a store without it."""
         raise NotImplementedError(f"the store class {type(self).__name__} cannot back itself up, so cerebro upgrade "
                                   "changed nothing: give it backup and restore")
 
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
-        """Put the store back whole as `backup` copied it under `reference`, its layout too, in place of everything it
-        holds now. `check` runs first, under the same hold on the store, so nothing is written between it and the
-        restore: it refuses the restore by raising, and may put back what lives beside the store meanwhile. A
-        restore that worked consumes its backup: the copy is gone."""
+        """In one write that holds off every other writer, run `check`, which refuses by raising, then put the whole
+        store back as `backup` copied it under `reference`. A restore that worked removes that copy."""
         raise NotImplementedError(f"the store class {type(self).__name__} cannot restore a backup")
 
+    # With a working default, which a store overrides when it can do better.
+    @classmethod
+    def exists(cls, root: Path, **options: Any) -> bool:
+        """Whether the store `from_settings` would open with `options` exists yet, found without making it. The
+        default says True, so a trust check opens the store to read the workspace's id."""
+        return True
+
+    def brief_wait(self, seconds: float = OPEN_WAIT) -> AbstractContextManager[None]:
+        """A block in which this thread's writes wait at most `seconds` for another process's, then raise `StoreBusy`.
+        The default leaves writes as they are."""
+        return nullcontext()
+
+    def writer(self) -> Store:
+        """A store on the same data for a background thread's writes, so they never hold this store's readers. The
+        default gives this store. One that is not this store is closed by whoever asked for it."""
+        return self
+
+    def search_index(self) -> Index:
+        """The index `matching` ranks articles with, which `sync` keeps up with the store. The default is one in
+        memory, built again at each start: give a durable `DurableIndex` to keep it."""
+        return SQLiteIndex()
 
 def update_state(store: Store, key: str, change: Callable[[Any], Any]) -> Any:
     """Change the value kept under `key` as one write: `change` is handed the value as it stands, read inside the
