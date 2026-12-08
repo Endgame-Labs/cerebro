@@ -4,6 +4,8 @@ another process holds it."""
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from cerebro.fakes import FakeExtraction, FakeSecrets
 from cerebro.project import load
 from cerebro.runner import _holder
 from cerebro.store import DEFAULT_PATH, SCHEMA_VERSION, SchemaError, SQLiteStore, release
+from cerebro.trust import trust
 from cerebro.upgrade import UpgradeError
 
 
@@ -36,28 +39,6 @@ def _dump(root: Path) -> list[str]:
 
 def _opens(root: Path) -> None:
     Cerebro(root, extraction=FakeExtraction(), secrets=FakeSecrets()).close()
-
-
-def test_an_upgrade_moves_the_store_forward_after_a_backup_and_undo_puts_it_back(tmp_path: Path) -> None:
-    root = scaffold.init(tmp_path / "ws", environ={}).root
-    with SQLiteStore(root / DEFAULT_PATH) as store:
-        store.set_state("cursor:notes", {"page": 3})
-    _older(root)
-    before = _dump(root)
-    with pytest.raises(SchemaError, match="run cerebro upgrade"):
-        _opens(root)
-    said = upgrade.upgrade(root, dry_run=True)
-    assert _dump(root) == before and not (root / upgrade.BACKUPS).exists()
-    assert upgrade.upgrade(root)[:-2] == said[:-1]  # the same lines, and then what was done
-    _opens(root)
-    with SQLiteStore(root / DEFAULT_PATH) as store:
-        assert store.data_version() == cerebro.__version__ and store.state("cursor:notes") == {"page": 3}
-    current = f"current   this workspace holds Cerebro {cerebro.__version__}'s data already: nothing to upgrade"
-    assert upgrade.upgrade(root) == [current]
-    upgrade.undo(root)
-    assert _dump(root) == before and not list((root / upgrade.BACKUPS).iterdir())
-    with pytest.raises(UpgradeError, match="there is no upgrade to undo"):
-        upgrade.undo(root)
 
 
 def test_an_upgrade_refuses_while_another_process_holds_the_workspace_or_its_data_is_newer(tmp_path: Path) -> None:
@@ -151,29 +132,79 @@ def test_an_upgrade_deletes_the_keys_this_cerebro_no_longer_reads_and_keeps_ever
     assert (root / "agents" / "things" / "writer.md").read_text() == AGENT and len(load(root).notices) == 5
 
 
-def test_an_upgrade_replaces_each_template_file_never_changed_and_lists_one_changed_with_both_copies(
-        tmp_path: Path) -> None:
+
+FIXTURES = Path(__file__).parent / "data" / "upgrade"  # made by checks/make_upgrade_fixture.py
+DUMPS = {"cerebro.sql": DEFAULT_PATH, "factoid-store.sql": ".cerebro/factoid/store.db",
+         "factoid-index.sql": ".cerebro/factoid/index.db"}
+EDITED = "agents/calls/curator.md"
+
+
+def _made_by(made: str, root: Path) -> None:
+    """The workspace `made` made: its template files from the history, the rest of its files, and its stores."""
     history = json.loads((scaffold.TEMPLATES / "history.json").read_text())
-    first = min(history["releases"], key=release)
-    root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
-    for files in history["releases"][first].values():  # the workspace as the first release laid it down
+    for files in history["releases"][made].values():
         for path, sha in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_text(history["texts"][sha])
-    edited = root / "agents" / "digests" / "index.md"
-    edited.write_text(edited.read_text().replace("most notable", "most telling"))
-    (root / "agents" / "people" / "curator.md").unlink()
-    _older(root)
-    mine = edited.read_text()
+    shutil.copytree(FIXTURES / made / "files", root, dirs_exist_ok=True)
+    for name, path in DUMPS.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(root / path) as db:
+            db.executescript((FIXTURES / made / "dump" / name).read_text())
+    trust(root)
+
+
+def _held(root: Path) -> tuple[dict[str, bytes], dict[str, list[str]]]:
+    files = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*")
+             if p.is_file() and ".cerebro" not in p.parts}
+    dumps = {}
+    for path in DUMPS.values():
+        with sqlite3.connect(root / path) as db:
+            dumps[path] = list(db.iterdump())
+    return files, dumps
+
+
+def _counts(root: Path) -> tuple[object, ...]:
+    with sqlite3.connect(root / DEFAULT_PATH) as db, sqlite3.connect(root / DUMPS["factoid-store.sql"]) as facts:
+        return (db.execute("select id, source, seq, body from records order by id").fetchall(),
+                db.execute("select count(*) from records where source = 'tell'").fetchone(),
+                db.execute("select body from logs where log = 'proposals' order by seq").fetchall(),
+                facts.execute("select count(*) from facts").fetchone())
+
+
+@pytest.mark.parametrize("made", [min(os.listdir(FIXTURES), key=release), max(os.listdir(FIXTURES), key=release)])
+def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(made: str, tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    _made_by(made, root)
+    before, counts = _held(root), _counts(root)
+    edited = (root / EDITED).read_bytes()
+    with pytest.raises(SchemaError, match="run cerebro upgrade"):
+        _opens(root)
+    said = upgrade.upgrade(root, dry_run=True)
+    assert _held(root) == before and not (root / upgrade.BACKUPS).exists()
     lines = upgrade.upgrade(root)
-    assert lines[0].startswith(f"backup    .cerebro/backups/{first}-")
+    assert lines[:-2] == said[:-1] and lines[0].startswith(f"backup    .cerebro/backups/{made}-")
+    _opens(root)
+    assert _counts(root) == counts and load(root).notices == []
     template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
-    for path, text in template.items():
-        if path not in ("agents/digests/index.md", "agents/people/curator.md"):
-            assert (root / path).read_text() == text, path
-    assert edited.read_text() == mine and not (root / "agents" / "people" / "curator.md").exists()
+    assert {path for path, text in template.items() if (root / path).read_text() != text} == {EDITED}
+    assert (root / EDITED).read_bytes() == edited
     copies = root / upgrade.UPGRADE / cerebro.__version__
-    assert (copies / "new" / "agents" / "digests" / "index.md").read_text() == template["agents/digests/index.md"]
-    base = history["texts"][history["releases"][first]["gtm"]["agents/digests/index.md"]]
-    assert (copies / "base" / "agents" / "digests" / "index.md").read_text() == base
-    assert any(line.startswith("edited    agents/digests/index.md: you changed it") for line in lines)
-    assert "-The wiki writes Contents itself. Under each other heading, list at most" in " ".join(lines)
+    changed = any(line.startswith(f"edited    {EDITED}: you changed it") for line in lines)
+    assert changed == (made != max(os.listdir(FIXTURES), key=release))  # the newest left it as this release has it
+    assert not changed or (copies / "new" / EDITED).read_text() == template[EDITED]
+    current = f"current   this workspace holds Cerebro {cerebro.__version__}'s data already: nothing to upgrade"
+    assert upgrade.upgrade(root) == [current]
+    upgrade.undo(root)
+    assert _held(root) == before
+    with pytest.raises(UpgradeError, match="there is no upgrade to undo"):
+        upgrade.undo(root)
+
+
+def test_a_store_older_than_the_oldest_release_an_upgrade_reaches_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    with sqlite3.connect(root / DEFAULT_PATH) as db:
+        db.execute("pragma user_version = 1")  # the layout of 0.1.4 and before
+    with pytest.raises(SchemaError, match="made by a different version of Cerebro, which this one cannot read"):
+        upgrade.upgrade(root)
