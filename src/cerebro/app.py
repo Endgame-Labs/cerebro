@@ -406,6 +406,21 @@ def environment_mask() -> Mask:
     return mask
 
 
+def logins_of(files: Iterable[SourceFile]) -> dict[str, Callable[[str], list[str]]]:
+    """Each source's login name, and how its kind reads the login kept under it."""
+    return {name: CONNECTORS[s.kind].login_secrets for s in files if s.kind in CONNECTORS and (name := login_name(s))}
+
+
+def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, value: str) -> list[str]:
+    """What of the value kept under `name` to mask, as the source that keeps it reads it, before it does: a browser
+    sign-in's tokens, else the `login_secrets` `logins` names for it, else the value whole."""
+    if is_login(value):
+        with contextlib.suppress(SignInError):
+            return [value, *Login.from_json(value, name).secrets()]
+    read = logins.get(name)
+    return read(value) if read is not None else [value]
+
+
 class Cerebro:
     """One workspace, loaded from its folder. It loads only when `trusted` is True or its owner trusts it, as `trust`
     says: an untrusted folder is refused in one line, before anything of it is read or run."""
@@ -430,7 +445,8 @@ class Cerebro:
         self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
         self.mask = environment_mask()
         self._logins: dict[str, Callable[[str], list[str]]] = {}  # each source's login name, and how its kind reads it
-        self.every = EveryValue(self.secrets, self._login_secrets) if self.secrets is not None else None
+        every = functools.partial(login_secrets, self._logins)
+        self.every = EveryValue(self.secrets, every) if self.secrets is not None else None
         try:
             self.ours: Ours = read_ours(self.root)
         except WorkspaceError as error:  # reads go on: `status`, a pass and a compile name the fault
@@ -446,8 +462,7 @@ class Cerebro:
         self._mcp: dict[str, McpClient] = {}
         self._mcp_lock = threading.Lock()
         sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
-        self._logins.update({name: CONNECTORS[s.kind].login_secrets for s in sources.files
-                             if s.kind in CONNECTORS and (name := login_name(s))})
+        self._logins.update(logins_of(sources.files))
         if self.every is not None:
             self.every.refresh()  # read again with each source's own parse
         self.connectors = self._masked_connectors(sources, connectors)
@@ -652,15 +667,6 @@ class Cerebro:
             return self.mask
         every = self.every()
         return lambda text: self.mask(every(text))
-
-    def _login_secrets(self, name: str, value: str) -> list[str]:
-        """What of the value kept under `name` to mask, as the source that keeps it reads it, before it does: a
-        browser sign-in's tokens, else its kind's `login_secrets`, else the value whole."""
-        if is_login(value):
-            with contextlib.suppress(SignInError):
-                return [value, *Login.from_json(value, name).secrets()]
-        read = self._logins.get(name)
-        return read(value) if read is not None else [value]
 
     def mask_quoted(self, text: str) -> str:
         """A provider's reply that a failed model call quotes, masked of the values `mask_every` masks, whole and in

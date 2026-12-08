@@ -5,12 +5,14 @@ of one."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 
 import click
 import pytest
 from click.testing import CliRunner
+from test_masked_at_rest import LOGINS
 
 from cerebro import Cerebro, cli, mcp
 from cerebro import review as reviewing
@@ -74,6 +76,20 @@ def test_a_refused_mcp_session_whose_open_fails_in_a_stores_own_code_answers_its
     CliRunner().invoke(main, ["mcp", "--workspace", str(root)])
     assert len(answered) == 1 and "[secret]" in answered[0] and VALUE not in answered[0], answered
     assert "\x1b" not in answered[0], answered
+@pytest.mark.parametrize(("file", "name", "login", "secret"), LOGINS)
+def test_a_refusal_that_quotes_a_secret_part_of_a_stored_login_is_printed_masked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file: str, name: str, login: str, secret: list[str]) -> None:
+    root = tmp_path / "ws"
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
+    assert CliRunner().invoke(main, ["init", str(root), "--extraction-daily-usd", "1"]).exit_code == 0
+    kept = CliRunner().invoke(main, ["secrets", "set", name, "--workspace", str(root)], input=login + "\n")
+    assert kept.exit_code == 0, kept.output
+    (root / "sources" / "notes.yaml").write_text(file)
+    settings = root / "settings.yaml"
+    for said in secret:  # a timezone that is no zone, which the refusal quotes
+        settings.write_text(re.sub(r"(?m)^timezone:.*\n", "", settings.read_text()) + f"timezone: {json.dumps(said)}\n")
+        done = CliRunner().invoke(main, ["status", "--workspace", str(root)])
+        assert done.exit_code == 1 and "[secret]" in done.output and said not in done.output, done.output
 
 
 def test_a_refusal_with_no_store_to_read_is_printed_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
