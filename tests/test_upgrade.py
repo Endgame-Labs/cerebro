@@ -1,0 +1,96 @@
+"""`cerebro upgrade`: a workspace an older Cerebro made is backed up, moved forward and undone, and never while
+another process holds it."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from click.testing import CliRunner
+
+import cerebro
+from cerebro import scaffold, upgrade
+from cerebro.app import Cerebro
+from cerebro.cli import main
+from cerebro.fakes import FakeExtraction, FakeSecrets
+from cerebro.runner import _holder
+from cerebro.store import DEFAULT_PATH, SCHEMA_VERSION, SchemaError, SQLiteStore
+from cerebro.upgrade import UpgradeError
+
+
+def _older(root: Path) -> None:
+    """Give the workspace's store the layout of the release before, which recorded no version."""
+    with sqlite3.connect(root / DEFAULT_PATH) as db:
+        db.execute("drop table cerebro_version")
+        db.execute(f"pragma user_version = {SCHEMA_VERSION - 1}")
+
+
+def _dump(root: Path) -> list[str]:
+    with sqlite3.connect(root / DEFAULT_PATH) as db:
+        return list(db.iterdump())
+
+
+def _opens(root: Path) -> None:
+    Cerebro(root, extraction=FakeExtraction(), secrets=FakeSecrets()).close()
+
+
+def test_an_upgrade_moves_the_store_forward_after_a_backup_and_undo_puts_it_back(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        store.set_state("cursor:notes", {"page": 3})
+    _older(root)
+    before = _dump(root)
+    with pytest.raises(SchemaError, match="run cerebro upgrade"):
+        _opens(root)
+    said = upgrade.upgrade(root, dry_run=True)
+    assert _dump(root) == before and not (root / upgrade.BACKUPS).exists()
+    assert upgrade.upgrade(root)[:-2] == said[:-1]  # the same lines, and then what was done
+    _opens(root)
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        assert store.data_version() == cerebro.__version__ and store.state("cursor:notes") == {"page": 3}
+    current = f"current   this workspace holds Cerebro {cerebro.__version__}'s data already: nothing to upgrade"
+    assert upgrade.upgrade(root) == [current]
+    upgrade.undo(root)
+    assert _dump(root) == before and not list((root / upgrade.BACKUPS).iterdir())
+    with pytest.raises(UpgradeError, match="there is no upgrade to undo"):
+        upgrade.undo(root)
+
+
+def test_an_upgrade_refuses_while_another_process_holds_the_workspace_or_its_data_is_newer(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    _older(root)
+    before = _dump(root)
+    _holder(SimpleNamespace(root=root))  # as serve holds it from its start
+    with pytest.raises(UpgradeError, match="a cerebro process, such as serve, is running on this workspace"):
+        upgrade.upgrade(root)
+    assert _dump(root) == before
+    other = scaffold.init(tmp_path / "other", environ={}).root
+    with SQLiteStore(other / DEFAULT_PATH) as store:
+        store.record_version("99.0.0")
+    with pytest.raises(UpgradeError, match="holds the data of Cerebro 99.0.0, newer than this one"):
+        upgrade.upgrade(other)
+
+
+def test_a_data_step_runs_on_a_store_that_recorded_an_earlier_release_or_none(tmp_path: Path,
+                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    monkeypatch.setattr(upgrade, "DATA_STEPS", [("0.1.10", "move a thing", lambda store: ran.append("moved"))])
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        store.record_version("0.1.10")
+    monkeypatch.setattr(upgrade, "_ours", lambda: "0.1.11")
+    assert "data      move a thing" not in upgrade.upgrade(root) and ran == []
+    _older(root)
+    assert "data      move a thing" in upgrade.upgrade(root) and ran == ["moved"]
+
+
+def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    _older(root)
+    done = CliRunner().invoke(main, ["upgrade", "--workspace", str(root)], prog_name="cerebro")
+    assert done.exit_code == 0 and "upgraded  from older to" in done.output
+    refused = CliRunner().invoke(main, ["upgrade", "--dry-run", "--undo", "--workspace", str(root)],
+                                 prog_name="cerebro")
+    assert refused.exit_code == 1 and "--dry-run and --undo do not go together" in refused.output
