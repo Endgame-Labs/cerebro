@@ -44,11 +44,10 @@ curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh
 It installs into `~/.local/bin`, so call it as `~/.local/bin/uv` if `uv` is not found. `uv` fetches Python 3.13 by itself, which Cerebro needs. The Python a Mac ships is too old.
 
 ```sh
-git clone https://github.com/Endgame-Labs/cerebro ~/src/cerebro
-cd ~/src/cerebro && uv tool install .
+uv tool install cerebro-core
 ```
 
-If `~/src/cerebro` already exists, ask the person before you touch it.
+If it says `cerebro` already exists, an older Cerebro was installed from a clone. Ask the person, then run `uv tool uninstall cerebro` and install again.
 
 **Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.10`.
 
@@ -194,7 +193,7 @@ Tell the person, in a few lines:
 - What needs them: each `key`, `login`, `price`, `failing`, `held`, `failed`, `notice`, `pending`, `review`, `expire`, `waiting` or `refused` line from that same output, and what its last line names after `Check:`.
 - What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `change`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
 - What to try first: ask their agent about an article, add a note, and read one article under `<folder>/articles/`.
-- After they update Cerebro: stop `cerebro serve`, then run `cerebro upgrade --workspace <folder>`, which backs the workspace up first and can be undone with `--undo`. If its `merge` line names an agent file they changed, merge the release's new copy under `.cerebro/upgrade/<release>/new/` into their file, keeping their changes, then delete that folder. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
+- After they update Cerebro with `uv tool upgrade cerebro-core`: stop `cerebro serve`, then run `cerebro upgrade --workspace <folder>`, which backs the workspace up first and can be undone with `--undo`. If its `merge` line names an agent file they changed, merge the release's new copy under `.cerebro/upgrade/<release>/new/` into their file, keeping their changes, then delete that folder. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
 
 ## On a Mac with Claude Desktop
 

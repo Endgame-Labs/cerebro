@@ -293,7 +293,7 @@ auth: { keychain: warehouse-dsn }
 cerebro secrets set warehouse-dsn
 ```
 
-The value is a connection string, such as `postgresql://cerebro_reader:<password>@db.example:5432/team?sslmode=require`. Postgres needs one extra package, so install with `uv tool install '.[postgres]'`.
+The value is a connection string, such as `postgresql://cerebro_reader:<password>@db.example:5432/team?sslmode=require`. Postgres needs one extra package, so install with `uv tool install 'cerebro-core[postgres]'`.
 
 Cerebro masks the password wherever it appears, so a password such as `postgres` masks that word in facts and articles too. A password under 6 characters is never masked, so use a long one that is not a common word.
 

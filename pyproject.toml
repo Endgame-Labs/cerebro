@@ -1,10 +1,11 @@
 [project]
-name = "cerebro"
+name = "cerebro-core"
 version = "0.1.10"
 description = "Builds a wiki from your sources and keeps it current."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
+authors = [{ name = "Endgame Labs, Inc." }]
 dependencies = [
     "click==8.5.1",
     "factoid==0.1.37",  # from PyPI, pinned exactly: a release, never the repository's main
@@ -20,6 +21,11 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2,<4"]  # psycopg 3, for a database source that reads Postgres
+
+[project.urls]
+Homepage = "https://open.endgame.io/cerebro"
+Source = "https://github.com/Endgame-Labs/cerebro"
+Issues = "https://github.com/Endgame-Labs/cerebro/issues"
 
 [project.scripts]
 cerebro = "cerebro.cli:main"
