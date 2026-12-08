@@ -211,8 +211,9 @@ def _summary(plan: Plan, notices: list[str]) -> list[str]:
             lines.append(f"changed   {', '.join(paths)}: {how}, {said}")
     if files := list(dict.fromkeys(line.split(":", 1)[0] for line in notices)):
         lines.append(f"notices   {', '.join(files)}: cerebro status says what to change in each")
-    lines.append(f"merge     {', '.join(plan.merge)}: ask your coding agent to merge {UPGRADE}/{_ours()}/new/ into "
-                 "them, as AGENTS.md says" if plan.merge else "merge     none")
+    if plan.merge:
+        lines.append(f"merge     {', '.join(plan.merge)}: ask your coding agent to merge {UPGRADE}/{_ours()}/new/ "
+                     "into them, as AGENTS.md says")
     return lines
 
 
@@ -237,13 +238,16 @@ def _kept(folder: Path, manifest: dict[str, Any]) -> None:
     write_file(folder / "manifest.json", json.dumps(manifest, indent=2) + "\n")
 
 
-def _put_back(root: Path, folder: Path, manifest: dict[str, Any], what: str) -> None:
-    """Put each file the upgrade of `manifest` wrote back as the backup in `folder` holds it. Refused, with nothing
-    changed, while one is neither as the upgrade found it nor as it left it."""
+def _refuse_changed(root: Path, manifest: dict[str, Any], what: str) -> None:
+    """Refuse while a file the upgrade of `manifest` wrote is neither as the upgrade found it nor as it left it."""
     for rel, kept in manifest["files"].items():
         if fingerprint(root / rel) not in (kept["before"], kept["after"]):
             raise UpgradeError(f"{rel} changed since the upgrade, so nothing was {what}: put it back as the upgrade "
                                "left it, or move your copy aside, then try again")
+
+
+def _put_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
+    """Put each file the upgrade of `manifest` wrote back as the backup in `folder` holds it."""
     for rel, kept in manifest["files"].items():
         if kept["before"] is None:
             (root / rel).unlink(missing_ok=True)
@@ -279,7 +283,8 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
                         "upgrade finishes it, and cerebro upgrade --undo puts it back")
             return None
         else:
-            _put_back(root, folder, manifest, "finished")
+            _refuse_changed(root, manifest, "finished")
+            _put_back(root, folder, manifest)
         plan = _planned(root, store)
         if not (plan.layout or plan.files or plan.copies or plan.record):
             waiting = _waiting(root)
@@ -330,13 +335,13 @@ def _backup(root: Path, folder: Path, store: Store, plan: Plan, manifest: dict[s
             if not (stopped / "manifest.json").is_file():
                 shutil.rmtree(stopped)
         make_folder(folder)
+        cursor = store.cursor()  # before the backup, so a write that lands while it copies shows to undo
         manifest = {"from": plan.since, "to": _ours(), "done": False, "store": store.backup(folder.name),
-                    "factoid": [], "files": {}}
+                    "factoid": [], "files": {}, "cursor": cursor}
         for name in FACTOID_FILES:  # copied as files: no process writes them while no lease is held
             if (root / FACTOID / name).is_file():
                 _copy(root / FACTOID / name, folder / "factoid" / name)
                 manifest["factoid"].append(name)
-        manifest["cursor"] = store.cursor()
     manifest["merge"] = plan.merge
     for change in plan.files:
         if change.path not in manifest["files"] and (root / change.path).is_file():
@@ -383,13 +388,14 @@ def undo(root: Path) -> list[str]:
                                f"{folder.relative_to(root)}/")
 
     try:
-        token = _take(root, store, unchanged)
+        _refuse_changed(root, manifest, "undone")
+        token = _take(root, store, unchanged)  # no pass starts from here on
         try:
-            _put_back(root, folder, manifest, "undone")
+            store.restore(manifest["store"], unchanged)  # as the store was before the upgrade took its leases
         except BaseException:
             _give_back(root, store, token)
             raise
-        store.restore(manifest["store"])  # as the store was before the upgrade took its leases
+        _put_back(root, folder, manifest)
     finally:
         store.close()
     for name in ("store.db", "index.db"):
@@ -400,8 +406,9 @@ def undo(root: Path) -> list[str]:
     shutil.rmtree(folder)
     shutil.rmtree(root / UPGRADE / manifest["to"], ignore_errors=True)
     since = f" from {manifest['from']}" if release(manifest["from"]) is not None else ""
-    said = [(f"undone    the upgrade{since} to {manifest['to']}: the store, the facts and {len(manifest['files'])} "
-             "files are as they were")]
+    files = len(manifest["files"])
+    said = [(f"undone    the upgrade{since} to {manifest['to']}: the store, the facts and {files} "
+             f"file{'s' * (files != 1)} are as they were")]
     if not since:
         said.append("next      this workspace needs the Cerebro that made it: install that release again, or run "
                     "cerebro upgrade once more")

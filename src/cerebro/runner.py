@@ -376,7 +376,13 @@ def run_forever(workspace: Cerebro, *, interval: float, stop: Callable[[], bool]
         passes += 1
         if stop():
             break
-        sleep(interval)
+        waited = 0.0
+        while True:  # the wait, in steps, with serve's lease renewed between them, so it never lapses
+            sleep(step := min(RENEW, interval - waited))
+            waited += step
+            if waited >= interval or stop():
+                break
+            _lease(workspace, SERVING, token)  # type: ignore[arg-type]
     return passes
 
 

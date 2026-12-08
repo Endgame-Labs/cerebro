@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -48,12 +48,33 @@ def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Pa
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
+    history = json.loads((scaffold.TEMPLATES / "history.json").read_text())  # its guide as the first release had it
+    first = history["releases"][min(history["releases"], key=release)]["base"]["AGENTS.md"]
+    (root / "AGENTS.md").write_text(history["texts"][first])
     done = CliRunner().invoke(main, ["upgrade", "--workspace", str(root)], prog_name="cerebro")
     assert done.exit_code == 0 and f"upgraded  to {cerebro.__version__}. cerebro upgrade --undo puts it back\n" \
         in done.output
     refused = CliRunner().invoke(main, ["upgrade", "--dry-run", "--undo", "--workspace", str(root)],
                                  prog_name="cerebro")
     assert refused.exit_code == 1 and "--dry-run and --undo do not go together" in refused.output
+    undone = CliRunner().invoke(main, ["upgrade", "--undo", "--workspace", str(root)], prog_name="cerebro")
+    assert undone.exit_code == 0 and "the store, the facts and 1 file are as they were" in undone.output
+
+
+def test_serve_keeps_its_lease_through_a_wait_longer_than_the_lease(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    now = [datetime(2026, 12, 1, tzinfo=UTC)]
+    waited: list[float] = []
+
+    def sleep(seconds: float) -> None:  # the day passes, and the lease must hold at every wake
+        waited.append(seconds)
+        now[0] += timedelta(seconds=seconds)
+        held = workspace.store.state("lease:#serve")
+        assert datetime.fromisoformat(held["until"]) > now[0], sum(waited)
+
+    with Cerebro(root, extraction=FakeExtraction(), secrets=FakeSecrets(), clock=lambda: now[0]) as workspace:
+        run_forever(workspace, interval=86400, stop=lambda: sum(waited) >= 86400, sleep=sleep)
+    assert sum(waited) == 86400
 
 
 FIXTURES = Path(__file__).parent / "data" / "upgrade"  # made by checks/make_upgrade_fixture.py
@@ -125,7 +146,7 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     copies = root / upgrade.UPGRADE / cerebro.__version__
     newest = made == max(os.listdir(FIXTURES), key=release)  # the newest left it as this release has it
     merge = f"merge     {EDITED}: ask your coding agent to merge .cerebro/upgrade/{cerebro.__version__}/new/ into them"
-    assert ("merge     none" if newest else merge) in [line.split(", as AGENTS.md")[0] for line in lines]
+    assert [line.split(", as AGENTS.md")[0] for line in lines if line.startswith("merge")] == ([] if newest else [merge])
     assert newest or (copies / "new" / EDITED).read_text() == template[EDITED]
     current = f"current   this workspace holds Cerebro {cerebro.__version__}'s data already: nothing to upgrade"
     assert upgrade.upgrade(root)[1:] == ([] if newest else [
@@ -197,6 +218,62 @@ def test_an_upgrade_a_kill_stopped_is_finished_or_undone_from_its_first_backup(t
     assert len(list((root / upgrade.BACKUPS).iterdir())) == 1
     upgrade.undo(root)
     assert _held(root) == before
+
+
+def _told(root: Path, id: str) -> None:
+    """A tell another process keeps."""
+    with SQLiteStore(root / DEFAULT_PATH) as other:
+        other.keep(Record(id=id, source="tell", revision="1", body="told while the upgrade or its undo ran"))
+
+
+def test_a_tell_that_lands_while_the_upgrade_backs_up_makes_undo_refuse(tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(max(os.listdir(FIXTURES), key=release), root)
+    real = SQLiteStore.backup
+
+    def backing_up(self: SQLiteStore, label: str) -> str:
+        reference = real(self, label)
+        _told(root, "told-in-the-backup")
+        return reference
+
+    monkeypatch.setattr(SQLiteStore, "backup", backing_up)
+    upgrade.upgrade(root)
+    with pytest.raises(UpgradeError, match="the store holds what came in since the upgrade"):
+        upgrade.undo(root)
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        assert store.record("told-in-the-backup") is not None
+
+
+def test_a_tell_that_lands_while_undo_takes_its_leases_makes_undo_refuse_and_changes_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    upgrade.upgrade(root)
+    upgraded, real = _held(root), upgrade._take
+
+    def taking(*args: object) -> str:
+        token = real(*args)  # type: ignore[arg-type]
+        _told(root, "told-in-the-undo")
+        return token
+
+    monkeypatch.setattr(upgrade, "_take", taking)
+    with pytest.raises(UpgradeError, match="the store holds what came in since the upgrade"):
+        upgrade.undo(root)
+    assert _held(root)[0] == upgraded[0]
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        assert store.record("told-in-the-undo") is not None
+
+
+def test_undo_in_a_moved_workspace_restores_its_own_store(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    _made_by(max(os.listdir(FIXTURES), key=release), root)
+    before = _held(root)
+    upgrade.upgrade(root)
+    moved = shutil.move(root, tmp_path / "moved")
+    trust(Path(moved))
+    upgrade.undo(Path(moved))
+    assert _held(Path(moved)) == before
 
 
 def test_a_second_upgrade_beside_a_running_one_refuses_and_undo_of_the_first_gives_back_the_first_state(

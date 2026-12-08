@@ -531,8 +531,10 @@ class Store:
         raise NotImplementedError(f"the store class {type(self).__name__} cannot back itself up, so cerebro upgrade "
                                   "changed nothing: give it backup and restore")
 
-    def restore(self, reference: str) -> None:
-        """Put the store back as `backup` copied it under `reference`, in place of everything it holds now."""
+    def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
+        """Put the store back as `backup` copied it under `reference`, in place of everything it holds now. `check`
+        runs first, under the same hold on the store, so nothing is written between it and the restore: it refuses
+        the restore by raising."""
         raise NotImplementedError(f"the store class {type(self).__name__} cannot restore a backup")
 
 
@@ -1395,29 +1397,46 @@ class SQLiteStore(Store):
 
     def backup(self, label: str) -> str:
         """A copy beside the file, under `backups/<label>/`, by SQLite's backup, which reads one snapshot and so is
-        whole while another process writes. The reference is the copy's path. A store in memory keeps its copy there."""
-        copy_path = self.path.parent / "backups" / label / self.path.name if self.path is not None else None
-        if copy_path is not None:
-            make_folder(copy_path.parent)
-            make_file(copy_path)
-        copy = sqlite3.connect(copy_path or ":memory:", check_same_thread=False)
+        whole while another process writes. The reference is the copy's path from the file's folder, so a workspace
+        copied or moved keeps its own. A store in memory keeps its copy there."""
+        reference = f"backups/{label}/{self.path.name}" if self.path is not None else label
+        if self.path is not None:
+            make_folder((self.path.parent / reference).parent)
+            make_file(self.path.parent / reference)
+        copy = sqlite3.connect(self.path.parent / reference if self.path is not None else ":memory:",
+                               check_same_thread=False)
         with self._lock:
             self.db.backup(copy)
-        if copy_path is None:
+        if self.path is None:
             self._copies = {**getattr(self, "_copies", {}), label: copy}
-            return label
-        copy.close()
-        return str(copy_path)
+        else:
+            copy.close()
+        return reference
 
-    def restore(self, reference: str) -> None:
-        copies = getattr(self, "_copies", {})
-        copy = copies.get(reference) or sqlite3.connect(f"{Path(reference).resolve().as_uri()}?mode=ro", uri=True)
-        try:
-            with self._lock:
-                copy.backup(self.db)
-        finally:
-            if reference not in copies:
-                copy.close()
+    def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
+        """Each table's rows put back from the copy in one write, `check` first inside it, so no other writer lands
+        between them. A full-text table's rows are its shadow tables', copied as they are."""
+        with self._lock:
+            if self.path is None:
+                check()
+                self._copies[reference].backup(self.db)
+                return
+            copy = self.path.parent / reference
+            if not copy.is_file():
+                raise StoreError(f"{copy} is gone, so the store was not restored: put the backup back there")
+            self.db.execute("attach database ? as copy", (str(copy),))
+            try:
+                with self._tx() as db:
+                    check()
+                    tables = db.execute("select name, sql from copy.sqlite_master where type = 'table'").fetchall()
+                    # sqlite_sequence goes last, since an insert into a table of numbered rows writes it
+                    for name, sql in sorted(tables, key=lambda t: t[0] == "sqlite_sequence"):
+                        if sql.startswith("CREATE VIRTUAL") or (name.startswith("sqlite_") and name != "sqlite_sequence"):
+                            continue
+                        db.execute(f'delete from main."{name}"')
+                        db.execute(f'insert into main."{name}" select * from copy."{name}"')
+            finally:
+                self.db.execute("detach database copy")
 
     # -- what the facts layer dropped
     def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:

@@ -453,8 +453,10 @@ class MemoryStore(Store):
         self.copies = {**getattr(self, "copies", {}), label: deepcopy(self._held())}
         return label
 
-    def restore(self, reference: str) -> None:
-        vars(self).update(deepcopy(self.copies[reference]))
+    def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
+        with self._exclusive:
+            check()
+            vars(self).update(deepcopy(self.copies[reference]))
 
 
 def _locked(write: Callable[..., Any]) -> Callable[..., Any]:
