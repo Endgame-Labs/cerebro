@@ -284,26 +284,28 @@ def test_a_command_that_only_reads_answers_at_once_beside_another_process_s_writ
     assert not NEVER.search(out + err) and BUSY not in out + err
 
 
-def test_mcp_started_beside_a_writer_answers_no_call_until_it_holds_its_lease_and_no_upgrade_runs_beside_it(
+def test_mcp_started_beside_a_writer_answers_its_reads_at_once_and_logs_them_once_the_store_is_free(
         space: Space) -> None:
+    db = sqlite3.connect(f"file:{space.file}?mode=ro", uri=True)
+    logged = db.execute("select count(*) from logs where log = 'mcp-requests'").fetchone()[0]
     with held(space.file):
-        mcp = Stdio(space)  # its trust check reads the workspace's id, and its lease waits for the writer
+        mcp = Stdio(space)  # its trust check reads the workspace's id, and takes no write lock
         try:
-            reply, _ = mcp.call("find", {"name": "alder"})
-            assert reply.get("isError") and BUSY in json.dumps(reply), reply
+            for tool, args in (("find", {"name": "alder"}), ("read", {"ids": ["things/alder"]}),
+                               ("query", {"from": "things"})):
+                reply, took = mcp.call(tool, args)
+                assert not reply.get("isError") and took < AT_ONCE, (tool, took, reply)
+                assert "things/alder" in json.dumps(reply)
+            beside = subprocess.run([*space.cerebro, "upgrade", "--workspace", str(space.root)], capture_output=True,
+                                    text=True, env=space.env, check=False)
+            assert beside.returncode == 1 and "is running on this workspace" in beside.stderr, beside.stderr
         except BaseException:
             mcp.close()
             raise
-    try:
-        for tool, args in (("find", {"name": "alder"}), ("read", {"ids": ["things/alder"]})):
-            reply, _ = mcp.call(tool, args)
-            assert not reply.get("isError") and "things/alder" in json.dumps(reply), (tool, reply)
-        beside = subprocess.run([*space.cerebro, "upgrade", "--workspace", str(space.root)], capture_output=True,
-                                text=True, env=space.env, check=False)
-        assert beside.returncode == 1 and "is running on this workspace" in beside.stderr, beside.stderr
-    finally:
-        err = mcp.close()
+    err = mcp.close()  # the store is free now: the rows that waited land as the server ends
     assert not NEVER.search(err), err
+    assert db.execute("select count(*) from logs where log = 'mcp-requests'").fetchone()[0] == logged + 3
+    db.close()
 
 
 def test_a_request_log_row_that_cannot_land_in_its_wait_is_dropped_and_counted_on_the_server_s_own_output(

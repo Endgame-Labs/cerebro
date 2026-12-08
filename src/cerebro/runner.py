@@ -414,9 +414,14 @@ class Reader:
     def ready(self) -> None:
         """Make sure the lease holds before a call is answered: taken now, with a short wait, where it did not. Raises
         `StoreBusy` while another process's write keeps it from being taken, so the call is refused, never answered
-        unheld."""
-        if self.until <= stamp(self.workspace.clock()):
+        unheld, unless this process holds the workspace's upgrade lock."""
+        if self.until > stamp(self.workspace.clock()):
+            return
+        if getattr(self.workspace, "_upgrade_held", None) is None:
             self.hold()
+            return
+        with contextlib.suppress(StoreBusy):  # no upgrade on this machine runs beside its hold on the upgrade lock: the
+            self.hold(wait=0)  # lease, for one on another machine sharing the store, is taken once the store is free
 
 
 @contextlib.contextmanager
@@ -427,14 +432,16 @@ def held_open(workspace: Cerebro) -> Iterator[Reader]:
     reader, done = Reader(workspace), threading.Event()
 
     def keep() -> None:
-        while not done.wait(RENEW):
+        while not done.wait(RENEW if reader.until else 1.0):  # one not taken yet is tried each second
             try:
                 reader.hold()
+            except StoreBusy:
+                pass
             except Exception:
                 logging.getLogger(__name__).error("renewing a reader's lease failed", exc_info=workspace.safe_error())
 
     with contextlib.suppress(StoreBusy):  # the first call takes it, or is refused
-        reader.hold()
+        reader.ready()
     keeper = threading.Thread(target=keep, name="cerebro-held-open", daemon=True)
     keeper.start()
     workspace.reader = reader
