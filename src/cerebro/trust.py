@@ -248,16 +248,13 @@ def store_of(root: Path) -> dict[str, Any]:
 
 def workspace_id(root: Path, make: bool = False) -> str | None:
     """The id of the workspace at `root`, kept in its store, never in a file a clone carries: made here when `make` is
-    True and the store holds none. None when the store holds none, and then no store file is made."""
-    from .store import DEFAULT_PATH, open_store
+    True and the store holds none. None when the store holds none, and then no store is made."""
+    from .store import open_store, store_exists
 
     root = Path(root).resolve()
     settings = _settings(root)
-    block = settings.get("store") if isinstance(settings.get("store"), dict) else {}
-    if not make and block.get("class", "sqlite") == "sqlite":
-        file = Path(str(block.get("path") or DEFAULT_PATH)).expanduser()
-        if not (file if file.is_absolute() else root / file).is_file():
-            return None
+    if not make and not store_exists(root, settings):
+        return None
     store = open_store(root, settings)
     try:
         found = store.state(ID_KEY)  # a read, so a trust check never waits behind another process's write

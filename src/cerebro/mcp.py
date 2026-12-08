@@ -104,7 +104,7 @@ from .runner import _read_caps
 from .scaffold import server_name
 from .search import ARTICLE, EVERYTHING, Found
 from .secrets import MARK
-from .store import LOGS, StoreBusy, StoreUnwritable, append_later, brief_wait, own_key
+from .store import LOGS, StoreBusy, StoreUnwritable, append_later, own_key
 from .tokens import CALLER_KEY, Gate, Tokens, allowed_hosts, allowed_origins, hide_tokens, is_api, masked
 from .workspace import RECORD_MAX_BYTES
 
@@ -1350,7 +1350,7 @@ class Counts:
             store.cursor()
             mark = store.state(STORE_MARK)
             if not isinstance(mark, str):
-                with brief_wait(store, 0), store.exclusive():
+                with store.brief_wait(0), store.exclusive():
                     mark = store.state(STORE_MARK)
                     if not isinstance(mark, str):
                         mark = secrets.token_hex(16)

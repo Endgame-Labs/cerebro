@@ -10,6 +10,7 @@ import pytest
 from cerebro.article import Citation, Compilation, Identity, Property
 from cerebro.caller import Caller
 from cerebro.connector import Record
+from cerebro.search import ARTICLES, sync
 from cerebro.store import PropertyError, Store, StoreError, Where
 
 YOU = Caller("you", "person")
@@ -525,3 +526,22 @@ def test_unread_rows_come_back_once_each_newest_first_and_undated_last_across_pa
     got = [record.id for record in store.unread("notes")]
     assert len(got) == 703 and set(got) == {"new", "u1", "u2", *(r.id for r in tied)}
     assert got[0] == "new" and set(got[-2:]) == {"u1", "u2"}
+
+
+def test_a_row_written_on_the_stores_writer_in_a_brief_wait_reads_back_from_the_store(store: Store) -> None:
+    own = store.writer()
+    try:
+        with own.brief_wait(0), own.exclusive():
+            own.append("mcp-requests", {"tool": "find"})
+    finally:
+        if own is not store:
+            own.close()
+    assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find"}]
+
+
+def test_the_search_index_a_store_gives_finds_an_article_sync_brought_into_it(store: Store) -> None:
+    make(store, "projects/apollo")
+    store.write_compilation(Compilation("projects/apollo", "Summary", "The harbor launch moved.", by="w"))
+    index = store.search_index()
+    sync(index, store)
+    assert [hit.id for hit in index.search(ARTICLES, "harbor", 5)] == ["projects/apollo#0"]

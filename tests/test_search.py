@@ -64,12 +64,12 @@ def test_the_sqlite_index_matches_a_word_by_its_stem_ranks_rarer_words_first_and
 
 def test_the_sqlite_index_keeps_its_rows_and_cursor_in_the_store_file(tmp_path: Path) -> None:
     with SQLiteStore(tmp_path / "cerebro.sqlite") as store:
-        index = SQLiteIndex(store)
+        index = store.search_index()
         index.upsert(ARTICLES, [{"id": "a", "text": "launch", "article": "projects/apollo"}])
         index.mark(ARTICLES, 7)
         index.mark(ARTICLES, 3)  # never back
     with SQLiteStore(tmp_path / "cerebro.sqlite") as store:
-        again = SQLiteIndex(store)
+        again = store.search_index()
         assert found(again, "launch") == ["a"] and again.synced(ARTICLES) == 7 and again.synced("notes") == 0
         assert again.ids(ARTICLES, {"article": "projects/apollo"}) == ["a"]
         assert again.ids(ARTICLES, {"article": "projects/vega"}) == []

@@ -90,7 +90,7 @@ from .runner import (
 )
 from .runner import _hold as cooling
 from .shown import shown
-from .store import LogRow, SQLiteIndex, SQLiteStore, Store
+from .store import LogRow, SQLiteStore, Store
 from .workspace import Workspace
 
 if TYPE_CHECKING:
@@ -272,7 +272,7 @@ class _Reading:
         self.lookup.decider = self.lookup.ledger = None
         self.ranked = False
         self.lookup.rerank = self._unranked if workspace.lookup.rerank is not None else None
-        self.lookup.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
+        self.lookup.index = self.store.search_index()
         decision = workspace.models["decision"]  # a pass with its key judges a keep line; one with none reads it whole
         judged = workspace.decider is not None or bool(PROVIDERS[decision.provider].decision_url)
         self.judge = _Unjudged(self.store, workspace.clock, decision, workspace.root) if judged else None
