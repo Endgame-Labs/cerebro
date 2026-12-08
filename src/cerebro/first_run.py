@@ -63,7 +63,6 @@ from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .curate import (
     FIRST_RUN_KEY,
-    another_curators,
     cited,
     curator_order,
     for_a_person,
@@ -87,7 +86,7 @@ from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose
 from .records import _slug as record_slug
 from .review import held_lines
 from .run import LEFT_OUT, REFUSED_CALL, Run, left_out_of
-from .runner import PassResult, Progress, first_list, run_curators, run_pass
+from .runner import PassResult, Progress, _usd, first_list, run_curators, run_pass
 from .shown import shown
 from .tree import Group, Row, arrange, plain, tree
 
@@ -173,7 +172,7 @@ class Listed:
     state: str = "proposed"
     note: str = ""
     cut: bool = False
-    said: str = ""  # what the curator left out, counted by reason, in its words: none when it left out nothing
+    left_out: list[tuple[int, str]] = field(default_factory=list)  # what the curator set aside, counted by reason
 
 
 
@@ -304,12 +303,12 @@ class LocalApproval(Approval):
                 continue  # never asked, as it had nothing to weigh: off the list
             for row in rows:  # a row is of the workspace's own side by its keys or its name
                 row.own = own_side(row.keys, ours) or same_name(row.name, own)
-            said = "" if self.late else str(state.get("said") or "")
             if self.late and not rows:
                 continue
             pile.lists.append(Listed(agent.id, agent.target, rows,
                                      str(state.get("state") or ("proposed" if rows else "nothing")),
-                                     str(state.get("note") or ""), agent.id in cut, said))
+                                     str(state.get("note") or ""), agent.id in cut,
+                                     [] if self.late else _counts(state.get("left_out"))))
         pile = self.workspace.masked(pile)  # before its tree, whose groups hold its rows
         pile.groups = tree(plain(pile.rows()),
                            _articles(self.workspace), redirects(self.workspace.store))
@@ -502,20 +501,30 @@ def lines(pile: Pile) -> list[str]:
     return plain(pile)
 
 
-# -- each curator's line of what it left out, counted by reason, with no address in it ------------------------
+# -- what each curator set aside, counted by reason, with no address in it -------------------------------------------
 
 
-SAID_CAP = 2 * NOTE_CAP  # characters of a curator's own line the list shows
+def set_aside_line(pile: Pile) -> str:
+    """What the curators set aside, summed: "Set aside 56 potential articles, run cerebro status for more."; "" when
+    none did."""
+    if not (total := sum(n for listed in pile.lists for n, _ in listed.left_out)):
+        return ""
+    return f"Set aside {total:,} potential article{'' if total == 1 else 's'}, run cerebro status for more."
 
 
-def said_lines(pile: Pile) -> list[str]:
-    """Each curator's line of what it left out, cut to `SAID_CAP`, once, named by every collection whose curator
-    said it."""
-    by: dict[str, list[str]] = {}
-    for listed in pile.lists:
-        if listed.said:
-            by.setdefault(_show(listed.said, SAID_CAP), []).append(_show(listed.collection, NAME_CAP))
-    return [f"{', '.join(names)}: {said}" for said, names in by.items()]
+def set_aside(workspace: Cerebro) -> dict[str, list[tuple[int, str]]]:
+    """By collection, what its curator set aside in its last run of the first run, counted by reason, until that
+    curator runs again: none for a curator that set nothing aside."""
+    session = _state(workspace) or {}
+    ran, lists = set(session.get("runs") or []), session.get("lists") or {}
+    last = {row.data.get("agent"): row.data.get("run") for row in workspace.store.latest("agent-runs", key="agent")}
+    found = {a.id: a.target for a in _curators(workspace)}
+    return {found[agent]: counts for agent, state in lists.items() if agent in found and isinstance(state, dict)
+            if (counts := _counts(state.get("left_out"))) and last.get(agent) in ran}
+
+
+def _counts(kept: Any) -> list[tuple[int, str]]:
+    return [(int(n), str(why)) for n, why in kept or []]
 
 
 _URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S+")
@@ -527,17 +536,14 @@ _REPEATED = re.compile(r"([,;])(?:\s*[,;])+")
 _WRITTEN = (".md", ".yaml", ".yml", ".jsonl", ".json")  # the files a workspace writes
 
 
-def left_out_line(run: Run | None) -> str:
-    """What a curator run left out, as it counted it by reason when it ended, such as "Left out 3: 2 named once, 1
-    already in the wiki.", with every domain and address taken out: none when it left out nothing, or ended without
-    counting."""
+def left_out_counts(run: Run | None) -> list[tuple[int, str]]:
+    """What a curator run left out, as it counted it by reason when it ended, each reason with every domain and
+    address taken out, a reason counted 0 left out: none when it left out nothing, or ended without counting."""
     calls = (entry.args for entry in (run.transcript if run is not None else [])
              if entry.role == "call" and entry.tool == LEFT_OUT)
     # the first that reads ended the run; one before it that did not was refused, and asked for again
     counted = next((got for args in calls if (got := left_out_of(args)) is not None), [])
-    if not (total := sum(n for n, _ in counted)):
-        return ""
-    return without_domains(f"Left out {total}: " + ", ".join(f"{n} {why}" for n, why in counted if n) + ".")
+    return [(n, without_domains(why)) for n, why in counted if n]
 
 
 def _file_name(line: str, start: int, end: int) -> bool:
@@ -803,6 +809,7 @@ def _discover(workspace: Cerebro, session: dict[str, Any], tell: Callable[[str],
                        if any(p.id not in before and may_answer(agent, p, named) for p in waiting)]
             session["answering"] = True
             _save(workspace, session)
+            _emit(workspace, "discover", "open", total=len(todo))
         if _round(workspace, session, todo, curators, width, pool, tell, ask_more, ANSWERING):
             return
     session.update(status="waiting", todo=None, pinned=None, answering=None)
@@ -844,11 +851,8 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                     if turn.capped or turn.stops:  # what it spent counts toward the first run, cut or stopped
                         session["runs"] = [*session.get("runs", []), *(r.id for r in turn.result.runs if r.id)]
                     if turn.capped:
-                        _emit(workspace, "discover", "end", turn.agent.id, mark="budget", text=turn.agent.target)
                         continue  # cut at the cap: no failure of its own, and asked again first
                     if turn.stops:
-                        _emit(workspace, "discover", "end", turn.agent.id, mark="failed", why=turn.stops,
-                              text=f"Discovery for {turn.agent.target} collection did not finish")
                         stop = stop or turn.stops
                         meter.stop(f"the round stopped: {turn.stops}")
                         continue
@@ -864,7 +868,7 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                     if agent.id not in said:
                         tell(f"stage     discover: {doing} {agent.target} collection")
                         said.add(agent.id)
-                    started.append(pool.submit(_turn, workspace, agent, meter, ended))
+                    started.append(pool.submit(_turn, workspace, agent, meter, ended, _heard(workspace)))
                     continue
                 if not running:
                     break  # nothing runs, and none may start: the cap, or a stop
@@ -899,18 +903,19 @@ def _pending(workspace: Cerebro) -> int:
 
 @dataclass
 class _Turn:
-    """One curator's turn in a round: what it had filed before, and what its run did."""
+    """One curator's turn in a round: what its run did."""
 
     agent: Agent
-    before: set[str]
     result: PassResult
+    new: list[str]  # the rows it filed
     capped: bool = False  # the round's cap cut its run
     stops: str = ""  # what stopped its run that would meet every curator of the round
 
 
-def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _Turn:
-    """Ask one curator, in proposal mode, beside the others of its round, under the round's meter: it changes nothing
-    of the session, which `_landed` keeps in the round's order."""
+def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str],
+          on: Callable[[Progress], None] | None) -> _Turn:
+    """Ask one curator, in proposal mode, beside the others of its round, under the round's meter, and hand `on` its
+    row's end as its run ends: it changes nothing of the session, which `_landed` keeps in the round's order."""
     before = set(first_list(workspace, agent.id))
     result = PassResult()
     turn = meter.turn(agent.id)
@@ -928,7 +933,27 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     capped = f"{BudgetSpent.__name__}: "  # the type name a pass's failed line carries, which a person does not need
     stops = failed.removeprefix(capped) if failed.startswith(capped) else paused or next(
         (f"{run.note or 'the provider refused the key'}" for run in result.runs if run.status == "refused"), "")
-    return _Turn(agent, before, result, capped=turn.cut, stops=stops)
+    new = [id for id in first_list(workspace, agent.id) if id not in before]
+    done = _Turn(agent, result, new, capped=turn.cut, stops=stops)
+    if on is not None:
+        on(_row_end(workspace, done))
+    return done
+
+
+def _row_end(workspace: Cerebro, turn: _Turn) -> Progress:
+    """The end of a curator's row in its round: cut at the cap, stopped, failed, or what it proposed and spent."""
+    agent = turn.agent
+    if turn.capped:
+        return Progress("discover", "end", agent.id, mark="budget", text=agent.target)
+    if why := turn.stops or _failure(turn.result, agent.id):
+        return Progress("discover", "end", agent.id, mark="failed", why=why,
+                        text=f"Discovery for {agent.target} collection did not finish")
+    cost = _usd(workspace, [run for run in turn.result.runs if run.agent == agent.id])
+    return Progress("discover", "end", agent.id, mark="done", text=_filed(turn), cost=cost)
+
+
+def _filed(turn: _Turn) -> str:
+    return f"proposed {len(turn.new)}" if turn.new else "proposed nothing"
 
 
 # What the library's errors mean, in the words a person reads after "the curator stopped", with the error's own words
@@ -975,67 +1000,43 @@ def _failure(result: PassResult, agent: str) -> str:
 
 def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None],
             answering: bool) -> None:
-    """Say what one curator's turn did, and keep what became of it. A turn `answering` what other curators proposed
-    says how many of theirs its new rows take up, or nothing."""
-    agent, result, before = turn.agent, turn.result, turn.before
+    """Say what one curator's turn did and keep what became of it. A turn `answering` what other
+    curators proposed that proposes nothing keeps what its first round made of its part."""
+    agent, result, new = turn.agent, turn.result, turn.new
     session["runs"] = [*session.get("runs", []), *(run.id for run in result.runs if run.id)]
-    new = [id for id in first_list(workspace, agent.id) if id not in before]
     session["order"] = [*(session.get("order") or []), *new]  # the curators' order, whichever finished first
-    filed = len(new)
     state = session.setdefault("lists", {}).setdefault(agent.id, {"state": "nothing", "note": ""})
     state["passes"] = int(state.get("passes") or 0) + 1
-    _keep_said(workspace, state, agent.id, result)
-    what = _into(workspace, new, agent.target) if filed > 0 else f"nothing to {agent.target} collection"
-    said = f"proposed  {what}, by agents/{agent.id}.md"
-    if answering:
-        rows = {p.id: p for p in proposals(workspace.store)}
-        took = {id for new_id in new for id in rows[new_id].cites if id in rows and another_curators(rows[id], agent.id)}
-        said = (f"answered  {_n(len(took), 'proposal')} of other curators for {agent.target} collection, by "
-                f"agents/{agent.id}.md") if took else ""
+    _keep_left_out(workspace, state, agent.id, result)
+    words, cost = _filed(turn), _usd(workspace, [run for run in result.runs if run.agent == agent.id])
     if why := _failure(result, agent.id):
         note = workspace.mask_every()(f"discovery for {agent.target} collection did not finish: {why}")
         state.update(state="failed", note=note)
         tell(f"failed    {agent.id}: {note}")
-        _emit(workspace, "discover", "end", agent.id, mark="failed",
-              text=f"Discovery for {agent.target} collection did not finish", why=why)
-    elif filed > 0 or state["state"] == "proposed":
+        return
+    if new or state["state"] == "proposed":
         state.update(state="proposed", note="")
-        if said:
-            tell(said)
-        _emit(workspace, "discover", "end", agent.id, mark="done" if filed > 0 else "nothing", text=what)
-    elif answering:  # it took up nothing: what it said of its first round stands
-        _emit(workspace, "discover", "end", agent.id, mark="nothing")
-    else:
-        _emit(workspace, "discover", "end", agent.id, mark="nothing")  # it ran and proposed none
+    elif not answering:  # it ran and proposed none
         empty = agent.id in result.empty  # it read nothing yet: it runs once more after the build
         state.update(state="empty" if empty else "nothing", note="")
-        tell(said)  # its own line is said once, under the list or the line that says nothing was proposed
+    if _heard(workspace) is None:  # plain, its row as the drawn block shows it, once it lands
+        from datetime import datetime
+
+        from .output import Mark  # status and mcp load no output module
+        from .progress import minutes
+
+        took = sum((datetime.fromisoformat(run.ended_at) - datetime.fromisoformat(run.started_at)).total_seconds()
+                   for run in result.runs if run.agent == agent.id and run.started_at and run.ended_at)
+        tell(f"{Mark.DONE.symbol(False)} {'    '.join([agent.id, words, cost, minutes(took)])}")
 
 
-def _keep_said(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
-    """Keep the curator's line of what its run left out in `result`, masked, under `said`, so a list shown on a later
-    run shows it too; a run that said none leaves the line it said before. A run that failed, or that a cap cut or
-    ran out of budget, gives none."""
-    if said := next((line for run in reversed(result.runs) if run.agent == agent and run.status == "done"
-                     if (line := left_out_line(run))), ""):
-        state["said"] = workspace.mask(said)
-
-
-def _into(workspace: Cerebro, ids: list[str], home: str) -> str:
-    """How many admits went to each collection, the curator's own first: 2 articles to parts collection and 1 to
-    things collection."""
-    found = {p.id: p for p in proposals(workspace.store, "waiting")}
-    count: dict[str, int] = {}
-    for id in ids:
-        p = found.get(id)
-        where = str((p.payload or {}).get("collection") or p.target.rpartition("/")[0]) if p is not None else ""
-        count[where or home] = count.get(where or home, 0) + 1
-    order = sorted(count, key=lambda c: (c != home, c))
-    if not order:
-        return f"0 articles to {home} collection"
-    first, *rest = order
-    return " and ".join([f"{_n(count[first], 'article')} to {first} collection",
-                         *(f"{count[c]} to {c} collection" for c in rest)])
+def _keep_left_out(workspace: Cerebro, state: dict[str, Any], agent: str, result: PassResult) -> None:
+    """Keep what the curator's run in `result` left out, counted by reason, masked, under `left_out`, for the line
+    after the approval and for status and review; a run that counted none leaves what it counted before. A run that
+    failed, or that a cap cut or ran out of budget, gives none."""
+    if counted := next((got for run in reversed(result.runs) if run.agent == agent and run.status == "done"
+                        if (got := left_out_counts(run))), []):
+        state["left_out"] = [[n, workspace.mask(why)] for n, why in counted]
 
 
 def _stopped(workspace: Cerebro, session: dict[str, Any], todo: list[str], curators: dict[str, Agent],
@@ -1112,12 +1113,12 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             if choices is None:
                 return replace(out, quit=True, lines=[*quit_lines(workspace, pile), QUIT_NEXT])
             out.applied.append(_apply(workspace, seam, pile, choices))
+            _say_set_aside(workspace, pile, say)
             pile = seam.pile()
             if pile.waiting() and not out.applied[-1].accepted and not _decided_since(workspace, since)[0]:
-                rest = [row.id for row in pile.rows()]
                 return replace(out, waits=True, lines=[*held_lines(workspace), waiting_line(pile, chosen=True)],
-                               after=rest_lines(workspace, rest, more=False))
-    rest = [row.id for row in pile.rows()]
+                               after=rest_lines(workspace, pile.rows()))
+    rest = pile.rows()
     accepted, declined = _decided_since(workspace, since)
     failures = _failures(workspace)
     if not accepted and not any(applied.accepted for applied in out.applied):
@@ -1138,8 +1139,9 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
+        _say_set_aside(workspace, pile, say)  # marked as under an approval
         out.ending = [("Nothing to propose yet. The next pass reads your sources, and your curators propose from "
-                       "them: run cerebro serve, then cerebro review."), *(f"  {line}" for line in said_lines(pile))]
+                       "them: run cerebro serve, then cerebro review.")]
     out.lines += failures  # a curator that failed beside a list that went on: each a line to check
     out.result = _build(workspace, say)
     if out.result.compiled or out.result.unread_yet:
@@ -1155,6 +1157,18 @@ def _apply(workspace: Cerebro, seam: Approval, pile: Pile, choices: Choices) -> 
     applied = seam.apply(choices)
     _emit(workspace, "approve", "end", **_admitted(pile, choices, applied))
     return applied
+
+
+def _say_set_aside(workspace: Cerebro, pile: Pile, say: Callable[[str], None] | None) -> None:
+    """Under the approval, the line of what the curators set aside: to the screen, which marks it, or said plain."""
+    if not (line := set_aside_line(pile)):
+        return
+    if _heard(workspace) is not None:
+        _emit(workspace, "approve", "set aside", text=line)
+    elif say is not None:
+        from .output import Mark  # status and mcp load no output module
+
+        say(f"{Mark.QUIET.symbol(False)} {line}")
 
 
 def _admitted(pile: Pile, choices: Choices, applied: Applied) -> dict[str, Any]:
@@ -1267,17 +1281,17 @@ def waiting_line(pile: Pile, chosen: bool = False) -> str:
                                  "--approve-suggested"))
 
 
-def rest_lines(workspace: Cerebro, rest: list[str], more: bool = True) -> list[str]:
-    """What the first run says after its summary while rows of its list wait, by id in `rest`: how many, and where a
-    person decides them; `more` once something was approved beside them."""
+def rest_lines(workspace: Cerebro, rest: list[Row]) -> list[str]:
+    """What the first run says after its summary while rows of its list wait, of `rest`: how many articles, as the list
+    counts them, and where a person decides them."""
     every = proposals(workspace.store, "waiting")  # one a curator holds is counted apart, by the line that says it
     held = {p.id for p in workspace.with_curators(every)} | cited(every)  # waits there, and one cited shows under it
-    waiting = {p.id for p in every if p.id not in held}
-    if not (count := sum(id in waiting for id in rest)):
+    waiting = [row for row in rest if row.id in {p.id for p in every if p.id not in held}]
+    if not waiting:
         return []
-    line = (f"{count}{' more' if more else ''} {'is' if count == 1 else 'are'} waiting. Run cerebro review, or ask your "
-            "agent what is waiting.")
-    return [line]
+    articles = len({row.path for row in waiting})  # proposals that share a path are one article
+    return [(f"{_n(articles, 'proposed article')} {'is' if articles == 1 else 'are'} waiting for your review. Run "
+             "cerebro review, or ask your agent what is waiting.")]
 
 
 def quit_lines(workspace: Cerebro, pile: Pile) -> list[str]:
@@ -1338,7 +1352,8 @@ class by_hand:
         if session is not None and session.get("status") != "done" and self.runs:
             session["runs"] = [*session.get("runs", []), *(run.id for run in self.runs)]
             if (listed := (session.get("lists") or {}).get(self.agent.id)) and self.runs[-1].status == "done":
-                listed.update(state="proposed", note="")  # the list no longer says it did not finish
+                listed.update(state="proposed", note="",  # the list no longer says it did not finish
+                              left_out=[[n, self.workspace.mask(why)] for n, why in left_out_counts(self.runs[-1])])
             _save(self.workspace, session)
 
 

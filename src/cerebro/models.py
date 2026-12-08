@@ -37,8 +37,8 @@ if TYPE_CHECKING:
     from .gateway import Route
 
 __all__ = [
-    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "INCLUDED", "JOBS", "PRICES", "PROVIDERS", "RETRIES",
-    "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
+    "DECISION_MAX_BYTES", "DEFAULTS", "EFFORTS", "ENTRY_KEYS", "INCLUDED", "JOBS", "PRICES", "PROVIDERS", "REPLY_MOST",
+    "RETRIES", "RUNE_MAX_QUESTIONS", "SETTINGS_KEYS", "TRIES", "WAIT_MOST", "Answer", "Choice", "Decider", "Decision",
     "DecisionError", "DecisionTooLarge", "DecisionUnread", "HttpDecider", "ModelSettingsError", "ModelSpec", "Price",
     "Provider", "Question", "Score", "TokenCount", "Tokens", "Tried", "YesNo", "advice_for", "cost", "price_of",
     "read_model", "read_models", "setup", "wire_id",
@@ -76,9 +76,10 @@ class DecisionTooLarge(DecisionError):
 class Provider:
     """A provider: its name, the URL of its decision API if it has one, the environment variable that may hold its
     key, the jobs it can run, and the page where a person makes its key. Its key is kept in the secrets store under
-    its name. `small` and `large` are the models a workspace on this provider alone runs, `small` judging where there
-    is no decision API. A provider with a `program` runs each call through that program, signed in on the person's
-    `plan`, with no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
+    its name. `small` are the models of the tier extraction and decision run on, the first the one a workspace on this
+    provider alone runs and judging where there is no decision API, and `large` is that workspace's compilation
+    model. A provider with a `program` runs each call through that program, signed in on the person's `plan`, with
+    no key and no such page: `login` says how to sign it in, `places` are where its installers put it,
     `kept` is what of the environment it reads of its own, and its calls are priced as `priced_as` prices the same
     model (see `subscription`). `at_once` is how many of its calls run at once."""
 
@@ -88,7 +89,7 @@ class Provider:
     jobs: tuple[str, ...]
     keys_url: str
     decision_url: str = ""
-    small: str = ""
+    small: tuple[str, ...] = ()
     large: str = ""
     program: str = ""
     plan: str = ""
@@ -103,19 +104,20 @@ PROVIDERS: dict[str, Provider] = {
     "fireworks": Provider("fireworks", "Fireworks", "FIREWORKS_API_KEY", JOBS,
                           "https://app.fireworks.ai/settings/users/api-keys",
                           "https://api.fireworks.ai/inference/v1/systemone"),
-    "openai": Provider("openai", "OpenAI", "OPENAI_API_KEY", JOBS, "https://platform.openai.com/api-keys",
-                       small="gpt-6-luna", large="gpt-6-sol"),
-    "anthropic": Provider("anthropic", "Anthropic", "ANTHROPIC_API_KEY", JOBS, "https://platform.claude.com/settings/keys",
-                          small="claude-haiku-5-5", large="claude-opus-5-5"),
+    "openai": Provider("openai", "OpenAI API", "OPENAI_API_KEY", JOBS, "https://platform.openai.com/api-keys",
+                       small=("gpt-6-luna",), large="gpt-6-sol"),
+    "anthropic": Provider("anthropic", "Claude API", "ANTHROPIC_API_KEY", JOBS,
+                          "https://platform.claude.com/settings/keys",
+                          small=("claude-haiku-5-5", "claude-haiku-4-5"), large="claude-opus-5-5"),
     "typesafe": Provider("typesafe", "Typesafe", "TYPESAFE_API_KEY", ("decision",), "https://console.typesafe.ai/keys",
                          "https://api.typesafe.ai/v1/systemone"),
     # a plan's program: more calls at once only meet the plan's rate limit sooner
-    "claude-code": Provider("claude-code", "Claude Code", "", JOBS, "", small="claude-haiku-5-5",
+    "claude-code": Provider("claude-code", "Claude", "", JOBS, "", small=("claude-haiku-5-5", "claude-haiku-4-5"),
                             large="claude-opus-5-5", program="claude", plan="Claude",
                             login="run claude, then /login, once",
                             places=("~/.local/bin", "~/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"),
-                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=4),
-    "codex": Provider("codex", "Codex", "", JOBS, "", small="gpt-6-luna", large="gpt-6-sol", program="codex",
+                            kept=("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"), priced_as="anthropic", at_once=8),
+    "codex": Provider("codex", "ChatGPT", "", JOBS, "", small=("gpt-6-luna",), large="gpt-6-sol", program="codex",
                       plan="ChatGPT", login="run codex login, once", places=("/opt/homebrew/bin", "/usr/local/bin"),
                       kept=("CODEX_HOME",), priced_as="openai", at_once=4),
 }
@@ -189,8 +191,9 @@ DEFAULTS: dict[str, ModelSpec] = {
 
 
 def setup(provider: str) -> dict[str, ModelSpec]:
-    """The models `init --provider` writes: `DEFAULTS` on Fireworks, else the provider's `small` and `large`."""
-    small, large = PROVIDERS[provider].small, PROVIDERS[provider].large
+    """The models `init --provider` writes: `DEFAULTS` on Fireworks, else the provider's first `small` and its
+    `large`."""
+    small, large = (*PROVIDERS[provider].small, "")[0], PROVIDERS[provider].large
     return DEFAULTS if provider == "fireworks" else {"extraction": ModelSpec(provider, small, "", "extraction"),
                                                      "decision": ModelSpec(provider, small, "", "decision"),
                                                      "compilation": ModelSpec(provider, large, "high", "compilation")}
@@ -241,7 +244,7 @@ def read_models(settings: Mapping[str, Any]) -> dict[str, ModelSpec]:
     named = block["compilation"].get("provider") if isinstance(block.get("compilation"), dict) else None
     for job in JOBS:
         if job not in block:
-            small = PROVIDERS[named].small if job == "decision" and named in PROVIDERS else ""
+            small = (*PROVIDERS[named].small, "")[0] if job == "decision" and named in PROVIDERS else ""
             provider, model = (named, small) if small else (DEFAULTS[job].provider, DEFAULTS[job].model)
             raise ModelSettingsError(f"settings.yaml models.{job} is missing: write {job}: "
                                      f"{{ provider: {provider}, model: {model} }}")
@@ -334,6 +337,11 @@ PRICES: dict[tuple[str, str], Price] = {
     ("openai", "gpt-4o"): Price(2.5, 10, 1.25),
     ("openai", "gpt-4o-mini"): Price(0.15, 0.6, 0.075),
 }
+
+# The tokens a model holds one reply to, thinking included, when a request names no limit, by its provider and the id
+# its API takes, for each model where a reply was seen cut there. A model not listed has no known limit.
+REPLY_MOST: dict[tuple[str, str], int] = {
+    ("fireworks", _F + model): 65_536 for model in ("glm-5p3", "glm-5p3-flash", "deepseek-v4p1-flash", "qwen3p8-max")}
 
 # Embedding models Factoid calls, priced apart from PRICES, which lists the models a job can run on. Fireworks
 # prices embeddings by parameter count and bills input tokens only.

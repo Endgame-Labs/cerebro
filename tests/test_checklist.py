@@ -239,7 +239,7 @@ def test_a_menu_moves_past_an_inert_row_opens_the_cursors_row_and_ends_on_its_en
         "  Empty collection    nothing new",
         "  Second collection   2 awaiting review    from calls",
         "                      one line under it",
-        "", "> Done", "", "↑↓ move   ⏎ open   esc done"]
+        "", "> Done", "", "↑↓ move   ⏎ open   esc back"]
 
 
 def test_a_pager_shows_text_that_fits_whole_and_scrolls_taller_text_a_line_at_a_time() -> None:

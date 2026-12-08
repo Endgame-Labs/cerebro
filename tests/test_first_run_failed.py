@@ -20,8 +20,8 @@ from cerebro.first_run import KEY, Choices, in_first_run, lines, run
 NO_KEY = MissingModelKey("agents/things/curator.md runs on fireworks rune, and no key for it is kept or set: run "
                          "cerebro secrets set fireworks, or export FIREWORKS_API_KEY")
 VALUE = "fake_deadbeefc0ffee0123456789abcdef"  # made up
-INDEX = ("---\nevidence:\n  - articles: [things, parts]\n    text_only: true\nrendered:\n  Contents: { kind: collections, "
-         "style: outline }\nheartbeat: [change]\n---\n\nThe index of this wiki.\n\n# Output\n\n## Contents\n")
+INDEX = ("---\nevidence:\n  - articles: [things, parts]\n    text_only: true\nheartbeat: [change]\n---\n\n"
+         "The index of this wiki.\n\n# Output\n\n## Contents\n")
 
 
 # the parts curator is asked before a parent of its parts is proposed: these tests are about what a failed first run

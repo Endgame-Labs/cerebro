@@ -82,6 +82,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sse_starlette.sse import AppStatus
 from starlette.requests import Request
 
+from . import __version__
 from . import tokens as http_gate
 from .agent import FRONT, read_yaml
 from .api import Api, ArgumentsError, OperationRefused, beside
@@ -152,7 +153,8 @@ QUERY = ("Search or filter: which articles or lines, and how many? matching take
          "log, window selects by when each happened, its at, and with no window a query reads all time. On facts, "
          "about keeps the facts of what it names, source those of one source or a list, record those of one record, "
          "classes those of one class or a list, speaker those with a quote one person said, by the whole name, or "
-         "speaker: any for a quote with any speaker, and speaker_side yours, theirs or unknown. An archived article "
+         "speaker: any for a quote with any speaker, and speaker_side yours, theirs or unknown. latest: false on facts "
+         "also gives what earlier saves said and the facts a later fact retired, each marked. An archived article "
          "is left out unless a filter names status. Without matching, matches come newest first: a collection's "
          "articles by its date field, or by order_by. count counts every match, limit caps those returned, and "
          "offset skips that many for the next page. A query that matches nothing says why under warnings. A reply "
@@ -553,7 +555,7 @@ def _fact_line(fact: Fact) -> str:
     quote = (f' "{said}"' if said and said != fact.text else "") if own else f" {said}"
     return f"- {fact.id} [{fact.at}, {fact.record}] {fact.text}{quote}" + (
         "" if fact.status == "current" else f" [{earlier_save(fact)}]" if fact.status == REPLACED
-        else f" [{fact.status}]")
+        else f" [{fact.status}{' by ' + ', '.join(o.id for o in fact.retired_by) if fact.retired_by else ''}]")
 
 
 def _found_fact(fact: Fact) -> str:
@@ -1109,7 +1111,8 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
         tools.append(_tool(_served(name, fn, surface)))
     # The SDK sets up the process's logging when a server is made, at INFO unless told: that would print every model
     # request a pass makes beside the server. Warnings and errors still show.
-    made = _Masking(server_name(workspace.root), tools=tools, log_level="WARNING", instructions=DATA)
+    made = _Masking(server_name(workspace.root), version=__version__, tools=tools, log_level="WARNING",
+                    instructions=DATA)
     made.every = getattr(workspace, "mask_every", None)
     _instructed(made, workspace)
     return made

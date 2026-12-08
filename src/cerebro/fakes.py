@@ -603,11 +603,11 @@ class FakeExtraction(Extraction):
             standing = [f for f in held if f.status == "current" and self.field_of.get(f.id) == row["key"]]
             if any(f.text == text for f in standing):
                 continue
-            for old in standing:
-                old.status = "superseded"  # a changed value supersedes the old fact
             fact = Fact(id=fact_id(f"{record.id}#fields:{row['key']}:{text}"), text=text, subject="",  # as Factoid's
                         kind=FIELD_KIND, at=learned, source=record.source, record=record.id,
                         quotes=[Quote(row["value"], at=learned)], field=row["key"])
+            for old in standing:
+                old.status, old.retired_by = "superseded", [fact]  # a changed value supersedes the old fact
             self.field_of[fact.id] = row["key"]
             held.append(fact)
             made.append(fact)

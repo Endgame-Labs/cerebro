@@ -72,15 +72,15 @@ def frames(dark: bool | None) -> str:
         ("a key verified", keys.menu(one, keys.head(),
                                      f"{mark(Mark.DONE)} Fireworks connection verified, key added to secrets store",
                                      mark)),
-        ("a key that did not verify", keys.menu(one, keys.head(), f"{mark(Mark.FAILED)} Anthropic did not verify: "
-                                                "Anthropic answered 401: the key was not accepted", mark)),
+        ("a key that did not verify", keys.menu(one, keys.head(), f"{mark(Mark.FAILED)} Claude API did not verify: "
+                                                "Claude API answered 401: the key was not accepted", mark)),
     ]
     out = []
     for title, menu in screens:
         drawn = Menu(menu).render(WIDTH, 30, styles=None if dark is None else p.st)
         lines = [strip_escapes(line) for line in drawn] if dark is None else list(drawn)
         out += [f"-- {title} --", "", *lines, ""]
-    out += ["-- a provider opened, on a screen of its own --", *opened(dark), "Anthropic API key: ",
+    out += ["-- a provider opened, on a screen of its own --", *opened(dark), "Claude API key: ",
             "", "-- at a terminal that draws nothing --", "", *keys.table(none),
             "Set which? Names, with commas [Enter to skip]: ", ""]
     return "\n".join(out)

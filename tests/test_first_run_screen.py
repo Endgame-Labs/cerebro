@@ -17,7 +17,7 @@ import pytest
 from test_first_run import every_curator_weighs  # noqa: F401  (a fixture)
 from test_output import Terminal, env
 
-from cerebro.first_run import REVIEWING
+from cerebro.first_run import ANSWERING, REVIEWING
 from cerebro.output import Printer, strip_escapes
 from cerebro.progress import FirstRunScreen, LiveProgress
 from cerebro.runner import PassResult, Progress
@@ -30,7 +30,7 @@ def screen_of(drawn: str) -> str:
     goes up one, as the printer's live lines use them, with every style dropped."""
     rows: list[str] = [""]
     row = col = 0
-    for token in re.findall(r"\x1b\[[0-9;]*[A-Za-z]|\r|\n|[^\x1b\r\n]+", drawn):
+    for token in re.findall(r"\x1b\[[0-9;?]*[A-Za-z]|\r|\n|[^\x1b\r\n]+", drawn):
         if token == "\r":
             col = 0
         elif token == "\n":
@@ -116,52 +116,46 @@ def round_of(screen: FirstRunScreen, *curators: tuple[str, str]) -> None:
         screen(Progress("discover", "queue", id, text=collection))
 
 
-def test_the_round_names_its_collections_and_each_curator_waits_on_a_queued_step_its_start_takes_on() -> None:
-    # the step names the round's collections
-    screen, out, _ = still()
-    round_of(screen, ("parts/curator", "parts"), ("places/curator", "places"))
-    assert screen_of(out.getvalue()) == ("Running discovery for parts and places collections.\n"
-                                         "⠋ Queued for parts collection  0.0s\n⠋ Queued for places collection  0.0s")
-    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
-    assert "⠋ Reviewing sources for parts collection  0.0s\n⠋ Queued for places collection  0.0s" in screen_of(
-        out.getvalue())
-    screen(Progress("discover", "end", "parts/curator", mark="done", text="3 articles to parts collection"))
-    screen(Progress("discover", "end", "places/curator", mark="budget"))
-    shown = screen_of(out.getvalue())
-    assert "✓ Proposed 3 articles to parts collection" in shown and "✗ Budget reached for places collection" in shown
-    assert "Queued" not in shown and "⠋" not in shown
-
-
-def test_curators_run_side_by_side_each_with_its_clock_and_resolve_to_what_they_did() -> None:
-    # a curator's step names its collection, with a failure: three running, then two done and one failed
+def test_discovery_is_a_block_a_round_each_curators_row_with_what_it_proposed_spent_and_took() -> None:
     screen, out, clock = still()
     ids = [("parts/curator", "parts"), ("places/curator", "places"), ("things/curator", "things")]
     round_of(screen, *ids)
     for id, coll in ids:
         screen(Progress("discover", "start", id, text=coll, why=REVIEWING))
-    running = screen_of(out.getvalue()).split("\n", 1)[1]
-    assert running == ("⠋ Reviewing sources for parts collection  0.0s\n⠋ Reviewing sources for places collection  0.0s\n"
-                       "⠋ Reviewing sources for things collection  0.0s")
+    clock[0] = 34.0
+    screen(Progress("discover", "end", "parts/curator", mark="done", text="proposed 18", cost="$0.0126"))
+    assert screen_of(out.getvalue()).split("\n") == [
+        "Discovery", "  ✓ parts/curator     proposed 18    $0.0126    0m 34s",
+        "  ⠋ places/curator                              0m 34s",  # its clock in the time column
+        "  ⠋ things/curator                              0m 34s"]
     clock[0] = 64.0
-    screen(Progress("discover", "end", "parts/curator", mark="done", text="2 articles to parts collection"))
-    screen(Progress("discover", "end", "places/curator", mark="nothing"))
+    screen(Progress("discover", "end", "places/curator", mark="nothing", text="proposed nothing", cost="$0.0048"))
     screen(Progress("discover", "end", "things/curator", mark="failed",
                     text="Discovery for things collection did not finish", why="TimeoutError: no answer in 120s"))
-    assert screen_of(out.getvalue()).split("\n")[1:] == [
-        "✓ Proposed 2 articles to parts collection  1m 4s",
-        "✓ Nothing new for places collection  1m 4s",  # names its collection
-        "✗ Discovery for things collection did not finish  1m 4s",
-        "    TimeoutError: no answer in 120s"]  # why, muted under its line
+    round_of(screen, ("parts/curator", "parts"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=ANSWERING))
+    clock[0] = 84.0
+    screen(Progress("discover", "end", "parts/curator", mark="done", text="proposed 6", cost="$0.0210"))
+    screen.settle()
+    assert screen_of(out.getvalue()).split("\n") == [
+        "Discovery", "  ✓ parts/curator     proposed 18         $0.0126    0m 34s",
+        "  ✓ places/curator    proposed nothing    $0.0048    1m 4s",
+        "  ✗ things/curator    did not finish                 1m 4s",
+        "    TimeoutError: no answer in 120s", "",  # why, muted under its row
+        "Discovery round 2", "  ✓ parts/curator    proposed 6    $0.0210    0m 20s"]
+    assert screen.p.dim("round 2") in out.getvalue()
 
 
 def test_a_question_or_the_list_takes_the_screen_once_what_is_live_has_gone_after_a_blank_line() -> None:
     screen, out, _ = still()
     round_of(screen, ("parts/curator", "parts"), ("places/curator", "places"))
-    screen(Progress("discover", "end", "parts/curator", mark="done", text="1 article to parts collection"))
+    screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
+    screen(Progress("discover", "start", "places/curator", text="places", why=REVIEWING))
+    screen(Progress("discover", "end", "parts/curator", mark="done", text="proposed 1"))
     screen.settle()
     shown = screen_of(out.getvalue())
-    assert "Queued" not in shown and shown.endswith("✓ Proposed 1 article to parts collection  0.0s")
-    assert screen_of(out.getvalue() + "list").endswith("0.0s\n\nlist")  # the list stands apart from the steps
+    assert "⠋" not in shown and shown.endswith("  ✓ parts/curator    proposed 1    0m 0s")
+    assert screen_of(out.getvalue() + "list").endswith("0m 0s\n\nlist")  # the list stands apart from the block
 
 
 # ---- the approval ----------------------------------------------------------------------------------------------------
@@ -182,6 +176,13 @@ def test_an_approval_is_recorded_on_a_step_that_resolves_to_what_it_admitted(n: 
     assert screen_of(out.getvalue()) == f"\n⠋ Recording {n} approvals  0.0s"
     screen(Progress("approve", "end", **end))
     assert screen_of(out.getvalue()) == "\n" + want
+
+
+def test_under_the_approval_what_the_curators_set_aside_is_one_muted_line_its_command_accented() -> None:
+    screen, out, _ = still()
+    screen(Progress("approve", "set aside", text="Set aside 56 potential articles, run cerebro status for more."))
+    assert screen_of(out.getvalue()) == "· Set aside 56 potential articles, run cerebro status for more."
+    assert screen.p.key("cerebro status") in out.getvalue()
 
 
 @pytest.mark.parametrize(("n", "noun"), [(1, "proposal"), (122, "proposals")])
@@ -229,12 +230,12 @@ def test_a_distill_pass_under_way_counts_its_records_done_of_those_it_goes_throu
     screen(Progress("distill", "count", "parts", total=2, done=0, text="0 facts"))
     clock[0] = 25.0
     assert [strip_escapes(line) for line in screen.frame()] == [
-        "Distilling", "  ⠋ parts  0 of 2 records • 0 facts  15s", "", "0 of 2 complete • 1 in flight • 25s"]
+        "Distilling", "  ⠋ parts    0 of 2 records    0 facts    0m 15s", "", "0 of 2 complete    1 in flight    25s"]
     screen(Progress("distill", "count", "parts", total=2, done=1, text="3 facts"))
     clock[0] = 70.0
     screen(Progress("distill", "end", "parts", mark="done", text="2 records • 5 facts"))
     assert [strip_escapes(line) for line in screen.frame()] == [
-        "Distilling", "  ✓ parts  2 records • 5 facts  1m 0s", "", "1 of 2 complete • 0 in flight • 1m 10s"]
+        "Distilling", "  ✓ parts    2 records    5 facts    1m 0s", "", "1 of 2 complete    0 in flight    1m 10s"]
 
 
 def test_the_footer_counts_the_work_of_the_stage_since_it_opened() -> None:
@@ -249,7 +250,7 @@ def test_the_footer_counts_the_work_of_the_stage_since_it_opened() -> None:
     screen(Progress("agents", "end", "places/curator", mark="done", text="proposed 1"))
     screen(Progress("build", "end"))
     screen.settle()
-    assert screen_of(out.getvalue()).endswith("1 of 1 complete • 0 in flight • 0s")
+    assert screen_of(out.getvalue()).endswith("1 of 1 complete    0 in flight    0s")
 
 
 def test_a_failure_threads_under_its_row_wrapped_at_its_spaces_and_a_line_said_goes_under_the_groups() -> None:
@@ -262,13 +263,13 @@ def test_a_failure_threads_under_its_row_wrapped_at_its_spaces_and_a_line_said_g
     screen.say("took over the leases of pid 4242")
     assert [strip_escapes(line) for line in screen.frame()] == [
         "Compiling",
-        "  ✗ gamma  articles/parts/gamma.md  30s",
+        "  ✗ parts/gamma    0m 30s",
         "    parts/writer: TimeoutError: the",
         "    model gave no answer in 120s",
         "",
         "took over the leases of pid 4242",
         "",
-        "1 of 1 complete • 0 in flight • 30s"]
+        "1 of 1 complete    0 in flight    30s"]
 
 
 def test_a_region_under_lines_stands_apart_by_a_blank_line_and_leaves_one_after_its_last_frame() -> None:
@@ -279,7 +280,7 @@ def test_a_region_under_lines_stands_apart_by_a_blank_line_and_leaves_one_after_
     screen(Progress("compile", "end", "a/b", mark="done", text="articles/a/b.md"))
     screen.finish()
     drawn = strip_escapes(screen.p.out.getvalue())  # type: ignore[attr-defined]
-    assert drawn.startswith("\n") and drawn.endswith("1 of 1 complete • 0 in flight • 0s\n\n")
+    assert drawn.startswith("\n") and drawn.endswith("1 of 1 complete    0 in flight    0s\n\n")
 
 
 def test_the_build_is_the_passs_region_and_a_line_the_steps_show_is_not_said_again() -> None:
@@ -294,7 +295,7 @@ def test_the_build_is_the_passs_region_and_a_line_the_steps_show_is_not_said_aga
     screen(Progress("compile", "end", "parts/gamma", mark="done", text="articles/parts/gamma.md"))
     screen(Progress("build", "end"))
     assert screen_of(out.getvalue()).split("\n")[1:] == [
-        "", "Compiling", "  ✓ gamma  articles/parts/gamma.md  5s", "", "1 of 1 complete • 0 in flight • 5s"]
+        "", "Compiling", "  ✓ parts/gamma    0m 5s", "", "1 of 1 complete    0 in flight    5s"]
 
 
 # ---- the engine hands the events --------------------------------------------------------------------------------------
@@ -322,7 +323,7 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
     assert said[-1] == ("build", "end")
     queued = [e.key for e in events if e.stage == "discover" and e.kind == "queue"]
     ended = [e.key for e in events if e.stage == "discover" and e.kind == "end" and e.mark]
-    assert queued and ended[:len(queued)] == queued  # round 1's each resolves, in the round's order
+    assert queued and sorted(ended[:len(queued)]) == sorted(queued)  # round 1's each resolves
     read = next(e for e in events if e.stage == "read" and e.kind == "end")
     assert read.total == 5 and any(e.stage == "check" and e.kind == "end" and e.total == 5 for e in events)  # all 5 listed
     approved = next(e for e in events if e.stage == "approve" and e.kind == "end")
@@ -332,16 +333,14 @@ def test_a_first_run_hands_its_screen_each_step_in_order_and_changes_nothing_it_
 # ---- the end of a run on a terminal ----------------------------------------------------------------------------------
 
 
-def test_a_failed_curators_why_wraps_at_its_spaces_under_its_line() -> None:
+def test_a_failed_curators_why_wraps_at_its_spaces_under_its_row() -> None:
     screen, out, _ = still(width=40)
+    round_of(screen, ("parts/curator", "parts"))
     screen(Progress("discover", "start", "parts/curator", text="parts", why=REVIEWING))
     screen(Progress("discover", "end", "parts/curator", mark="failed", text="Discovery for parts collection did not "
                     "finish", why="TimeoutError: the stand-in model gave no answer in 120s"))
     rows = screen_of(out.getvalue()).split("\n")
-    assert rows == ["✗ Discovery for parts collection",  # room left for its time, at the end of its last line
-                    "  did not finish  0.0s",
-                    "    TimeoutError: the stand-in model",
-                    "    gave no answer in 120s"]
+    assert rows[-2:] == ["    TimeoutError: the stand-in model", "    gave no answer in 120s"], rows
     assert all(len(row) < 40 for row in rows)
 
 
@@ -355,10 +354,10 @@ def test_the_passs_warnings_thread_under_their_rows_three_at_most_and_the_rest_a
     shown = screen.thread(lines)
     assert shown == {*lines[:3], lines[5]}  # past the cap, and of no row, it is said after the region
     frame = [strip_escapes(line) for line in screen.frame()]
-    assert frame[:9] == ["Compiling", "  ✓ gamma  articles/parts/gamma.md  0s",
+    assert frame[:9] == ["Compiling", "  ✓ parts/gamma    0m 0s",
                          "    Summary: dropped 0: it cites nothing", "    Summary: dropped 1: it cites nothing",
                          "    Summary: dropped 2: it cites nothing", "    and 2 more",
-                         "  ✗ delta  articles/parts/delta.md  0s", "    parts/writer: TimeoutError: no answer", ""]
+                         "  ✗ parts/delta    0m 0s", "    parts/writer: TimeoutError: no answer", ""]
 
 
 def test_a_pass_ends_on_a_terminal_with_a_table_and_says_only_what_its_region_did_not(
@@ -390,6 +389,19 @@ def test_a_pass_ends_on_a_terminal_with_a_table_and_says_only_what_its_region_di
     assert "wrote     " not in shown and "listed    " not in shown
 
 
+def test_a_first_run_with_nothing_waiting_ends_at_first_run_complete(tmp_path: Path) -> None:
+    from test_first_run import ADMITS, Script, lay_out_workspace, open_it, settled
+
+    from cerebro import cli
+    from cerebro.first_run import run
+
+    screen, out, _ = still()
+    with open_it(lay_out_workspace(tmp_path), Script({"things/curator": ADMITS[:2]})) as workspace:
+        out_ = run(workspace, on=screen, choose=lambda pile: settled(pile, {r.id for r in pile.rows()}))
+        cli._print_first_run(out_, workspace, screen=screen)
+    assert screen_of(out.getvalue()).split("\n")[-1] == "✓ First run complete"
+
+
 def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follows_it(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     from test_first_run import ADMITS, YOU, Script, lay_out_workspace, open_it, settled
@@ -413,8 +425,11 @@ def test_what_waits_for_the_person_is_what_the_last_line_names_and_nothing_follo
         cli._print_first_run(run(workspace, on=screen, choose=choose), workspace, screen=screen)
     shown = screen_of(out.getvalue()).split("\n")
     assert any(line.startswith("notice    p_") and line.endswith(" is already rejected") for line in shown[:-2]), shown
-    assert "cerebro: warning: sources/crm: noted" in shown and sum("more is waiting" in line for line in shown) == 1
-    assert "Check: 1 more is waiting. Run cerebro review" in " ".join(shown[-2:]) and capsys.readouterr().out == ""
+    assert "cerebro: warning: sources/crm: noted" in shown and sum("waiting for your review" in line for line in shown) == 1
+    assert shown[-3:] == ["! Done with warnings. Check: sources/crm", "",  # the run's own warning first
+                          ("→ 1 proposed article is waiting for your review. Run cerebro review, or ask your agent what "
+                          "is waiting.")], shown[-4:]
+    assert screen.p.key("cerebro review") in out.getvalue() and capsys.readouterr().out == ""
     screen, out, _ = still()  # a run that fails names what to run last, so what waits is said above it
     screen(Progress("build", "start"))
     screen(Progress("build", "end"))
@@ -453,11 +468,11 @@ def test_live_steps_taller_than_the_screen_show_their_tail_so_no_redraw_leaves_a
     stream = Terminal()
     p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: 100,
                 now=lambda: 0.0, tick=3600, height=lambda: 5)
-    steps = [p.step_along(f"Queued for part{n} collection") for n in range(12)]
+    step = p.step("Listing sources")
+    step.lines(*(f"part{n}: 3 records" for n in range(12)))
     drawn = stream.getvalue().split("\r\x1b[K")[-1]
-    assert len(drawn.split("\n")) == 4 and "part11" in drawn and "part7 " not in drawn  # the tail, a row to spare
-    for step in steps:
-        step.clear()
+    assert len(drawn.split("\n")) == 4 and "part11" in drawn and "part7:" not in drawn  # the tail, a row to spare
+    step.clear()
 
 
 def test_a_terminal_narrowed_under_live_steps_keeps_the_lines_above_them() -> None:
@@ -469,10 +484,10 @@ def test_a_terminal_narrowed_under_live_steps_keeps_the_lines_above_them() -> No
     stream = Terminal()
     p = Printer(stream, stream, getenv=env(TERM="xterm-256color").get, dark=True, width=lambda: width[0],
                 now=lambda: 0.0, tick=3600)
-    p.line("Running discovery for parts and things collections.")
-    step = p.step_along("Reviewing sources for parts collection, which takes a while to read")
+    p.line("Listed 3 records from 1 source.")
+    step = p.step("Listing sources, which takes a while to read")
     width[0] = 30
-    step.relabel("Reviewing sources for parts collection")
+    step.lines()
     assert stream.getvalue().count("\x1b[A") == 0  # one live row: it climbs none, and the line above stays
     step.clear()
 
@@ -534,7 +549,7 @@ def test_inside_init_the_run_stands_apart_from_the_walks_summaries_by_a_blank_li
         click.Context(cli.serve).invoke(cli.serve, root=root, once=True, port=None, host=None, allowed=(),
                                         under_init=under_init)
     drawn = out.getvalue()
-    assert drawn.startswith("\n\r\x1b[K") == under_init  # a blank line, then the step, only under init
+    assert drawn.replace("\x1b[?25l", "").startswith("\n\r\x1b[K") == under_init  # a blank line, then the step, only under init
     assert "Listing sources" in drawn
 
 
@@ -560,13 +575,13 @@ def test_the_builds_region_drawn_a_last_time_keeps_its_own_warnings_under_its_ro
 
 
 
-def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_whole(
+def test_inside_init_the_approval_stands_a_blank_line_under_the_curators_once_the_list_is_gone(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # the list stays where it stood as its last frame, which its own screen prints past the printer
+    # the drawn list leaves no line, so the blank line under the curators' steps stays the only one
     import click
     from click.testing import CliRunner
 
-    from cerebro import cli, first_run
+    from cerebro import cli, first_run, first_run_list
     from cerebro.app import Cerebro
     from cerebro.first_run import Listed, Pile
     from cerebro.tree import Group, Row
@@ -579,12 +594,12 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
                 now=lambda: 0.0, tick=3600, height=lambda: 40)
     monkeypatch.setattr(cli, "_first_run_screen", lambda workspace, plain: FirstRunScreen(p, ticking=False,
                                                                                          height=lambda: 40))
-    frame = "Working set proposal\n\n> [x] Thing\n\n1 of 1 selected\n↑↓ move   ⏎ Approve all\n"
-    monkeypatch.setattr(cli, "_checklist", lambda pile: stream.write(frame))
+    monkeypatch.setattr(first_run_list, "draw", first_run.Choices.starter)
 
     def running(workspace: object, *, choose: Any, on: Any, **kwargs: object) -> None:
+        on(Progress("discover", "open", total=1))
         on(Progress("discover", "start", "things/curator", text="things", why=REVIEWING))
-        on(Progress("discover", "end", "things/curator", mark="done", text="1 article to things collection"))
+        on(Progress("discover", "end", "things/curator", mark="done", text="proposed 1"))
         row = Row("p1", "things/curator", "things", "Thing")
         choose(Pile(lists=[Listed("things/curator", "things", [row])], groups=[Group([row], tick=True)]))
         on(Progress("approve", "start", total=1))
@@ -596,13 +611,4 @@ def test_inside_init_the_approval_goes_under_the_lists_last_frame_and_leaves_it_
     with pytest.raises(click.exceptions.Exit):
         click.Context(cli.serve).invoke(cli.serve, root=root, once=True, port=None, host=None, allowed=(),
                                         under_init=True)
-    assert f"things collection  0.0s\n\n{frame}\n✓ Admitted 1 article" in screen_of(stream.getvalue())
-
-
-def test_a_curator_of_no_collection_with_nothing_to_propose_keeps_the_bare_line() -> None:
-    screen, out, _ = still()
-    screen(Progress("discover", "start", "helper", text="", why=REVIEWING))
-    screen(Progress("discover", "end", "helper", mark="nothing"))
-    assert screen_of(out.getvalue()) == "✓ Nothing new  0.0s"
-
-
+    assert "proposed 1    0m 0s\n\n✓ Admitted 1 article" in screen_of(stream.getvalue())

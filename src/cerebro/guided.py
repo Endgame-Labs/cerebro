@@ -45,6 +45,7 @@ from .models import (
     read_model,
     read_models,
     setup,
+    wire_id,
 )
 from .project import _identity_list
 from .shown import shown
@@ -59,7 +60,6 @@ __all__ = ["Screen", "TerminalScreen", "Walk", "clients_menu", "models_menu",
 CAP = 120  # the most characters of a name, a domain or a model a line shows
 PROFILE_BODY = ("\nWho you are, in a few lines. Cerebro reads your addresses above to tell your side from everyone "
                 "else's.\n")
-SHORT = "accounts/fireworks/models/"  # a Fireworks model's id as settings.yaml names it; a router keeps its full id
 
 
 class Screen(Protocol):
@@ -168,6 +168,13 @@ class TerminalScreen:
         self.drawn = printer is not None and printer.styled_out and printer.styled_err
         self.alt = Apart(printer if self.drawn else None)  # a step's lobby and views, drawn apart
         self.rows = 0  # the rows the questions asked so far take, which `erase` takes away
+        self.held: list[tuple[Callable[[str], None], str]] | None = None  # lines said apart, for the main screen
+
+    def _said(self, write: Callable[[str], None], line: str) -> None:
+        if self.held is None:
+            write(line)
+        else:
+            self.held.append((write, line))
 
     def menu(self, menu: MenuList, cursor: int = 0) -> int | None:
         from .checklist import MENU_DONE, choose
@@ -179,18 +186,27 @@ class TerminalScreen:
 
     @contextmanager
     def step_apart(self) -> Iterator[None]:
-        """A step's lobby and its views on the alternate screen, and the main screen as it was
-        once the step ends, by any way out; its summary then follows on the main screen. Nothing of it where
-        the terminal does not draw."""
+        """The steps' lobbies and views on one alternate screen, a step inside it on the same, and the main screen as
+        it was once it ends, by any way out; what the steps said for the main screen then follows there. Nothing of
+        it where the terminal does not draw."""
+        if self.held is not None:
+            if not self.alt.on:  # a view too tall for the screen apart left it
+                self.alt.take()
+            yield
+            return
         if _modes() is not None:  # a key typed ahead at the questions before answers no screen of the step unseen
             import termios
 
             termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        self.held = []
         try:
             self.alt.take()
             yield
         finally:
             self.alt.leave()
+            held, self.held = self.held, None
+            for write, line in held:
+                write(line)
 
     def _count(self, line: str) -> None:
         import shutil
@@ -218,12 +234,12 @@ class TerminalScreen:
         assert p is not None
         from .output import fold
 
-        p.line("")
+        self._said(p.line, "")
         for row in fold(p.mark(mark) + " " + line, p.width(), "  "):
-            p.line(row)
+            self._said(p.line, row)
         if hint:
             for row in fold("  " + _muted_commands(p, hint), p.width(), "  "):
-                p.line(row)
+                self._said(p.line, row)
 
     def muted(self, line: str) -> None:
         """A muted line on its own after a blank line, such as why the first run waits."""
@@ -231,9 +247,9 @@ class TerminalScreen:
 
         p = self.printer
         assert p is not None
-        p.line("")
+        self._said(p.line, "")
         for row in fold(_muted_commands(p, line), p.width()):
-            p.line(row)
+            self._said(p.line, row)
 
     def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
         """The line typed, or the default for an empty one; None when input ends with nothing typed. Text typed
@@ -337,7 +353,7 @@ class TerminalScreen:
 
         @contextmanager
         def screen() -> Any:
-            if self.alt.on:  # the lobby is apart already: the view draws from the top of its screen, cleared
+            if self.alt.on:  # the lobby is apart already: the view draws over it from the top of its screen
                 self.alt.take()
                 with held_terminal():
                     yield
@@ -347,7 +363,7 @@ class TerminalScreen:
                 return
             try:
                 with held_terminal():
-                    printer.err.write("\x1b[?1049h\x1b[H\x1b[2J")
+                    printer.err.write("\x1b[?1049h")
                     printer.err.flush()
                     yield
             finally:
@@ -366,7 +382,7 @@ class TerminalScreen:
 
     def say(self, line: str) -> None:
         self._count(line)
-        self.echo(line)
+        self._said(self.echo, line)
 
     def styled(self, line: str, indent: str = "") -> None:
         """A line the walk drew itself, its styles kept: the printer's own, never the echo, which shows a control
@@ -376,19 +392,18 @@ class TerminalScreen:
 
         if self.printer is None:
             self._count(line)
-            self.echo(line)
+            self._said(self.echo, line)
             return
         for row in fold(line, self.printer.width(), indent):
             self._count(row)
-            self.printer.line(row)
+            self._said(self.printer.line, row)
 
 
 def _muted_commands(p: Printer, line: str) -> str:
-    """A line muted, each `cerebro ...` command in it, and each file or folder it names, in the accent."""
-    import re
+    """A line muted, each command of this program in it, and the sources/ folder it names, in the accent."""
+    from .output import accent_commands
 
-    parts = re.split(r"(cerebro [a-z-]+(?: [a-z<>-]+){0,2}|sources/)", line)
-    return "".join(p.key(part) if i % 2 else p.dim(part) for i, part in enumerate(parts) if part)
+    return p.dim(accent_commands(p.key, line).replace("sources/", p.key("sources/")))
 
 
 # -- the menus each step shows, built from what the step read, so a frame shows what a person sees
@@ -416,8 +431,8 @@ def template_menu(names: Sequence[str]) -> MenuList:
 ACTIVITIES = {
     "extraction": ("Extraction", "extracts facts from source records",
                    "The extraction model extracts facts from source records."),
-    "decision": ("Decision", "classifies, decides, and evaluates",
-                 "The decision model supports classification and evaluation steps used throughout the system."),
+    "decision": ("Decision", "scores sentences and answers yes or no questions",
+                 "The decision model scores each sentence against its facts, and answers small yes or no questions."),
     "compilation": ("Compilation", "compiles facts into articles", "The compilation model compiles facts into articles."),
 }
 
@@ -438,6 +453,18 @@ def _price(spec: ModelSpec) -> str:
     return out + " per million tokens" + (f" ({INCLUDED})" if priced_as else "")
 
 
+def _short(provider: str, model: str) -> str:
+    """A model by the name settings.yaml takes: a Fireworks id's last part where that part stands for the whole id, as
+    `glm-5p3` and `rune` do, else the id as it is."""
+    name = model.rsplit("/", 1)[-1]
+    return name if wire_id(provider, name) == wire_id(provider, model) else model
+
+
+def _shown(spec: ModelSpec) -> str:
+    """A job's model as the walk shows it: its provider's name and the model's, as in `Fireworks glm-5p3-flash`."""
+    return f"{PROVIDERS[spec.provider].label} {shown(_short(spec.provider, spec.model), CAP)}"
+
+
 def _named(spec: ModelSpec) -> str:
     return f"{spec.provider} {shown(spec.model, CAP)}" + (f", effort {spec.effort}" if spec.effort else "")
 
@@ -447,15 +474,14 @@ def models_menu(specs: Mapping[str, ModelSpec], status: Sequence[str] = (),
     """Model selection: one row a job, its title, the provider and model it runs on, marked done once that provider
     is in `ready`, and what the job does, then Done. Enter changes a job's model."""
     from .checklist import MenuList, MenuRow
-    from .facts import facts_decision
+    from .facts import decides_apart
     from .output import Mark
 
-    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names one with
-    # a decision API, and the keys step asks for that provider's key: the row says so when no other row names that model
-    theirs, ours = specs["decision"], facts_decision(specs)
-    also = (() if (theirs.provider, theirs.model) == (ours.provider, ours.model) else
-            (f"and {ours.provider} {ours.model}, which decides on the facts it finds",))
-    rows = [MenuRow(ACTIVITIES[job][0], f"{specs[job].provider} {shown(specs[job].model, CAP)}", ACTIVITIES[job][1],
+    # extraction decides on the facts it finds with the facts layer's own model, where the Decision row names another
+    # Typesafe model, and the keys step asks for its key: the row says so when no other row names that model
+    ours = decides_apart(specs)
+    also = (f"and {_shown(ours)}, which decides on the facts it finds",) if ours else ()
+    rows = [MenuRow(ACTIVITIES[job][0], _shown(specs[job]), ACTIVITIES[job][1],
                     mark=mark(Mark.DONE) if specs[job].provider in ready else "",
                     below=also if job == "extraction" else ()) for job in JOBS]
     return MenuList(rows, ["Model selection", "Choose a provider and model for each task.", *status],
@@ -470,13 +496,16 @@ def _usual(provider: str, job: str) -> ModelSpec | None:
 
 
 def _models_of(provider: str, job: str) -> list[ModelSpec]:
-    """The models of a provider's list prices that can run a job, by the name settings.yaml takes: a subscription's
-    are those of the API it is priced as. A provider priced as a whole, as Typesafe is, lists the job's own model."""
+    """The models of a provider that can run a job, by the name settings.yaml takes. Extraction and decision list the
+    provider's `small` tier where it has one, since they run once a record and once a fact; compilation lists every
+    model of its list prices, a subscription's those of the API it is priced as. A provider priced as a whole, as
+    Typesafe is, lists the job's own model."""
     usual = _usual(provider, job)
-    priced = [model for p, model in PRICES if p == (PROVIDERS[provider].priced_as or provider)]
+    small = PROVIDERS[provider].small if job != "compilation" else ()
+    listed = small or [model for p, model in PRICES if p == (PROVIDERS[provider].priced_as or provider)]
     out = []
-    for model in [*priced, *([usual.model] if usual else [])]:
-        name = model.removeprefix(SHORT)
+    for model in [*listed, *([usual.model] if usual else [])]:
+        name = _short(provider, model)
         if _is_rune(name) != (job == "decision") and provider == "fireworks":
             continue  # Rune decides, and decides only
         try:
@@ -487,13 +516,19 @@ def _models_of(provider: str, job: str) -> list[ModelSpec]:
 
 
 def providers_menu(job: str) -> tuple[MenuList, list[str]]:
-    """The provider picker for a job: `<Job> model provider`, the job's line, a row for each provider, then Done."""
+    """The provider picker for a job: `<Job> model provider`, the job's line, the providers it can use grouped as
+    Model provider groups them, the job's default provider first in its group, then Done. Gives the menu
+    and the provider of each row, "" for a label."""
     from .checklist import MenuList, MenuRow
 
-    names = [p for p, v in PROVIDERS.items() if job in v.jobs and _models_of(p, job)]
+    usable = [p for p, v in PROVIDERS.items() if job in v.jobs and _models_of(p, job)]
+    first = DEFAULTS[job].provider
+    groups = {group: sorted((p for p in dict.fromkeys(spec.provider for models in setups for spec in models.values())
+                             if p in usable), key=lambda p: p != first) for group, setups in SETUPS.items()}
+    rows, names = _grouped(groups, lambda p: MenuRow(PROVIDERS[p].label, "(Recommended)" if job == "decision" and
+                                                     p == first else ""), "")
     title, _, line = ACTIVITIES[job]
-    return MenuList([MenuRow(p) for p in names], [f"{title} model provider", line], end="Done", open="select",
-                    end_takes=True), names
+    return MenuList(rows, [f"{title} model provider", line], end="Done", open="select", end_takes=True), names
 
 
 def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
@@ -507,25 +542,40 @@ def model_menu(provider: str, job: str) -> tuple[MenuList, list[ModelSpec]]:
 
 
 PLAN_SECONDS = 5  # how long the step waits for a plan's program to say whether it is signed in
+ON_FIREWORKS = {**DEFAULTS, "decision": ModelSpec("fireworks", "rune", "", "decision")}  # no `init --provider` gives it
 # The step that runs every job on one provider, `init --provider`'s setup of each, in its group, before Model selection.
-SETUPS = {"Subscription": {"claude-code": "Claude", "codex": "ChatGPT"},
-          "API key": {"fireworks": "Fireworks + Typesafe", "anthropic": "Claude API", "openai": "OpenAI API"}}
+SETUPS = {"API key": (setup("fireworks"), ON_FIREWORKS, setup("anthropic"), setup("openai")),
+          "Subscription": (setup("claude-code"), setup("codex"))}
 
 
-def setups_menu(states: Mapping[str, tuple[bool, str]],
-                mark: Callable[[Any], str] = lambda m: m.symbol(False)) -> tuple[MenuList, list[str]]:
-    """Model provider: each group's label, which the cursor skips, then a row a setup with its state from `states`,
-    ready or not and in what words, and a blank line between groups. Gives the menu and the provider of each row,
-    "" for a label. Escape changes nothing."""
+def _title(models: Mapping[str, ModelSpec]) -> str:
+    return " + ".join(dict.fromkeys(PROVIDERS[spec.provider].label for spec in models.values()))
+
+
+def _grouped(groups: Mapping[str, Sequence[Any]], row: Callable[[Any], Any], label: Any) -> tuple[list[Any], list[Any]]:
+    """Each group's label, which the cursor skips, then a row an item, and a blank line between groups. Gives the rows
+    and the item of each, `label` for a label."""
+    from .checklist import MenuRow
+
+    rows: list[Any] = []
+    items: list[Any] = []
+    for n, (group, members) in enumerate(groups.items()):
+        labels = [MenuRow("", inert=True)] * bool(n) + [MenuRow(group, inert=True)]
+        rows += labels + [row(m) for m in members]
+        items += [label] * len(labels) + list(members)
+    return rows, items
+
+
+def setups_menu(states: Mapping[str, tuple[bool, str]], mark: Callable[[Any], str] = lambda m: m.symbol(False)
+                ) -> tuple[MenuList, list[Mapping[str, ModelSpec]]]:
+    """Model provider: each group's label, which the cursor skips, then a row a setup with its state from `states` by
+    its title, ready or not and in what words, and a blank line between groups. Gives the menu and the models of each
+    row, none for a label. Escape changes nothing."""
     from .checklist import MenuList, MenuRow
     from .output import Mark
 
-    rows, picks = [], []
-    for n, (group, titles) in enumerate(SETUPS.items()):
-        labels = [MenuRow("", inert=True)] * bool(n) + [MenuRow(group, inert=True)]
-        rows += labels + [MenuRow(title, states[p][1], mark=mark(Mark.DONE if states[p][0] else Mark.FAILED))
-                          for p, title in titles.items()]
-        picks += [""] * len(labels) + list(titles)
+    rows, picks = _grouped(SETUPS, lambda s: MenuRow(_title(s), states[_title(s)][1], mark=mark(
+        Mark.DONE if states[_title(s)][0] else Mark.FAILED)), {})
     head = ["Model provider", "Choose how Cerebro runs its models. Change it any time by running cerebro init again."]
     return MenuList(rows, head, open="select"), picks
 
@@ -540,10 +590,11 @@ def clients_menu(rows: Sequence[tuple[str, str, str]], status: Sequence[str] = (
 
     return MenuList([MenuRow(app, state, shown(reason, CAP), mark=mark(Mark.DONE if state == INSTALLED else
                                                                          Mark.FAILED)) for app, state, reason in rows],
-                    ["MCP clients", *status], end="Done", open="select")
+                    ["MCP clients", *status], end="Done", open="select", end_takes=True)
 
 
 INSTALLED, NOT_INSTALLED = "installed", "not installed"
+WRITING = "Adding the MCP client to {app}…"  # said under a client's view while it is written
 WRITE, UPDATE, REPLACE, SHOW = "Install for me", "Update it", "Replace it", "Let me do it"
 
 
@@ -554,7 +605,7 @@ def client_menu(app: str, choices: Sequence[str]) -> MenuList:
     from .checklist import MenuList, MenuRow
 
     return MenuList([MenuRow(choice) for choice in choices], [app, f"Add the MCP client for this workspace to {app}."],
-                    open="select", done="back")
+                    open="select")
 
 
 def manual_lines(app: str, steps: Sequence[tuple[str, str]], printer: Printer | None) -> list[str]:
@@ -598,10 +649,10 @@ def _front(path: Path) -> dict[str, Any]:
 class You:
     """Who you are and the team or organization the workspace is for, as a new workspace's first questions answer it."""
 
-    name: str = ""
-    email: str = ""
-    org: str = ""
-    domains: tuple[str, ...] = ()
+    name: str
+    email: str
+    org: str
+    domains: tuple[str, ...]
 
 
 GUESSED = "from your email's domain"
@@ -628,12 +679,11 @@ def ask(screen: Screen, prompt: str, check: Callable[[str], Any], default: str =
             screen.say(f"          {' '.join(str(error).split())}")
 
 
-def ask_you(screen: Screen, given: You = You()) -> You:
+def ask_you(screen: Screen) -> You:
     """A new workspace's first questions, in this order: your name and work email, then the team or
     organization's name and its web domain, each with the guess from the email's domain as its default, and none for an
-    address at a public mail service. What `given` holds, as init's flags give it, is not asked. Each answer is
-    checked as the flag's would be, by the same function, and asked again when it does not do. Once the input ends,
-    as with Ctrl-D, nothing more is asked, and each question left takes
+    address at a public mail service. Each answer is checked as the flag's would be, by the same function, and asked
+    again when it does not do. Once the input ends, as with Ctrl-D, nothing more is asked, and each question left takes
     no answer: the workspace is laid down with what it has."""
     ended = False
 
@@ -643,13 +693,10 @@ def ask_you(screen: Screen, given: You = You()) -> You:
         ended = ended or said is None or getattr(screen, "ended", False)
         return said or ""
 
-    name = given.name or asked("Your name", lambda v: scaffold.check_text("name", v))
-    email = given.email or asked("Your work email", scaffold.check_email)
+    name = asked("Your name", lambda v: scaffold.check_text("name", v))
+    email = asked("Your work email", scaffold.check_email)
     guessed, guess_domain = scaffold.org_guess(email)
-    org = given.org or asked("Team or organization name", lambda v: scaffold.check_text("team or organization", v),
-                             guessed, GUESSED)
-    if given.domains:
-        return You(name, scaffold.check_email(email), org, given.domains)
+    org = asked("Team or organization name", lambda v: scaffold.check_text("team or organization", v), guessed, GUESSED)
     web = asked("Team or organization web domain", scaffold.check_domain, guess_domain, GUESSED)
     if not web or web == guess_domain:  # the default taken changes nothing: the email's own domain is written
         return You(name, scaffold.check_email(email), org, ())
@@ -659,8 +706,8 @@ def ask_you(screen: Screen, given: You = You()) -> You:
 
 @dataclass
 class Walk:
-    """The steps on the workspace at `root`. `lobby` runs `connect`'s lobby there, `first_run` its first pass,
-    previewing the days it is handed, and
+    """The steps on the workspace at `root`. `lobby` runs `connect`'s lobby there, True for its Done, `first_run` its
+    first pass, previewing the days it is handed, and
     `run_tool` a client's own command, or None where it cannot be run. `home` holds the clients' config files, and
     `environ` gives their own variables. `prove` makes a key's proof call, the app's own when None. `new` says the
     workspace was laid down this run, after its first questions were asked, so they are not asked again.
@@ -671,7 +718,7 @@ class Walk:
     root: Path
     screen: Screen
     open_workspace: Callable[[Path], Any]
-    lobby: Callable[[], None]
+    lobby: Callable[[], bool]
     first_run: Callable[[int], None]
     home: Path
     command: str
@@ -683,13 +730,39 @@ class Walk:
     new: bool = False
     checks: list[str] = field(default_factory=list)
     next: str = ""
+    left: bool = field(default=False, init=False)  # Escape on the first step left the walk
 
     def all(self) -> tuple[list[str], str]:
-        """Every step in turn, then what still waits and what to run next."""
-        steps = [self.models, self.keys, self.sources, self.clients, self.run]
-        for step in steps if self.new else [self.you, self.domains, *steps]:
+        """Every step in turn, those that draw on one screen apart, then what still waits and what to run next. Done
+        on a step goes on to the next, and Escape back to the one before, what it said dropped; a step with nothing
+        to ask goes on the same way. Escape on the first leaves the walk, and nothing more is asked."""
+        import click
+
+        for step in [] if self.new else [self.you, self.domains]:
             step()
+        steps, at, way = (self.models, self.keys, self.sources, self.clients), 0, 1
+        starts = [(0, 0)] * len(steps)
+        with self._apart():
+            while 0 <= at < len(steps):
+                held = getattr(self.screen, "held", None) or []
+                starts[at] = (len(held), len(self.checks))
+                try:
+                    gone = steps[at]()
+                except KeyboardInterrupt:  # Ctrl-C at a menu leaves the walk, its screen's choice unwritten
+                    raise click.exceptions.Exit(130) from None
+                way = way if gone is None else 1 if gone else -1
+                at += way
+                if 0 <= at and way < 0:
+                    del held[starts[at][0]:], self.checks[starts[at][1]:]
+        if at < 0:
+            self.left = True
+            return self.checks, self.next
+        self.run()
         return self.checks, self.next
+
+    def _escaped(self, got: object) -> bool:
+        """Whether a menu's None is Escape, not input that ended, which asks nothing more and goes on."""
+        return got is None and self._asking()
 
     def _asking(self) -> bool:
         """Whether a step may ask: not once the input has ended, as with Ctrl-D."""
@@ -713,8 +786,8 @@ class Walk:
         drawn = self._drawn()  # where the walk draws, the workspace's summary says it: no line of its own
         say = (lambda line: None) if drawn else self.screen.say
         if not name:
-            say("you       profile.md has no name: fill it in")
-            self.checks.append("profile.md has no name: fill it in")
+            say("you       profile.md name field is empty")
+            self.checks.append("profile.md `name` field is empty")  # each check's code between backticks
         if emails:
             if name:
                 say(f"you       {shown(name, CAP)} <{shown(emails[0], CAP)}>, in profile.md")
@@ -744,7 +817,7 @@ class Walk:
         return read_models(data if isinstance(data, dict) else {})
 
     def _drawn(self) -> bool:
-        """Whether the walk draws: each step's lobby apart and its summary on the main screen."""
+        """Whether the walk draws: the steps' lobbies apart and their summaries on the main screen."""
         return bool(getattr(self.screen, "drawn", False))
 
     @contextmanager
@@ -756,32 +829,20 @@ class Walk:
         with apart():
             yield
 
-    def models(self) -> None:
+    def models(self) -> bool:
         """The provider every job runs on, as `init --provider` sets it; then Model selection, open on Done, showing
         those models: a row a job, Enter on one opens its provider, then that provider's models with their prices. Done
-        writes the provider's models; Escape writes none. Done in a picker goes back to the list with no change, and
-        Escape steps back one picker. A job picked is written to settings.yaml as it is picked; Escape at a pick writes
-        nothing."""
-        status: list[str] = []
-        cursor = len(JOBS)  # Done: Enter takes the models as they stand
-        mark = self.mark or (lambda m: m.symbol(False))
+        writes the provider's models; Escape writes none and goes back to Model provider. Done in a picker goes back to
+        the list with no change, and Escape steps back one picker. A job picked is written to settings.yaml as it is
+        picked; Escape at a pick writes nothing. False for Escape on Model provider."""
         plans: dict[str, bool] = {}
         with self._apart():
-            held = self._one_setup(plans) if self._asking() else None
-            while held is not None and self._asking():
-                specs = {**self._specs(), **held}
-                got = self.screen.menu(models_menu(specs, status, mark, self._taking(specs, plans)), cursor)
-                if got is None or got >= len(JOBS):
-                    for job, spec in held.items() if got is not None else ():  # Done
-                        self._write(job, lambda job=job, spec=spec: scaffold.set_model(self.root, job, spec))
+            while self._asking():
+                held = self._one_setup(plans)
+                if self._escaped(held):
+                    return False
+                if held is None or self._selection(held, plans):
                     break
-                cursor, job = got, JOBS[got]
-                status = []
-                picked = self._pick_model(job, specs[job])
-                if picked is None:
-                    continue
-                held.pop(job, None)
-                self._write(job, lambda spec=picked, job=job: scaffold.set_model(self.root, job, spec))  # its row says it
         specs = self._specs()
         if self._drawn():
             from .output import Mark, visible_width
@@ -791,10 +852,35 @@ class Walk:
             self.screen.styled(p.bold("Model selection"))  # type: ignore[attr-defined]
             ready, done = self._taking(specs, plans), p.mark(Mark.DONE)
             for job in JOBS:
-                p.line(f"  {done if specs[job].provider in ready else ' ' * visible_width(done)} "
-                       f"{ACTIVITIES[job][0]}: {specs[job].provider} {shown(specs[job].model, CAP)}")
-            return
+                mark = done if specs[job].provider in ready else " " * visible_width(done)
+                self.screen.styled(f"  {mark} {ACTIVITIES[job][0]}: {_shown(specs[job])}")  # type: ignore[attr-defined]
+            return True
         self.screen.say("models    " + "; ".join(f"{job} {_named(spec)}" for job, spec in specs.items()))
+        return True
+
+    def _selection(self, held: dict[str, ModelSpec], plans: dict[str, bool]) -> bool:
+        """Model selection on `held` over the workspace's models: True once Done writes them or input ends, False for
+        Escape, which writes none of `held` and keeps each job picked."""
+        status: list[str] = []
+        cursor = len(JOBS)  # Done: Enter takes the models as they stand
+        mark = self.mark or (lambda m: m.symbol(False))
+        while self._asking():
+            specs = {**self._specs(), **held}
+            got = self.screen.menu(models_menu(specs, status, mark, self._taking(specs, plans)), cursor)
+            if got is None:
+                return not self._escaped(got)
+            if got >= len(JOBS):
+                for job, spec in held.items():
+                    self._write(job, lambda job=job, spec=spec: scaffold.set_model(self.root, job, spec))
+                return True
+            cursor, job = got, JOBS[got]
+            status = []
+            picked = self._pick_model(job, specs[job])
+            if picked is None:
+                continue
+            held.pop(job, None)
+            self._write(job, lambda spec=picked, job=job: scaffold.set_model(self.root, job, spec))  # its row says it
+        return True
 
     def _one_setup(self, plans: dict[str, bool]) -> dict[str, ModelSpec] | None:
         """Model provider, open on the setup that puts the most jobs on the providers they run on now. Gives the models
@@ -802,23 +888,23 @@ class Walk:
         for Escape. Each plan's program is asked once, its answer kept in `plans`."""
         specs = self._specs()
         menu, picks = setups_menu(self._setup_states(plans), self.mark or (lambda m: m.symbol(False)))
-        at = max(range(len(picks)), key=lambda i: sum(setup(picks[i])[job].provider == specs[job].provider
-                                                      for job in JOBS) if picks[i] else -1)
+        fits = [sum(s[job].provider == specs[job].provider for job in JOBS) if s else -1 for s in picks]
+        at = fits.index(max(fits))
         got = self.screen.menu(menu, at)
-        return None if got is None else {} if got == at else dict(setup(picks[got]))
+        return None if got is None else {} if got == at else dict(picks[got])
 
     def _setup_states(self, plans: dict[str, bool]) -> dict[str, tuple[bool, str]]:
         """Each setup's state, ready or not and in what words: a plan's program signed in, not signed in or not
         installed, the programs asked side by side, and one that has not said within `PLAN_SECONDS` not signed in; a
-        key set or not, or which of a setup's keys is missing."""
+        key set, found in the environment alone or not, or which of a setup's keys is missing."""
         from concurrent.futures import ThreadPoolExecutor
 
         from .subscription import ProgramMissing, find, unready
 
         with self.open_workspace(self.root) as workspace:
             kept = workspace.secrets.names() if workspace.secrets is not None else []
-        setups = [p for titles in SETUPS.values() for p in titles]
-        programs = [p for p in setups if PROVIDERS[p].program]
+        setups = [s for group in SETUPS.values() for s in group]
+        programs = [s["compilation"].provider for s in setups if PROVIDERS[s["compilation"].provider].program]
 
         def said(p: str) -> str:
             try:
@@ -828,14 +914,19 @@ class Walk:
             return "not signed in" if unready([ModelSpec(p, "")], timeout=PLAN_SECONDS) else "signed in"
 
         with ThreadPoolExecutor(len(programs)) as pool:
-            out = {p: (word == "signed in", word) for p, word in zip(programs, pool.map(said, programs), strict=True)}
-        plans.update({p: ready for p, (ready, _) in out.items()})
-        for p in (p for p in setups if not PROVIDERS[p].program):
-            rows = key_lobby.key_rows(setup(p), kept, self.environ)
+            words = dict(zip(programs, pool.map(said, programs), strict=True))
+        plans.update({p: word == "signed in" for p, word in words.items()})
+        out = {}
+        for models in setups:
+            if word := words.get(models["compilation"].provider, ""):
+                out[_title(models)] = (word == "signed in", word)
+                continue
+            rows = key_lobby.key_rows(models, kept, self.environ)
             missing = [row.title for row in rows if not row.set]
-            out[p] = (not missing, ("keys set" if len(rows) > 1 else "key set") if not missing else
-                      f"no {missing[0]} key" if len(missing) < len(rows) else
-                      "no keys" if len(rows) > 1 else "no key")
+            found = " found in environment" if all(row.state == key_lobby.IN_ENVIRONMENT for row in rows) else " set"
+            out[_title(models)] = (not missing, ("keys" if len(rows) > 1 else "key") + found if not missing else
+                                   f"no {missing[0]} key" if len(missing) < len(rows) else
+                                   "no keys" if len(rows) > 1 else "no key")
         return out
 
     def _taking(self, specs: Mapping[str, ModelSpec], plans: dict[str, bool]) -> set[str]:
@@ -899,9 +990,10 @@ class Walk:
         read()
         return key_lobby.KeySession(self.screen, read, prove, keep, stored[0], self.mark or (lambda m: m.symbol(False)))
 
-    def keys(self) -> None:
+    def keys(self) -> bool | None:
         """The keys lobby, as `cerebro secrets` alone shows it: one row a provider the jobs use, each key typed hidden,
-        proven with one small call and kept in the workspace's secrets store."""
+        proven with one small call and kept in the workspace's secrets store. False for Escape, None when there is no
+        key to ask for."""
         import click
 
         session = self._key_session()
@@ -914,12 +1006,13 @@ class Walk:
             for line in plans:
                 self.screen.say(f"plan      {line}")
                 self.checks.append(line)
-            return
+            return None
         stopped = False
         if self._asking():
             try:
                 with self._apart():
-                    session.lobby(key_lobby.head())
+                    if not session.lobby(key_lobby.head()) and self._asking():
+                        return False
             except KeyboardInterrupt:  # Ctrl-C between one prompt and the next: what stands is said, then 130
                 self.screen.say("")
                 stopped = True
@@ -944,13 +1037,15 @@ class Walk:
                     self.checks.append(line)
         if stopped:
             raise click.exceptions.Exit(130)
+        return True
 
-    def sources(self) -> None:
-        """connect's own lobby, on this workspace, then, where the walk draws, a summary of the sources connected."""
-        if self._asking():
-            self.lobby()
+    def sources(self) -> bool:
+        """connect's own lobby, on this workspace, then, where the walk draws, a summary of the sources connected.
+        False for Escape."""
+        if self._asking() and not self.lobby() and self._asking():
+            return False
         if not self._drawn():
-            return
+            return True
         from .connect import places
         from .connect_screen import ATTENTION, CONNECTED, NO_LOGIN
         from .output import Mark
@@ -972,6 +1067,7 @@ class Walk:
         else:
             self.screen.summary(Mark.DONE, listed,  # type: ignore[attr-defined]
                                 "Manage sources with cerebro connect, or in the sources/ folder of the workspace.")
+        return True
 
     def _client_row(self, client: mcp_clients.Client, entry: mcp_clients.Entry) -> tuple[str, str, str]:
         """A client's row: installed when its config holds the server by name for this workspace,
@@ -1005,10 +1101,10 @@ class Walk:
             return [REPLACE, SHOW]
         return [UPDATE, SHOW] if held.get("command") != entry.command else [SHOW]
 
-    def clients(self) -> None:
+    def clients(self) -> bool:
         """The MCP clients lobby: each written only where the person says so, an entry another workspace holds
         replaced only on their say, and each write proven by reading its file back. A client init does not write
-        opens its steps by hand alone."""
+        opens its steps by hand alone. False for Escape."""
         from .output import Mark
 
         made = scaffold.mcp_entry(self.root, self.command)
@@ -1023,6 +1119,8 @@ class Walk:
             while self._asking():
                 rows = [self._client_row(c, entry) for c in listed]
                 got = self.screen.menu(clients_menu(rows, status, mark), cursor)
+                if self._escaped(got):
+                    return False
                 if got is None or got >= len(listed):
                     break
                 cursor, client = got, listed[got]
@@ -1037,6 +1135,8 @@ class Walk:
                         break
                 if how is None or choices[how] == SHOW:
                     continue
+                if printer is not None and hasattr(self.screen, "note"):  # the view stays while its client is written
+                    self.screen.note(WRITING.format(app=client.app))
                 try:
                     mcp_clients.write(client, entry, self.run_tool, replace=choices[how] == REPLACE)
                 except mcp_clients.ClientError as error:
@@ -1056,10 +1156,11 @@ class Walk:
             else:
                 self.screen.summary(Mark.FAILED, "No MCP clients installed",  # type: ignore[attr-defined]
                                     "Install MCP clients later with cerebro init.")
-            return
+            return True
         self.screen.say("mcp       " + (f"{', '.join(held)} {'holds' if len(held) == 1 else 'hold'} {entry.name}"
                                          if held else "no client set up for this workspace: cerebro init again "
                                                       "opens this step"))
+        return True
 
     def _nothing_to_read(self) -> bool:
         """Whether a first run would read nothing: no source is connected, as

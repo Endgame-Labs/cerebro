@@ -119,7 +119,7 @@ def test_a_curator_that_stops_at_its_budget_says_so_counts_as_a_run_and_waits_fo
            f"raise {key} there")
     assert f"skipped   things/curator: {why}" in waited.output and waited.exit_code == 0, waited.output
     shown = CliRunner().invoke(main, ["status", "--workspace", str(root)])
-    assert f"waiting   things/curator: {why}" in shown.output, shown.output
+    assert f"waiting    things/curator: {why}" in shown.output, shown.output
     (root / "agents" / "things" / "curator.md").write_text(CURATOR.replace("---\n", "---\nbudget: { tool_calls: 80 }\n", 1))
     serve_once(root)
     assert stand.asked == ["things/curator", "things/curator"]
@@ -184,7 +184,7 @@ def test_a_curator_whose_run_failed_waits_and_the_pass_and_status_say_until_when
                         r"again, or until its file, workspace\.md or settings\.yaml changes", line), waited.output
     assert waited.exit_code == 0 and waited.output.splitlines()[-1] == "Done.", waited.output
     shown = CliRunner().invoke(main, ["status", "--workspace", str(root)])
-    assert "waiting   " + line.removeprefix("skipped   ") in shown.output.splitlines(), shown.output
+    assert "waiting    " + line.removeprefix("skipped   ") in shown.output.splitlines(), shown.output
 
 
 @pytest.mark.parametrize("way", ["failed", "raise"])

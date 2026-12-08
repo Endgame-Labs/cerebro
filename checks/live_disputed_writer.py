@@ -1,15 +1,16 @@
-"""Whether a writer on real models tells a dispute as a dispute, and how much of what it writes grounding marks. Not
-part of the test suite: it calls real models and costs about a cent a try, under a cap of $1 a day for each job in each
-try.
+"""Whether a writer on real models tells a dispute as a dispute, and a retired fact as what was, and how much of what
+it writes grounding marks. Not part of the test suite: it calls real models and costs about a cent a try, under a cap
+of $1 a day for each job in each try.
 
     FIREWORKS_API_KEY=your-key TYPESAFE_API_KEY=your-key uv run python checks/live_disputed_writer.py [--tries 3]
 
 Each try makes a blank workspace with two notes whose facts contradict each other, as the facts layer pairs them,
 and one writer asked how often the weather mast logs a reading. It runs once with both facts in the writer's
-evidence, and once with only one of them, the other named on its line alone. The facts come from the stand-in facts
-layer, so the writer and grounding are the only models. It prints each article, how many of its lines landed marked,
-whether it gives both sides, and what it spent. It exits 1 when a try writes nothing, lands a marked line, or leaves
-out a side. It never prints a key.
+evidence, and once with only one of them, the other named on its line alone. Then the older fact is superseded by the
+newer one instead, and a writer asked how that changed reads both on a line with `latest: false`. The facts come from
+the stand-in facts layer, so the writer and grounding are the only models. It prints each article, how many of its
+lines landed marked, whether it gives both sides, and what it spent. It exits 1 when a try writes nothing, lands a
+marked line, or leaves out a side. It never prints a key.
 """
 
 from __future__ import annotations
@@ -49,7 +50,9 @@ Say how often the weather mast logs a reading. Cite every sentence.
 ## About
 """
 SCENARIOS = {"both sides in its evidence": WRITER,  # the writer's file, by what its evidence holds
-             "one side in its evidence": WRITER.replace("source: notes", "record: n1")}
+             "one side in its evidence": WRITER.replace("source: notes", "record: n1"),
+             "the older one retired": WRITER.replace("source: notes", "source: notes, latest: false").replace(
+                 "reading.", "reading now, and how that changed.")}
 
 
 def trial(folder: Path, writer: str) -> tuple[str, str, float]:
@@ -63,8 +66,11 @@ def trial(folder: Path, writer: str) -> tuple[str, str, float]:
         workspace.run_once(agents=False)
         one, other = layer.by_record["n1"][0], layer.by_record["n2"][0]
         one.quotes[0], other.quotes[0] = Quote(one.text, "Orla Brenn", one.at), Quote(other.text, "Tomas Weber", other.at)
-        one.status = other.status = "contradicted"
-        one.disputed_by, other.disputed_by = [replace(other, disputed_by=[])], [replace(one, disputed_by=[])]
+        if "latest: false" in writer:  # the newer fact supersedes the older one
+            one.status, one.retired_by = "superseded", [replace(other)]
+        else:
+            one.status = other.status = "contradicted"
+            one.disputed_by, other.disputed_by = [replace(other, disputed_by=[])], [replace(one, disputed_by=[])]
         workspace.store.create(Identity("things/mast", "things", "Weather mast"))
         result = workspace.run_once()
         article = workspace.store.article("things/mast")

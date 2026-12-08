@@ -210,9 +210,9 @@ def calls_go_to(settings: Mapping[str, Any]) -> dict[str, list[str]]:
 
 
 def route_lines(settings: Mapping[str, Any]) -> list[str]:
-    """One line for each host of `calls_go_to`."""
+    """One line for each host of `calls_go_to`, after its label."""
     by = calls_go_to(settings)
-    return [f"models    {', '.join(names)} calls go to {shown(url, 200)}" for url, names in by.items()]
+    return [f"{', '.join(names)} calls go to {shown(url, 200)}" for url, names in by.items()]
 
 
 def read_providers(settings: Mapping[str, Any]) -> dict[str, Route]:

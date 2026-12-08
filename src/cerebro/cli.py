@@ -51,6 +51,8 @@ from .models import INCLUDED, PROVIDERS, ModelSpec
 from .reach import reads_line
 from .run import WROTE_NOTHING
 from .runner import (
+    DISTILLING,
+    _gone,
     _shown,
     failing,
     failure,
@@ -60,6 +62,8 @@ from .runner import (
     refusal,
     run_forever,
     side_by_side,
+    stall_line,
+    stalled,
     waiting_runs,
     waits_by_hand,
 )
@@ -222,8 +226,60 @@ def _print_json(value: Any) -> None:
 
 def _echo(message: Any = "", err: bool = False, cap: int | None = LINE_CAP) -> None:
     """Print a line, with any control character in it, which a workspace's files may hold, shown as an escape. A line
-    that names a folder passes `cap=None`, and caps any part from a workspace's files itself."""
-    click.echo(shown(message, cap), err=err)
+    that names a folder passes `cap=None`, and caps any part from a workspace's files itself. At a terminal a
+    `label     words` line wraps at its spaces to the terminal's width under its words, a command to run kept whole,
+    unless it names a folder, whose path may hold spaces; with --plain, or off a terminal, as a pipe or a log reads it,
+    it stays one line."""
+    said = shown(message, cap)
+    ctx = click.get_current_context(silent=True)
+    if not (sys.stderr.isatty() if err else _terminal_out()) or ctx is not None and ctx.meta.get(PLAIN) or \
+            os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        click.echo(said, err=err)
+        return
+    import shutil
+
+    from .output import accent_commands, commands_at, fold
+
+    st = _styles()
+    label = re.match(r"[a-z]+ +(?=\S)", said)
+    if label is None or cap is None:
+        click.echo(accent_commands(lambda command: st.paint("key", command), said), err=err)
+        return
+    lead, words = said[:label.end()], said[label.end():]
+    whole = [*commands_at(words), *((m.start(), m.end()) for m in _PATH.finditer(words))]
+    for start, end in sorted(whole, reverse=True):  # a command or a path is never broken across rows, as code is not
+        words = words[:start] + words[start:end].replace(" ", "\x00") + words[end:]
+    rows = [row.replace("\x00", " ") for row in fold(words, shutil.get_terminal_size().columns - 1 - len(lead))]
+    for n, row in enumerate(rows):
+        click.echo((" " * len(lead) if n else lead) + accent_commands(lambda c: st.paint("key", c), row), err=err)
+
+
+_PATH = re.compile(r"(?:(?<=\s)|^)~?/[^\n]*?(?=, |: | \(|$)")  # a path a line names, which may hold spaces
+
+
+def _said_before_a_wait(line: str) -> None:
+    """A line said on standard error before a wait, as a sign-in's: a frame drawn apart ends with it, so it is shown
+    whole and no row of the last frame stays under it while the wait lasts."""
+    from .output import end_frame
+
+    _echo(line, err=True)
+    end_frame()
+
+
+ACCENT = "cerebro.accent"  # in the context's meta: this command's lines accent each command they name
+
+
+def _styles() -> Any:
+    """The styles of a command whose lines accent what they name, at a terminal, unless --plain, NO_COLOR or
+    TERM=dumb asks for plain text, else plain ones. The background is read from the environment, never asked of the
+    terminal."""
+    from .output import Styles, color_profile, dark_from
+
+    ctx = click.get_current_context(silent=True)
+    if not _terminal_out() or ctx is None or not ctx.meta.get(ACCENT) or ctx.meta.get(PLAIN) or \
+            os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return Styles(None)
+    return Styles(color_profile(os.environ.get), dark_from(None, os.environ.get))
 
 
 def _count(n: int, noun: str) -> str:
@@ -380,10 +436,12 @@ def _money(value: float | None, digits: int = 2) -> str:
     return f"${value:,.{digits}f}"
 
 
-def _key_line(variable: str) -> str:
+def _key_line(variable: str, stops: Sequence[str] = ()) -> str:
+    """A key not kept or set, with what it stops where the workspace's models say it."""
     provider = next((p.name for p in PROVIDERS.values() if p.variable == variable), variable)
-    return (f"key       {variable} is not set: keep the key in the workspace's secrets store with cerebro secrets set "
-            f"{provider}, or export {variable}=<your key> in the shell that runs cerebro")
+    return (f"{variable} {'required for ' + ' and '.join(stops) if stops else 'is not set'}: keep the key in the "
+            f"workspace's secrets store with cerebro secrets set {provider}, or export {variable}=<your key> in the "
+            "shell that runs cerebro")
 
 
 # -- the root: what every command takes ----------------------------------
@@ -601,16 +659,16 @@ def _not_a_zone(name: str) -> str:
             "Europe/Berlin or UTC")
 
 
-def _budget_and_zone(extraction_usd: float | None, compilation_usd: float | None, no_cap: bool, timezone: str | None,
-                     local: str | None, screen: Any) -> tuple[float | None, float | None, str | None]:
-    """Each job's daily budget and the time zone, asked on `screen`'s lines at a terminal where no option gave them.
+def _budget_and_zone(local: str | None, screen: Any) -> tuple[float | None, float | None, str | None]:
+    """Each job's daily budget and the time zone, asked on `screen`'s lines at a terminal where no option answers one.
     Once the input has ended, as with Ctrl-D, nothing more is asked and each takes its default;
     Ctrl-C ends init with 130, as at every line of the walk."""
     from .budget import BudgetError, read_caps
 
-    caps = [extraction_usd, compilation_usd]
+    caps: list[float | None] = [None, None]
+    timezone: str | None = None
     for n, (layer, job) in enumerate(scaffold.CAPPED):
-        while caps[n] is None and not no_cap:
+        while caps[n] is None:
             said = None if getattr(screen, "ended", False) else screen.text(f"Daily budget in dollars for {job}",
                                                                             default=f"{float(DAILY_USD)}")
             if said is None:
@@ -680,6 +738,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
     walk; a workspace already there, the walk alone, which shows what is set and offers the rest. Not `asking`, on a
     workspace there off a terminal or under --plain, the walk shows what is set and asks nothing."""
     from . import guided
+    from .connect_screen import accented
 
     screen = guided.TerminalScreen(printer, _echo)
     screen.ended = not asking
@@ -690,7 +749,10 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         printer.header("cerebro init", "" if new else shown(str(target), None))
     if new:
         names = scaffold.templates()
-        got = screen.menu(guided.template_menu(names))
+        try:
+            got = screen.menu(guided.template_menu(names))
+        except KeyboardInterrupt:  # Ctrl-C leaves at once, as at every line of the walk
+            raise click.exceptions.Exit(INTERRUPTED) from None
         if got is None:
             _echo("Nothing written.")
             return
@@ -698,7 +760,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         target = scaffold.check_init(target, template=template)
         you = guided.ask_you(screen)
         local = clock.local_zone()
-        extraction_usd, compilation_usd, timezone = _budget_and_zone(None, None, False, None, local, screen)
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(local, screen)
         done = scaffold.init(target, template=template, extraction_usd=extraction_usd,
                              compilation_usd=compilation_usd, timezone=timezone or local,
                              environ=os.environ, command=_own_command(), name=you.name,
@@ -724,27 +786,41 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
                          + printer.dim(" or ") + printer.link("profile.md", str(target / "profile.md"))
                          + printer.dim(" to set custom instructions."))
     ctx = click.get_current_context()
+    checks = [line] if new and (line := _public_mail(you.email, you.org, you.domains)) else []
+    ran: list[bool] = []
 
     def first(days: int) -> None:  # the first run's session begins with the days init asked it to preview
         from . import first_run
 
+        for line in checks:  # the first run's last line ends the command, so what still waits of init's is said first
+            click.echo("check     " + accented(printer, shown(line, LINE_CAP)))
+        ran.append(True)
         with open_workspace(target) as workspace:
             first_run.begin(workspace, days)
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
-    checks, then = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, end=False),
-                               first_run=first,
-                               home=_client_home(), command=_own_command(), environ=_client_environ(),
-                               run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new).all()
-    if new and (line := _public_mail(you.email, you.org, you.domains)):
-        checks.insert(0, line)
+    apart = getattr(screen, "alt", None) if drawn else None  # the walk's one screen apart, the lobby's too
+    walk = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
+                       first_run=first, home=_client_home(), command=_own_command(), environ=_client_environ(),
+                       run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new, checks=checks)
+    _, then = walk.all()
+    if ran:  # the first run ended the command with its own last line
+        return
     for line in checks:  # what still waits, as the command's last line says it
-        printer.check(line)
+        printer.check(accented(printer, line))
     if then:
         printer.next(then)
     if drawn:  # set apart from the summaries above it
         click.echo("", err=True)
-    click.echo(printer.last_line(), err=True)
+    if walk.left:  # what init wrote stays, and the walk is not done
+        from .output import Mark, accent_commands
+
+        for line in checks:
+            click.echo(f"{printer.mark(Mark.WARNING)} Check: {accent_commands(printer.key, accented(printer, line))}",
+                       err=True)
+        click.echo(accent_commands(printer.key, "Setup stopped. Run cerebro init again to finish."), err=True)
+    else:
+        click.echo(printer.last_line(), err=True)
 
 
 def _public_mail(email: str, org: str, domains: Sequence[str]) -> str:
@@ -829,36 +905,9 @@ def _created(printer: Any, done: Any) -> None:
             printer.line(row)
 
 
-def _labelled(line: str, cap: int | None = LINE_CAP) -> None:
-    """A `label     words` line of init's, wrapped at its spaces to the terminal's width under its words at a
-    terminal, so a word is never cut in two; off a terminal one line."""
-    from .output import fold
-
-    if not _terminal_out():
-        _echo(line, cap=cap)
-        return
-    import shutil
-
-    from .output import command_in
-
-    said = shown(line, cap)
-    label, words = said[:10], said[10:]
-    if not label.endswith(" ") or not words:  # no label of its own: the line as it is
-        click.echo(said)
-        return
-    command = command_in(words)  # a command to run is never broken across rows, as code is not
-    if command:
-        words = words.replace(command, command.replace(" ", "\x00"), 1)
-    rows = [row.replace("\x00", " ") for row in fold(words, shutil.get_terminal_size().columns - 1 - len(label))]
-    click.echo(label + rows[0])  # the label keeps its first word with it, a path among them
-    for row in rows[1:]:
-        click.echo(" " * len(label) + row)
-
-
 def _init_summary(done: Any, timezone: str | None) -> None:
     """What init made: the folder, whether it is trusted, what it wrote, its zone and anything to notice. At a
     terminal each line wraps at its spaces under its words, never mid-word; off one each is one line."""
-    _echo = _labelled  # the wrapping echo, under the name the lines below use
     _echo(f"workspace {done.root}", cap=None)
     if done.held:
         for line in done.held:
@@ -910,7 +959,8 @@ def _init_summary(done: Any, timezone: str | None) -> None:
               help="Run every job on one provider: an API key of anthropic, openai or fireworks (with typesafe), or "
                    "a Claude or ChatGPT plan, as claude-code or codex, through the claude or codex program, with no "
                    "key. The default is fireworks.")
-@click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn.")
+@click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn. With any "
+              "other option but --workspace, nothing is asked.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
@@ -958,15 +1008,14 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     if days is not None and not scaffold.has_curator(template):
         raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
                                    "curator has a first run: add --template gtm, or drop --preview-days")
-    if _asking():
+    if _asking() and not _answered(click.get_current_context()):
         from . import guided
 
-        # one question at a time, on a plain line, for what no flag gave
+        # one question at a time, on a plain line
         screen = guided.TerminalScreen(None, _echo)
-        you = guided.ask_you(screen, guided.You(your_name, email, org, domains))
+        you = guided.ask_you(screen)
         your_name, email, org, domains = you.name, you.email, you.org, you.domains
-        extraction_usd, compilation_usd, timezone = _budget_and_zone(extraction_usd, compilation_usd, no_cap, timezone,
-                                                                     local, screen)
+        extraction_usd, compilation_usd, timezone = _budget_and_zone(local, screen)
     timezone = timezone or local
     caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
@@ -979,14 +1028,14 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
             first_run.begin(workspace, days)
     _init_summary(done, timezone)
     if line := _public_mail(email, org, domains):
-        _labelled(f"check     {line}")
+        _echo(f"check     {line}")
     for name in done.missing_keys:
-        _labelled(_key_line(name))
+        _echo(f"key       {_key_line(name)}")
     if PROVIDERS[provider].program:
         from .subscription import unready
 
         for line in unready([ModelSpec(provider, "")]):
-            _labelled(f"plan      {line}")
+            _echo(f"plan      {line}")
     entry = done.mcp
     command = " ".join(shell_path(word) for word in [entry["command"], *entry["args"]])
     _echo("mcp       add the workspace to an MCP client. For Claude Code:")
@@ -997,11 +1046,11 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         _echo(f"            {line}", cap=None)
     where = "" if done.root == Path.cwd().resolve() else f" --workspace {shell_path(done.root)}"
     if template is None:
-        _labelled(f"next      write a first context agent: cerebro agents new <collection>/<name>{where}", cap=None)
-        _labelled("next      or start from the gtm template: cerebro init --template gtm <a new folder>")
+        _echo(f"next      write a first context agent: cerebro agents new <collection>/<name>{where}", cap=None)
+        _echo("next      or start from the gtm template: cerebro init --template gtm <a new folder>")
     else:
-        _labelled(f"next      put notes as .md files in local/, then cerebro serve --once{where}", cap=None)
-    _labelled(f"next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name>"
+        _echo(f"next      put notes as .md files in local/, then cerebro serve --once{where}", cap=None)
+    _echo(f"next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name>"
                f"{where}", cap=None)
 
 
@@ -1065,6 +1114,7 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
 def status(root: Path | None, as_json: bool) -> None:
     """What is in the workspace, what today cost, and what it is missing. For a workspace you have not trusted, what
     trusting it would allow, with nothing of it imported or run."""
+    click.get_current_context().meta[ACCENT] = True
     target = (root or Path.cwd()).resolve()
     if (target / "settings.yaml").is_file() and not trusting.trusted(target):
         allowed = trusting.allows(target)
@@ -1077,7 +1127,7 @@ def status(root: Path | None, as_json: bool) -> None:
         for line in allowed:
             _echo(line, cap=None)
         return
-    from . import standing
+    from . import first_run, standing
     from .gateway import calls_go_to, route_lines
     from .project import zone_of
 
@@ -1087,9 +1137,15 @@ def status(root: Path | None, as_json: bool) -> None:
         data |= standing.gather(workspace, data)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
+        aside = workspace.masked(first_run.set_aside(workspace))
+        if (reading := workspace.store.state(DISTILLING)) and not _gone(workspace, reading):  # its serve runs
+            data["distilling"] = {k: v for k, v in reading.items() if k != "holder"}
+        stops = {name: workspace.key_stops(name) for name in data["missing_keys"]}
+        data["notices"] = workspace.keyless_said(data["notices"], stops)
         data = workspace.masked(data)
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
+        now = workspace.clock()
         plan = {layer for layer in LAYERS if workspace.ledger.on_plan(workspace.clock(), layer)}
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
@@ -1097,88 +1153,100 @@ def status(root: Path | None, as_json: bool) -> None:
         return
     for reached in data["caps_reached"]:
         _echo(standing.cap_line(reached, zone))
-    _echo(f"workspace {data['root']}", cap=None)
+    _echo(f"workspace  {data['root']}", cap=None)
     if data["id"]:
-        _echo(f"id        {data['id']}")
-    _echo(f"timezone  {data['timezone']}")
+        _echo(f"id         {data['id']}")
+    _echo(f"timezone   {data['timezone']}")
     for line in routes:
-        _echo(line)
-    _echo(f"agents    {data['agents']} loaded")
-    _echo(f"sources   {', '.join(data['sources']) or 'none'}")
+        _echo(f"models     {line}")
+    _echo(f"agents     {data['agents']} loaded")
+    _echo(f"sources    {', '.join(data['sources']) or 'none'}")
     for name, check in data["checks"].items():
         if not check:
-            _echo(f"checked   {name}: never, so the next pass checks it")
+            _echo(f"checked    {name}: never, so the next pass checks it")
             continue
         stopped = "" if check.get("finished") else ", and it did not finish"
-        _echo(f"checked   {name}: last at {check['at']}{stopped}, next due at {check['next']} under serve")
+        _echo(f"checked    {name}: last at {check['at']}{stopped}, next due at {check['next']} under serve")
     for name, cursor in data["cursors"].items():
-        _echo(f"cursor    {name}: {_cursor_line(cursor)}")
+        _echo(f"cursor     {name}: {_cursor_line(cursor)}")
     for name, reads in data["reads"].items():
-        _echo(f"reads     {reads_line(name, reads)}")
+        _echo(f"reads      {reads_line(name, reads)}")
     if not data["facts_layer"]:
-        _echo("facts     no facts layer is plugged in, so no source's records are read yet")
+        _echo("facts      no facts layer is plugged in, so no source's records are read yet")
     else:
         facts = data["facts"]
         where = ", ".join(f"{n} from {source}" for source, n in facts["by_source"].items())
         disputed = f", {facts['contradicted']} contradicted" if facts.get("contradicted") else ""
-        _echo(f"facts     {facts['current']} current{disputed}, from {_count(facts['records'], 'record')}"
+        _echo(f"facts      {facts['current']} current{disputed}, from {_count(facts['records'], 'record')}"
                    + (f": {where}" if where else ": a pass reads the sources, as cerebro serve --once"))
         if dropped := facts.get("dropped"):
             why = ", ".join(f"{name} {n}" for name, n in dropped["why"].items())
-            _echo(f"dropped   {_count(dropped['candidates'], 'candidate fact')} from "
+            _echo(f"dropped    {_count(dropped['candidates'], 'candidate fact')} from "
                   f"{_count(dropped['records'], 'record')} did not pass the facts layer's checks, so "
                   f"{'it was' if dropped['candidates'] == 1 else 'they were'} not kept" + (f": {why}" if why else ""))
+    if reading := data.get("distilling"):  # once no call landed for as long as one may take, what was last heard
+        from datetime import datetime
+
+        from .progress import elapsed
+
+        since = datetime.fromisoformat(reading["since"])
+        quiet = (now - max(since, datetime.fromisoformat(reading["landed"]))).total_seconds()
+        _echo(f"distilling {reading['source']}: 1 record, in progress for {elapsed((now - since).total_seconds())}"
+              + (f", stalled for {elapsed(quiet)}" if stalled(quiet) else ""))
+        if stalled(quiet):
+            _echo(f"{_GOES_ON}{stall_line(reading['provider'], reading.get('said'))}")
     if unread := data["unread"]:
         n = sum(unread.values())
         by = ": " + ", ".join(f"{count} from {source}" for source, count in unread.items()) if len(unread) > 1 else ""
-        _echo(f"unread    {_count(n, 'record')} {'waits' if n == 1 else 'wait'} to be read{by}")
+        _echo(f"unread     {_count(n, 'record')} {'waits' if n == 1 else 'wait'} to be read{by}")
     if waiting := data["tells_waiting_ids"]:  # every id is named, not only a count
-        _echo(f"underived {_count(len(waiting), 'tell')} whose facts have not derived yet: {', '.join(waiting)}. The "
+        _echo(f"underived  {_count(len(waiting), 'tell')} whose facts have not derived yet: {', '.join(waiting)}. The "
               "next pass tries again.", cap=None)
     shown = ", ".join(f"{c}: {n}" for c, n in data["articles"].items())
-    _echo(f"articles  {shown or 'none yet'}")
+    _echo(f"articles   {shown or 'none yet'}")
     if waits := data["pending"]:
-        _echo(f"pending   {_count(len(waits), 'article')} not yet written:")
+        _echo(f"pending    {_count(len(waits), 'article')} not yet written:")
         for id in waits[:PENDING_SHOWN]:
             _echo(f"{_GOES_ON}{id}")
         if len(waits) > PENDING_SHOWN:
             _echo(f"{_GOES_ON}and {len(waits) - PENDING_SHOWN} more")
     if data["requests"]["total"]:
-        _echo(f"requests  {_rates(data['requests'])}")
-    _echo(f"working   {_count(data['working_set'], 'article')} in the working set")
+        _echo(f"requests   {_rates(data['requests'])}")
+    _echo(f"working    {_count(data['working_set'], 'article')} in the working set")
     if data["archived"]:
-        _echo(f"archived  {_count(data['archived'], 'article')} out of the working set")
+        _echo(f"archived   {_count(data['archived'], 'article')} out of the working set")
     for id in data["leftover"]:
-        _echo(f"leftover  {id}: agents/{id}.md is gone, so no agent writes it. It stays in the working set until you "
+        _echo(f"leftover   {id}: agents/{id}.md is gone, so no agent writes it. It stays in the working set until you "
               f"run cerebro archive {id}")
     if data["compile_order"]:
-        _echo(f"order     {data['compile_order']}")
+        _echo(f"order      {data['compile_order']}")
     for agent, run in data["last_runs"].items():
         why = f": {run['note']}" if run.get("note") else ""
         if run["status"] == "skipped":  # no model ran on the article, which the next pass runs
-            _echo(f"skipped   {run['target']} at {run['ended_at']}{why}")
+            _echo(f"skipped    {run['target']} at {run['ended_at']}{why}")
         else:
-            _echo(f"ran       {agent}: {run['status']} at {run['ended_at']} on {run['model']}{why}")
+            _echo(f"ran        {agent}: {run['status']} at {run['ended_at']} on {run['model']}{why}")
     _failing_lines(data)
     for line in data["waits"]:  # a run that waits after it failed or stopped at its budget, and until when
-        _echo(f"waiting   {line}")
+        _echo(f"waiting    {line}")
     if data["waiting"]:
         waiting = data["waiting"]
-        _echo(f"review    {waiting} proposal{'' if waiting == 1 else 's'} {'is' if waiting == 1 else 'are'} "
+        _echo(f"review     {waiting} proposal{'' if waiting == 1 else 's'} {'is' if waiting == 1 else 'are'} "
                    f"awaiting review: decide {'it' if waiting == 1 else 'them'} with cerebro review")
+    _print_set_aside(aside)
     for said in data["instructions"]:  # every instruction that stands for an article's writers, a person's first
         who = (f"{said['by']} instructs its writers, until a person gives theirs" if said["kind"] == "agent" else
                f"{said['by']}, {KIND_WORDS.get(said['kind'], said['kind'])}, instructs its writers")
-        _echo(f"instruct  {said['article']}: {who}: {one_line(said['text'], 200)}")
+        _echo(f"instruct   {said['article']}: {who}: {one_line(said['text'], 200)}")
     for expire in data["expires"]:
-        _echo(f"expire    {expire['id']} flags \"{expire['title']}\" ({expire['target']}) as out of date, awaiting "
+        _echo(f"expire     {expire['id']} flags \"{expire['title']}\" ({expire['target']}) as out of date, awaiting "
               f"review: {expire['reason'] or 'no reason given'}")
     spent, caps = data["spent_today"], data["caps"]
     rerank = data["rerank"]
     if rerank["on"]:
-        click.echo(f"search    matching re-ranks its best {rerank['top']} hits on {rerank['model']}")
+        click.echo(f"search     matching re-ranks its best {rerank['top']} hits on {rerank['model']}")
     elif rerank["asked"]:
-        click.echo("search    search.rerank is on, and with no decision model matching keeps its search order")
+        click.echo("search     search.rerank is on, and with no decision model matching keeps its search order")
     shown = ["extraction", "compilation"] + (["evaluation"] if spent.get("evaluation") else []) + (
         ["rerank"] if rerank["on"] or spent.get("rerank") else [])  # evals when run, re-ranking when on
     decided = spent["decisions"]  # each job's share that went to decision model calls, which count toward it
@@ -1189,25 +1257,25 @@ def status(root: Path | None, as_json: bool) -> None:
                                                             else "")
               + (f" (decisions {_money(decided[layer], digits)})" if layer in decided else f" ({INCLUDED})"
                  if layer in plan else "") for layer in shown]
-    _echo(f"spent     today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
+    _echo(f"spent      today {_money(spent['total'], digits)}: {', '.join(layers)}. Daily budgets reset at "
           f"{resets:%H:%M %Z}.")
     for name in data["missing_keys"]:
-        _echo(_key_line(name))
+        _echo(f"key        {_key_line(name, stops[name])}")
     for own in data["agent_keys"]:
-        _echo(f"key       agents/{own['agent']}.md runs on {own['provider']} {own['model']}, and no key for it is kept "
+        _echo(f"key        agents/{own['agent']}.md runs on {own['provider']} {own['model']}, and no key for it is kept "
               f"or set: run cerebro secrets set {own['provider']}, or export {own['variable']}")
     for model in data["unpriced"]:
-        _echo(f"price     {standing.price_line(model, held_to)}")
+        _echo(f"price      {standing.price_line(model, held_to)}")
     for line in data["kinds"]:
-        _echo(f"notice    {line}")
+        _echo(f"notice     {line}")
     for name in data["missing_logins"]:
-        _echo(f"login     sources/{name}.yaml needs a login, and none is kept: run cerebro connect {name}")
+        _echo(f"login      sources/{name}.yaml needs a login, and none is kept: run cerebro connect {name}")
     for line in data["plans"]:
-        _echo(f"plan      {line}")
+        _echo(f"plan       {line}")
     for line in data["refused"]:
-        _echo(f"refused   {line}")
+        _echo(f"refused    {line}")
     for line in data["notices"]:
-        _echo(f"notice    {line}")
+        _echo(f"notice     {line}")
     if data["grounding"]:  # a total, then a line an article, counts alone
         from .ground import counted
 
@@ -1215,7 +1283,7 @@ def status(root: Path | None, as_json: bool) -> None:
         for tally in data["grounding"].values():
             total.update(tally)
         n = len(data["grounding"])
-        _echo(f"grounding {n} article{'' if n == 1 else 's'}: {counted(total)}")
+        _echo(f"grounding  {n} article{'' if n == 1 else 's'}: {counted(total)}")
         for target, tally in sorted(data["grounding"].items()):
             _echo(f"{_GOES_ON}{target}: {counted(tally)}")
     if data["check"]:
@@ -1223,7 +1291,7 @@ def status(root: Path | None, as_json: bool) -> None:
 
 
 
-_GOES_ON = " " * 10  # a line that goes on with the line above it, under its words
+_GOES_ON = " " * 11  # a line that goes on with the line above it, under its words
 _NAMED = 5  # records named on a source's line of the failed lines; the rest are counted
 PENDING_SHOWN = 5  # pending articles `status` names, one a line; the rest are counted
 
@@ -1248,21 +1316,21 @@ def _failing_lines(data: dict[str, Any]) -> None:
     """The failing, held and failed lines of `status`: each agent whose last run failed, each run held after failing
     and when it runs again, and the records each pass tries again, by source."""
     if failing := data["failing"]:
-        _echo(f"failing   {_count(len(failing), 'agent')} whose last run failed, each tried again when next due or "
+        _echo(f"failing    {_count(len(failing), 'agent')} whose last run failed, each tried again when next due or "
               "by cerebro agents run <id>")
         for agent in failing:
             since = f", failing since {agent['since']}" if agent["since"] != agent["at"] else ""
             why = f": {agent['reason']}" if agent["reason"] else ""
             _echo(f"{_GOES_ON}{agent['agent']} at {agent['at']}{since}{why}")
     if held := data["held_runs"]:
-        _echo(f"held      {_count(len(held), 'agent run')} held after failing, each until the time shown, its evidence "
+        _echo(f"held       {_count(len(held), 'agent run')} held after failing, each until the time shown, its evidence "
               "moves or its schedule comes")
         for run in held:
             _echo(f"{_GOES_ON}{run['agent']} on {run['article']}: failed {_count(run['times'], 'time')}, runs again "
                   f"after {run['until']}" + (f": {run['reason']}" if run["reason"] else ""))
     if records := data["failed_records"]:
         one = len(records) == 1
-        _echo(f"failed    {_count(len(records), 'record')} failed on {'its' if one else 'their'} last try, and "
+        _echo(f"failed     {_count(len(records), 'record')} failed on {'its' if one else 'their'} last try, and "
               f"each pass tries {'it' if one else 'them'} again")
         by_source: dict[str, list[str]] = {}
         for record in records:
@@ -1489,6 +1557,7 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
     when and why, to accept, reject or skip. With --json it prints them and asks nothing. With --accept, --reject, --accept-from or
     --reject-from it decides those and asks nothing: a first run's list is decided this way off a terminal. Off a
     terminal it asks nothing."""
+    click.get_current_context().meta[ACCENT] = True
     # each value is read as one line of CSV: spaces and empty items kept
     accept, reject, accept_from, reject_from = (
         tuple(id for given in option for id in _named(given, name)) for option, name in
@@ -1568,12 +1637,36 @@ def review_command(root: Path | None, accept: tuple[str, ...], reject: tuple[str
 
         printer = _drawing(bool(click.get_current_context().meta.get(PLAIN)))
         if printer is not None and _review_screen(workspace, printer):
+            _print_set_aside(workspace.masked(first_run.set_aside(workspace)))
             return
         walked = reviewing.walk(workspace, YOU, ask=ask if _asking() else None, say=_echo)
         held = reviewing.held_lines(workspace)
+        aside = workspace.masked(first_run.set_aside(workspace))
     _echo(reviewing.summary(walked))
     for line in held:
         _echo(f"waiting   {line}")
+    _print_set_aside(aside)
+
+
+def _print_set_aside(aside: dict[str, Any]) -> None:
+    """What the curators set aside in the first run, as status and review end with it: the total, then each
+    collection and its count, then its reasons, each count right-aligned and its reason muted, wrapped under itself."""
+    if not aside:
+        return
+    from .output import Mark, fold
+
+    st = _styles()
+    width = shutil.get_terminal_size().columns - 1 if _terminal_out() else 10_000
+    total = sum(n for counts in aside.values() for n, _ in counts)
+    click.echo(f"{st.paint('muted', Mark.QUIET.symbol(st.on))} Set aside {total:,} potential "
+               f"article{'' if total == 1 else 's'}")
+    for collection, counts in aside.items():
+        click.echo(f"    {shown(collection, 120)}: {sum(n for n, _ in counts):,}")
+        wide = max(len(f"{n:,}") for n, _ in counts)
+        for n, why in counts:
+            lead = f"      {n:>{wide},}  "
+            for at, row in enumerate(fold(st.paint("muted", shown(why, 300)), width - len(lead))):
+                click.echo((" " * len(lead) if at else lead) + row)
 
 
 def _review_screen(workspace: Any, printer: Any) -> bool:
@@ -2778,7 +2871,7 @@ def _connect_one(root: Path | None, source: str, given: str | None, replace: boo
 
         try:
             done = connect(workspace, source, given=given, ask=ask if _asking() else None, replace=replace,
-                           open_browser=webbrowser.open, say=lambda line: _echo(line, err=True),
+                           open_browser=webbrowser.open, say=_said_before_a_wait,
                            source=new_source(source) if adding else None,
                            tell=tell, write=write, step=step)
         except NotATerminal as error:
@@ -3085,41 +3178,50 @@ def _end(root: Path | None, failed: dict[str, str], printer: Any) -> None:
     click.echo(printer.last_line(), err=True)
 
 
-def _lobby(root: Path | None, printer: Any, end: bool = True) -> None:
+def _lobby(root: Path | None, printer: Any, end: bool = True, apart: Any = None) -> bool:
     """The lobby: the workspace's sources and the kinds it could add, until Escape or Done. Each row opened runs
     that source's connect and its picker; a kind not added is added once its connect succeeds. An empty first
     answer connects it later, with no failure. A connect that fails says so with the
     command to run, and its row needs attention, with why, until a connect succeeds. A workspace that does not open
     says why and ends the command. On the way out, the last line names each row
-    that needs attention, or what to connect next."""
+    that needs attention, or what to connect next. `apart` is init's screen apart, which the lobby draws on and
+    leaves to init. True for Done, False for Escape."""
     from .connect_screen import Apart
 
     status: list[str] = []
     failed: dict[str, str] = {}
     at, opened = 0, ""
-    apart = Apart(printer)  # the lobby and the views it opens draw on the alternate screen
+    screen = apart or Apart(printer)  # the lobby and the views it opens draw on the alternate screen
     try:
-        _lobby_rows(root, printer, apart, status, failed, at, opened)
+        done = _lobby_rows(root, printer, screen, status, failed, at, opened)
     finally:
-        apart.leave()
+        if apart is None:
+            screen.leave()
     if end:  # init's walk goes on to its next step instead
         _end(root, failed, printer)
+    return done
 
 
 def _lobby_rows(root: Path | None, printer: Any, apart: Any, status: list[str], failed: dict[str, str], at: int,
-                opened: str) -> None:
-    """The lobby's menu on its screen apart, until Escape or Done, each row opened in turn."""
-    from .connect import ConnectBack, ConnectLater
+                opened: str) -> bool:
+    """The lobby's menu on its screen apart, until Escape or Done, each row opened in turn. True for Done."""
+    from .connect import ConnectBack, ConnectLater, places
     from .connect_screen import lobby
     from .output import Mark
 
+    rows: list[Any] = []
     while True:
-        rows = [p for p in _rows(root, failed) if p.viewed]  # the lobby shows only what connect has a view for
-        at = next((i for i, p in enumerate(rows) if p.name == opened), at)  # the cursor stays on the row opened
-        apart.take()
-        got = lobby(rows, printer, at, status)
-        if got is None:
-            break
+        with open_workspace(root) as workspace:
+
+            def read() -> list[Any]:  # each draw reads where each source stands now, as one kept from elsewhere
+                rows[:] = [p for p in places(workspace, failed) if p.viewed]  # those connect has a view for
+                return rows
+
+            at = next((i for i, p in enumerate(read()) if p.name == opened), at)  # the cursor stays on the row opened
+            apart.take()
+            got = lobby(read, printer, at, status)
+        if got is None or got >= len(rows):
+            return got is not None
         at, place = got, rows[got]
         opened = place.name
         if (said := _cli_owner(root, place.name)) is not None:  # a login another program holds: its view
@@ -3562,11 +3664,11 @@ def eval_command(suite: Path, root: Path | None, group: str, workers: int, no_mo
 
 # -- the first run's list -------------------------------------------------------------------------------------------
 
-def _screen(approve_suggested: bool, plain: bool) -> Callable[[Any], Any] | None:
+def _screen(approve_suggested: bool, plain: bool, screen: Any) -> Callable[[Any], Any] | None:
     """The screen a first run's list is shown on: with --approve-suggested it is printed and what it ticks approved;
     at a terminal the checkbox list, or with --plain the plain list and its accept line; off a terminal none, and the
     list waits. It sees the list and gives the choices, and the engine applies them: it reads nothing of the
-    workspace."""
+    workspace. `screen` is the first run's live screen, if it draws one."""
     from .first_run import Choices, lines
 
     if not (approve_suggested or plain or _asking()):
@@ -3587,7 +3689,7 @@ def _screen(approve_suggested: bool, plain: bool) -> Callable[[Any], Any] | None
                       "review")
             return choices
         if not plain and _asking():
-            return _checklist(pile)
+            return _checklist(pile, screen)
         for line in lines(pile):
             _echo(line)
         return _accept_line(pile)
@@ -3595,11 +3697,12 @@ def _screen(approve_suggested: bool, plain: bool) -> Callable[[Any], Any] | None
     return choose
 
 
-def _checklist(pile: Any) -> Any:
-    """The checkbox list, at a terminal that takes raw keys: the choices once Enter is pressed, or None for Escape.
+def _checklist(pile: Any, screen: Any) -> Any:
+    """The checkbox list, at a terminal that takes raw keys: the choices once Enter is pressed, or None for Escape,
+    and no line of it left on the live `screen`.
     Where the terminal refuses raw keys, or NO_COLOR asks for plain text, or the list holds no row, the plain list
     and its accept line stand in. The widget and Textual load here, only when a list is drawn."""
-    from .first_run import lines, said_lines
+    from .first_run import lines
 
     if pile.rows():
         from .checklist import NoRawKeys
@@ -3610,9 +3713,8 @@ def _checklist(pile: Any) -> Any:
         except NoRawKeys:
             pass
         else:
-            if said := said_lines(pile):
-                for line in ["", "What the curators left out:", *(f"  {line}" for line in said)]:
-                    _echo(line)
+            if screen is not None:
+                screen.erased = True
             return got
     for line in lines(pile):
         _echo(line)
@@ -3738,7 +3840,7 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
                 _echo(line)
         for line in out.lines:  # a list that waits says so; one that ends with nothing built is said plain
             _echo(f"waiting   {line}" if out.waits else line)
-        for line in [*already, *getattr(out, "after", ())]:  # how many wait, when nothing was approved
+        for line in [*already, *map(_waiting, getattr(out, "after", ()))]:  # how many wait, when nothing was approved
             _echo(line)
         if out.waits:
             raise SystemExit(2)
@@ -3746,19 +3848,21 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
             _echo(f"next      {out.next}")
         return
     waiting = list(getattr(out, "after", ()))  # how many rows of the list wait
-    after = [*already, *waiting]  # said after the summary
+    after = [*already, *map(_waiting, waiting)]  # said after the summary
     out.result.warnings += out.lines
     if screen is not None:  # on a terminal the last line is last
         out.result.notices += already
         after = []
     agents = workspace.agents if workspace is not None else ()
     fails = _pass_fails(out.result, agents, admitted=sum(len(applied.accepted) for applied in out.applied))
-    if screen is not None:  # what waits is said once: named by the last line, or above a last line that says it failed
+    if screen is not None:  # what waits is said once: under the last line, or above a last line that says it failed
         if fails:
             out.result.warnings[:0] = waiting
+        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said, ending=out.ending,
+                   done="First run complete")
         for line in [] if fails else waiting:
-            screen.p.check(line)
-        _print_end(screen, _masked(out.result, root), fails, said=screen.lines_said, ending=out.ending)
+            screen.p.line("")
+            screen.p.line(_waiting(line, screen.p))
     else:
         _print(_masked(out.result, root))
     for line in [*after, *(out.ending if screen is None else [])]:  # after the summary
@@ -3867,7 +3971,7 @@ def _serve_once(workspace: Cerebro, approve_suggested: bool, plain: bool, under_
     if screen is not None and under_init:  # a blank line under the Ready block sets the run apart
         screen.p.line("")
     told, failures = _first_failures(_echo if screen is None else screen.say)
-    choose, ask_more = _screen(approve_suggested, plain), _ask_more if asking else None
+    choose, ask_more = _screen(approve_suggested, plain, screen), _ask_more if asking else None
     if screen is not None:  # a list or a question takes the screen once what is live there has gone
         choose = _settled(screen, choose)
         ask_more = _settled(screen, ask_more)
@@ -3938,7 +4042,7 @@ def _stopped(screen: Any, workspace: Cerebro) -> None:
 
 
 def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = frozenset(),  # type: ignore[assignment]
-               ending: list[str] | None = None) -> None:
+               ending: list[str] | None = None, done: str = "Done.") -> None:
     """How a pass ends on a terminal: its region drawn a last time with
     what the pass warned of each article threaded under its row, then a table of what it did, then each line the
     region did not show, each warning once on stderr, and the last line, which counts them. A first run's build says `ending` above the last line, which then names nothing next. What the
@@ -3963,13 +4067,16 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
         ("Facts withdrawn", result.retracted), ("Articles written", len(result.compiled)),
         ("Agents run", len(result.runs))) if n])
     width = p.width()
+    from .output import accent_commands
+
     for kind, lines in (("refused", result.refused), ("notice", result.notices)):
         for line in lines:
-            p.line(f"{kind:<9} " + _wrap(line, 10, width))
+            p.line(accent_commands(p.key, f"{kind:<9} " + _wrap(line, 10, width)))
     if result.held:
-        p.line(f"held: {len(result.held)} agent run{'' if len(result.held) == 1 else 's'} · cerebro status")
+        runs = f"{len(result.held)} agent run{'' if len(result.held) == 1 else 's'}"
+        p.line(f"held: {runs} · " + p.key("cerebro status"))
     for line in result.stops:
-        p.line(_wrap(line, 0, width))
+        p.line(accent_commands(p.key, _wrap(line, 0, width)))
     # a warning no row threads is said on stderr, once, so the last line names the first by its path alone
     for line in warnings:
         if line not in threaded and line not in said:
@@ -3984,13 +4091,22 @@ def _print_end(screen: Any, result: PassResult, fails: bool, said: set[str] = fr
     p.said_above(result.halted)  # a host or a plan's program its calls stopped for: said above, in the stop lines
     if ending:
         for line in ending:
-            p.line(_wrap(line, 0, width))
+            p.line(accent_commands(p.key, _wrap(line, 0, width)))
     elif result.next:
         p.next(result.next)
     elif not fails:
         p.next("cerebro serve, to keep it current")
     # the last line, broken at a space where it passes the terminal's width, as every line of the run's end
-    p.err_line(_wrap(p.last_line(failed=fails, run=result.next or "cerebro serve --once"), 2, width))
+    p.err_line(_wrap(p.last_line(failed=fails, run=result.next or "cerebro serve --once", done=done), 2, width))
+
+
+def _waiting(line: str, p: Any = None) -> str:
+    """What waits for the person, marked as waiting, its command in the accent where `p` styles."""
+    from .output import Mark, accent_commands
+
+    if p is None:
+        return f"{Mark.WAITING.symbol(False)} {line}"
+    return p.mark(Mark.WAITING) + " " + accent_commands(p.key, line)
 
 
 def _first_run_screen(workspace: Cerebro, plain: bool) -> Any:

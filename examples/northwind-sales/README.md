@@ -81,7 +81,7 @@ evidence:
 So the April pilot review, the June go-live and the first order in the CRM are read for Kettleby's article, and for nothing else. `cerebro status` shows both reaches:
 
 ```text
-reads     local: everything since 2026-09-01, and what agent evidence reaches since 2025-11-30
+reads      local: everything since 2026-09-01, and what agent evidence reaches since 2025-11-30
 ```
 
 ### Keys carry the reach

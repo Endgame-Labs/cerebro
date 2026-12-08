@@ -349,5 +349,7 @@ def test_the_progress_screen_ends_a_row_that_ran_and_wrote_nothing_quiet_with_it
     screen(Progress("compile", "start", "things/first"))
     screen(Progress("compile", "end", "things/first", mark="ran", text=f"ran and wrote nothing: {DECLINED}"))
     screen.finish()
-    row = [line for line in out.getvalue().splitlines() if "things/first" in line][-1]  # the frame drawn last
-    assert row.lstrip().startswith("[-] first") and f"ran and wrote nothing: {DECLINED}" in row, row
+    last = out.getvalue().splitlines()
+    at = max(n for n, line in enumerate(last) if "things/first" in line)  # its row in the frame drawn last
+    assert last[at].lstrip().startswith("[-] things/first"), last[at]
+    assert f"ran and wrote nothing: {DECLINED}" in " ".join(line.strip() for line in last[at + 1:at + 4])  # under it

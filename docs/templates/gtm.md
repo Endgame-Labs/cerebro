@@ -15,7 +15,7 @@ next      put notes as .md files in local/, then cerebro serve --once --workspac
 next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name> --workspace ~/wikis/sales-wiki
 ```
 
-Your domain matters here. `--domain` writes it into `workspace.md` as your own, which is how the agents tell your team from your customers. Leave it out, and `init` asks for it at a terminal:
+Your domain matters here. `--domain` writes it into `workspace.md` as your own, which is how the agents tell your team from your customers. Leave it out, and `init` takes the domain of your `--email`, unless it is public mail such as gmail.com. Leave out both, and your side has no domain until you add it under `domains:`:
 
 ```markdown
 ---

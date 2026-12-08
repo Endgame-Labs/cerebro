@@ -7,7 +7,8 @@ reaches a tool or any other module. This is the only module that imports Pydanti
 The file follows the parts of a run:
 
 - What the model is told. Bundled prompts wrap the agent's own words: `rules`, or `curator` for a curator, then the
-  headings its `# Output` names, as guidance, or for a subagent the heading its content goes under. The opening names
+  headings its `# Output` names, as guidance, or for a subagent the heading its content goes under. A writer on a
+  model that holds a reply to a known limit is told that limit after its rules. The opening names
   the article a writer writes, by its path. Evidence reaches the model as data, inside one `<evidence>` block whose
   tags no evidence can spell, so nothing a source or a person wrote reads as an instruction. The model hands in with the
   loop's own output tools, named for its role, and one more to say there is nothing to write, with why. An agent file's
@@ -67,7 +68,19 @@ from .errors import ArgumentsRefused, CerebroError
 from .evidence import Evidence
 from .file import File
 from .gateway import STOP
-from .models import DEADLINE, PROVIDERS, RETRIES, TRIES, WAIT_MOST, ModelSpec, TokenCount, Tried, cost, wire_id
+from .models import (
+    DEADLINE,
+    PROVIDERS,
+    REPLY_MOST,
+    RETRIES,
+    TRIES,
+    WAIT_MOST,
+    ModelSpec,
+    TokenCount,
+    Tried,
+    cost,
+    wire_id,
+)
 
 if TYPE_CHECKING:
     from pydantic_ai.messages import BinaryContent, ModelMessage, ModelResponse
@@ -483,21 +496,25 @@ def left_out_of(args: dict[str, Any]) -> list[tuple[int, str]] | None:
     return [(r["count"], " ".join(r["reason"].split()).rstrip(".")) for r in reasons]
 
 
-def instructions(agent: Agent, root: Path | None = None) -> str:
-    """What the model is told before the agent's own words: the run's rules, then the headings its `# Output` names,
-    as guidance, and those its `rendered:` hands to code, to leave out, or for a subagent the heading the wiki puts its
-    content under. A prompt ejected into `root/prompts/`
-    takes the place of the bundled one."""
+REPLY_LIMIT = ("Your reply holds at most {:,} tokens, your thinking included, and thinking can spend half of them or "
+               "more. With its citations, a word of your text takes about three tokens. Plan a text that fits: when "
+               "you are asked for more than fits, such as every row of a long list, write each row shorter or group "
+               "rows, and say in your text what you grouped.")
+
+
+def instructions(agent: Agent, root: Path | None = None, model: str = "") -> str:
+    """What the model is told before the agent's own words: the run's rules, for a writer on a `model`, as
+    `model_name` names it, that holds a reply to a known limit with that limit, then the headings its `# Output`
+    names, as guidance, or for a subagent the heading the wiki puts its content under. A prompt ejected into
+    `root/prompts/` takes the place of the bundled one."""
     rules = prompts.load("curator" if agent.role == "curator" else "rules", root)
+    provider, _, wire = model.partition(":")
+    if agent.role != "curator" and (most := REPLY_MOST.get((provider, wire), 0)):
+        rules += "\n" + REPLY_LIMIT.format(most)
     if agent.role == "subagent" and agent.output:
         rules += "\n" + prompts.fill("part", root, heading=agent.output[0])
-    elif agent.role != "curator":
-        if agent.output:
-            rules += "\n" + prompts.fill("output", root, headings=", ".join(agent.output))
-        if agent.rendered:  # the headings code writes, in the Output's order, then any it does not list
-            built = [h for h in agent.headings if h in agent.rendered]
-            built += [h for h in agent.rendered if h not in built]
-            rules += "\n" + prompts.fill("rendered", root, headings=", ".join(f'"{h}"' for h in built))
+    elif agent.role != "curator" and agent.output:
+        rules += "\n" + prompts.fill("output", root, headings=", ".join(agent.output))
     return f"{rules}\n\n{agent.prompt}"
 
 
@@ -1218,7 +1235,9 @@ def masked(value: Any, mask: Callable[[str], str]) -> Any:
     kind of string keeps its kind. A string that holds JSON, or a value's `repr`, is masked as the text each quoted
     string in it spells too, as `_spelled` does. Bytes are masked as the text they spell, so neither they nor their
     base64 or escapes carry a value. A file's bytes are masked as text when its media type is text a mask can read,
-    and left alone otherwise."""
+    and left alone otherwise. A number holds no value, and is handed back at once."""
+    if isinstance(value, (int, float)):
+        return value
     if isinstance(value, str):
         out = mask(_spelled(value, mask))
         return value if out == value else out
@@ -1575,7 +1594,7 @@ class PydanticRun(AgentRun):
         takes = _Candidates(agent, REVIEW.get())
         writes = takes.writes
         text = opening(agent, evidence, self.clock().astimezone(self.zone), self.root, self._mask())
-        told = instructions(agent, self.root)
+        told = instructions(agent, self.root, name)
         room = _Room(budget.tokens_per_run, told + text, budget.tool_calls, deciding=not writes,
                      decisions=[getattr(t, "__name__", "") for t in tools if getattr(t, "decides", False)])
 

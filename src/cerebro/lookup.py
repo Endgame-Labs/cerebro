@@ -8,9 +8,10 @@ seam, and `StoreLookup` answers it over a store, the facts layer, and the kinds 
   an email that matches nothing falls back to its domain. It makes no near match, which would need a model.
 - `query` reads one source: a collection, `facts`, a log, or an app's kind. Every other key is a filter, a field and
   a value, and a value may be a window, read at the lookup's clock in its time zone (see `window`). Matches come
-  newest first, `count` counts them all, and `limit` and `offset` page through them. A query of `facts` holds each
-  record at its latest revision, unless it says `latest: false`: then the facts earlier saves gave come too, each
-  marked `replaced`, with when a later save replaced it.
+  newest first, `count` counts them all, and `limit` and `offset` page through them. A query of `facts` gives the
+  facts that stand, each record at its latest revision, unless it says `latest: false`: then the facts earlier saves
+  gave come too, each marked `replaced`, with when a later save replaced it, and the facts a later fact retired, each
+  with its status and the facts that retired it.
 - `read` gives up to 20 articles whole, or facts by id or by record. An outside caller and an agent get an article's
   text and the facts last said since it was written, never all of its facts: `query` with `from: facts` and
   `about: <id>` gives those, as `reads` reads them. `matching` ranks the facts it gives by what they discuss.
@@ -1073,8 +1074,9 @@ class StoreLookup(Lookup):
         if not found:
             warnings += [f"no fact has a field {k}: check its name" for k in rest
                          if k != "window" and k not in FACT_FIELDS and k not in passed]
-        if not found and not warnings:
-            warnings.append(_filters_left_none("fact", filters) if filters else "this workspace has no current fact")
+        if not found and not warnings:  # an evidence line always says latest, so it is named in no cause
+            said = {k: v for k, v in filters.items() if k != "latest"}
+            warnings.append(_filters_left_none("fact", said) if said else "this workspace has no current fact")
         return found, warnings
 
     def _side_warning(self, side: str) -> list[str]:

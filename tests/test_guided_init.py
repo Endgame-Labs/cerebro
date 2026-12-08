@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tomllib
+from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -138,11 +139,13 @@ def test_at_a_terminal_that_draws_nothing_init_asks_one_question_at_a_time_then_
     assert front(root / "workspace.md")["identity"]["name"] == "Quillmoor"
 
 
-@pytest.mark.parametrize("args", [["--plain"], ["--extraction-daily-usd", "7"]])
-def test_on_a_colour_terminal_an_option_or_plain_sends_no_byte_to_the_terminal_and_asks_on_plain_lines(
-        tmp_path: Path, args: list[str]) -> None:
+@pytest.mark.parametrize(("args", "name"), [(["--plain"], "plain-terminal"),
+                                            (["--extraction-daily-usd", "20"], "budget-only")])
+def test_on_a_colour_terminal_an_option_sends_no_byte_to_the_terminal_and_only_plain_asks(
+        tmp_path: Path, args: list[str], name: str) -> None:
     """A terminal that takes colour, with no NO_COLOR: an option, --plain among them, means plain lines, so init
-    queries nothing of the terminal and prints exactly what the plain terminal's recording holds."""
+    queries nothing of the terminal. --plain asks each question, and an option that answers one asks none, as the
+    help says, so each prints exactly what its recording holds."""
     root = in_a_repository(tmp_path)
     code = ("import cerebro.clock\ncerebro.clock.local_zone = lambda *a, **k: 'Europe/Berlin'\n"
             f"from cerebro.cli import main\nmain(['init', {str(root)!r}, *{args!r}], prog_name='cerebro')\n")
@@ -152,14 +155,10 @@ def test_on_a_colour_terminal_an_option_or_plain_sends_no_byte_to_the_terminal_a
     got = on_a_pty(code, env, seconds=30, keys=(
         (b"Your name", 1, b"Rowan Vale\r"), (b"Your work email", 1, b"rowan@quillmoor\r"),
         (b"Your work email", 2, b"rowan@quillmoor.example\r"), (b"Team or organization name", 1, b"\r"),
-        (b"Team or organization web domain", 1, b"\r"),
-        *(() if "--extraction-daily-usd" in args else ((b"for fact extraction", 1, b"7\r"),)),
+        (b"Team or organization web domain", 1, b"\r"), (b"for fact extraction", 1, b"7\r"),
         (b"for article compilation", 1, b"8\r"), (b"Time zone", 1, b"UTC\r")), size=(24, 500))  # no line wraps
     assert b"\x1b" not in got  # no query, no style: not one escape byte
-    want = recording("plain-terminal")
-    if "--extraction-daily-usd" in args:
-        want = want.replace("Daily budget in dollars for fact extraction [25.0]: 7\n", "")
-    assert said(got.decode().replace("\r\n", "\n"), root) == want
+    assert said(got.decode().replace("\r\n", "\n"), root) == recording(name).removeprefix("exit 0\n")
 
 
 # ---- the MCP clients' table and their files -------------------------------------------------------------------------
@@ -353,13 +352,13 @@ def test_a_name_another_workspace_holds_is_shown_as_such_and_replaced_only_on_th
     client.path.parent.mkdir(parents=True)
     other = {"command": "/opt/stand-in/bin/cerebro", "args": ["mcp", "--workspace", "/srv/team-a/wiki"]}
     client.path.write_text(json.dumps({"mcpServers": {"cerebro-wiki": other}}))
-    w, screen, _ = walk(root, home, [0, None, None])  # Claude Desktop opened, then Escape at its choices, then Done
+    w, screen, _ = walk(root, home, [0, None, DONE])  # Claude Desktop opened, then Escape at its choices, then Done
     w.clients()
     assert screen.menus[0][1][0] == ("Claude Desktop", "not installed", "held for /srv/team-a/wiki")
     assert [title for title, _, _ in screen.menus[1][1]] == ["Replace it", "Let me do it"]  # never "Install for me"
     assert json.loads(client.path.read_text())["mcpServers"]["cerebro-wiki"] == other
     assert screen.said[-1] == "mcp       no client set up for this workspace: cerebro init again opens this step"
-    w, screen, _ = walk(root, home, [0, 0, None])  # Replace it, the person's say
+    w, screen, _ = walk(root, home, [0, 0, DONE])  # Replace it, the person's say
     w.clients()
     assert json.loads(client.path.read_text())["mcpServers"]["cerebro-wiki"]["args"][-1] == str(root)
 
@@ -371,7 +370,7 @@ def test_a_client_that_holds_this_workspaces_entry_by_name_is_set_up_and_a_chang
     client.path.parent.mkdir(parents=True)
     old = {"command": "/opt/old-venv/bin/cerebro", "args": ["mcp", "--workspace", str(root)]}
     client.path.write_text(json.dumps({"mcpServers": {"cerebro-wiki": old}}))
-    w, screen, _ = walk(root, home, [0, 0, None])  # Claude Desktop, Update it, Done
+    w, screen, _ = walk(root, home, [0, 0, DONE])  # Claude Desktop, Update it, Done
     w.clients()
     assert screen.menus[0][1][0] == ("Claude Desktop", "installed", ("starts /opt/old-venv/bin/cerebro: Enter offers "
                                                                  "this command"))
@@ -443,14 +442,17 @@ def test_a_jobs_model_is_set_on_its_own_line_and_a_form_init_does_not_edit_refus
 
 
 class Script:
-    """A screen whose answers are given in order: for a menu, the place of a row, or None for Escape or Done; for a
-    line, the text, "" for Enter, which takes the default as the terminal's prompt does, or None for input that ends. It keeps every menu's head and rows, and every line said."""
+    """A screen whose answers are given in order: for a menu, the place of a row, its Done's, or None for Escape; for a
+    line, the text, "" for Enter, which takes the default as the terminal's prompt does, or None for input that ends.
+    Once the answers run out, input has ended. It keeps every menu's head and rows, and every line said."""
 
     def __init__(self, answers: list[Any]) -> None:
         self.answers, self.menus, self.said, self.asked, self.read_lines = list(answers), [], [], [], []
         self.opened: list[tuple[Any, int]] = []  # each menu as given, and the row its cursor opened on
+        self.ended = False
 
     def _next(self) -> Any:
+        self.ended = not self.answers
         return self.answers.pop(0) if self.answers else None
 
     def menu(self, menu: Any, cursor: int = 0) -> int | None:
@@ -460,7 +462,7 @@ class Script:
         self.menus.append((list(menu.head), [(r.title, r.state, r.reason) for r in menu.rows]))
         self.opened.append((menu, cursor))
         answer = self._next()
-        return cursor if answer is ENTER else answer
+        return cursor if answer is ENTER else len(menu.rows) if answer is DONE else answer
 
     def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
         self.asked.append((prompt, default, hidden))
@@ -475,7 +477,8 @@ class Script:
 
 
 ENTER = object()  # Enter on the row the cursor opened on
-PICKS = guided.setups_menu(dict.fromkeys((p for titles in guided.SETUPS.values() for p in titles), (False, "")))[1]
+DONE = object()  # Enter on a menu's Done
+PICKS = ["" if row.inert else row.title for row in guided.setups_menu(defaultdict(lambda: (False, "")))[0].rows]
 
 
 def walk(root: Path, home: Path, answers: list[Any], claude: Claude | None = None,
@@ -483,7 +486,7 @@ def walk(root: Path, home: Path, answers: list[Any], claude: Claude | None = Non
     from cerebro.app import Cerebro
 
     screen, ran = Script(answers), []
-    return guided.Walk(root, screen, Cerebro, lobby=lambda: ran.append("lobby"),
+    return guided.Walk(root, screen, Cerebro, lobby=lambda: not ran.append("lobby"),  # its Done
                        first_run=lambda days: ran.append(f"first run of {days} days"), home=home,
                        command="/opt/stand-in/bin/cerebro",
                        system="darwin", environ={}, run_tool=claude, prove=prove or Proofs()), screen, ran
@@ -500,9 +503,9 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     claude_file = home / ".claude.json"
     answers = [
         "Rowan@Quillmoor.example",                         # you: only the email profile.md lacks
-        ENTER, 2, 0, 0, None,                              # models: as they are; compilation, the first provider, its first model
-        0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", None,  # keys: each proven, then kept; Done
-        0, 0, 1, 1, None, None,                            # clients: Claude Desktop written; Claude Code shown
+        ENTER, 2, 1, 0, DONE,                              # models: as they are; compilation, the first provider, its first model
+        0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", DONE,  # keys: each proven, then kept; Done
+        0, 0, 1, 1, None, DONE,                            # clients: Claude Desktop written; Claude Code shown
         "7",                                               # the first run's preview days
     ]
     proofs = Proofs()
@@ -511,7 +514,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert [prompt for prompt, _, _ in screen.asked] == ["Your work email [Enter to skip]", "Fireworks API key",
                                                          "Typesafe API key", guided.PREVIEW]
     assert front(root / "profile.md")["identity"] == {"email": ["Rowan@quillmoor.example"]}
-    assert "you       profile.md has no name: fill it in" in screen.said
+    assert "you       profile.md name field is empty" in screen.said
     assert "domains   none in workspace.md: people at your own domains count as your side once its identity: " \
            "domains: lists them" in screen.said
     chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"]
@@ -529,42 +532,53 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert screen.read_lines and screen.read_lines[0][0] == "1. Run this command in a terminal"
     assert ran == ["lobby", "first run of 7 days"]
     # the stand-in first run writes nothing, as Done after discovery does, so serve --once comes back to it
-    assert checks == ["profile.md has no name: fill it in"] and then == "cerebro serve --once"
+    assert checks == ["profile.md `name` field is empty"] and then == "cerebro serve --once"
 
 
-def test_escape_or_input_that_ends_at_any_step_writes_nothing_and_the_first_run_waits_for_its_keys(
+def test_escape_on_the_first_screen_leaves_the_walk_and_input_that_ends_writes_nothing_and_the_first_run_waits(
         tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     files = {name: (root / name).read_bytes() for name in ("settings.yaml", "workspace.md")}
-    w, screen, ran = walk(root, home, [None, None, None, None, None, None])
+    w, screen, ran = walk(root, home, ["", None])  # no email, then Escape on Model provider
+    assert w.all() == (["profile.md `name` field is empty"], "") and ran == []
+    assert [head[0] for head, _ in screen.menus] == ["Model provider"] and not screen.asked[1:]
+    w, screen, ran = walk(root, home, [])
     checks, then = w.all()
     assert not (root / "profile.md").exists() and not home.exists()
     assert {name: (root / name).read_bytes() for name in files} == files
-    assert ran == ["lobby"]  # the lobby is its own; the first run is not offered with no key kept
+    assert ran == []  # nothing is asked once input ends; the first run is not offered with no key kept
     assert not any(head[0] == "First run" for head, _ in screen.menus)
     assert screen.said[-1] == ("next      the first run waits for the Fireworks key and the Typesafe key: set them "
                                "with cerebro secrets set, then run cerebro serve --once")
     assert checks[-2:] == ["no Fireworks key yet for extraction and compilation: run cerebro secrets set fireworks",
                            "no Typesafe key yet for extraction and decision: run cerebro secrets set typesafe"]
     assert then == "cerebro secrets set fireworks"
-    w, screen, _ = walk(root, home, [None, None, 1, None, 0, 0, None, None])  # a provider picked, its model escaped
-    w.models()
+    w, screen, _ = walk(root, home, [ENTER, 0, 1, None, None, None, None])  # a provider picked, then Escape to the top
+    assert w.models() is False
     assert (root / "settings.yaml").read_bytes() == files["settings.yaml"]
+    assert [head[0] for head, _ in screen.menus] == ["Model provider", "Model selection", "Extraction model provider",
+                                                     "Extraction model", "Extraction model provider",
+                                                     "Model selection", "Model provider"]
 
 
-@pytest.mark.parametrize("provider", [p for p in PICKS if p])
-def test_the_walks_one_step_for_every_job_writes_the_models_init_provider_writes(tmp_path: Path, provider: str) -> None:
-    def models(root: Path) -> list[str]:
-        lines = (root / "settings.yaml").read_text().splitlines()
-        return lines[lines.index("models:"):lines.index("models:") + 4]
+@pytest.mark.parametrize(("title", "provider"), [("Claude", "claude-code"), ("ChatGPT", "codex"), ("Fireworks", ""),
+                                               ("Fireworks + Typesafe", "fireworks"), ("Claude API", "anthropic"),
+                                               ("OpenAI API", "openai")])
+def test_the_walks_one_step_for_every_job_writes_the_models_init_provider_writes_and_opens_on_them_again(
+        tmp_path: Path, title: str, provider: str) -> None:
+    def models(root: Path) -> dict[str, ModelSpec]:
+        return read_models(yaml.safe_load((root / "settings.yaml").read_text()))
 
     other = "fireworks" if provider == "anthropic" else "anthropic"
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider=other).root, tmp_path / "home"
-    w, screen, _ = walk(root, home, [PICKS.index(provider), ENTER])  # Enter on Done takes them
+    w, screen, _ = walk(root, home, [PICKS.index(title), ENTER, None])  # Enter on Done takes them; then again
     w.models()
     assert [head[0] for head, _ in screen.menus] == ["Model provider", "Model selection"]
     assert screen.opened[1][1] == len(screen.opened[1][0].rows)  # it opens on Done
-    assert models(root) == models(scaffold.init(tmp_path / "given", timezone="UTC", provider=provider).root)
+    given = models(scaffold.init(tmp_path / "given", timezone="UTC", provider=provider or "fireworks").root)
+    assert models(root) == (given if provider else {**given, "decision": ModelSpec("fireworks", "rune", "", "decision")})
+    w.models()
+    assert PICKS[screen.opened[2][1]] == title
 
 
 def test_each_jobs_model_list_opens_on_the_jobs_own_model_and_takes_its_effort(tmp_path: Path) -> None:
@@ -585,17 +599,29 @@ def test_each_jobs_model_list_opens_on_the_jobs_own_model_and_takes_its_effort(t
     assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"].effort == ""
 
 
+def test_extraction_and_decision_list_only_the_providers_small_models_and_compilation_lists_every_one() -> None:
+    def listed(provider: str, job: str) -> list[str]:
+        return [spec.model for spec in guided.model_menu(provider, job)[1]]
+
+    for provider in ("anthropic", "claude-code"):
+        assert listed(provider, "extraction") == listed(provider, "decision") == ["claude-haiku-5-5", "claude-haiku-4-5"]
+    assert listed("openai", "extraction") == listed("codex", "decision") == ["gpt-6-luna"]
+    assert listed("fireworks", "decision") == ["rune"]  # by the short name settings.yaml takes
+    assert {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"} <= set(listed("claude-code", "compilation"))
+
+
 def test_the_decision_providers_list_typesafe_and_open_on_it(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     w, screen, _ = walk(root, home, [ENTER, 1, ENTER, ENTER, None])
     w.models()
     menu, at = screen.opened[2]
-    assert menu.head[0] == "Decision model provider" and menu.rows[at].title == "typesafe"
+    assert menu.head[0] == "Decision model provider" and menu.rows[at].title == "Typesafe"
     assert read_models(yaml.safe_load((root / "settings.yaml").read_text()))["decision"].provider == "typesafe"
 
 
 class Drawn(Script):
-    """A scripted screen that draws, as a terminal's does: the lines of each step's summary are kept in `printer`."""
+    """A scripted screen that draws, as a terminal's does: the lines of each step's summary are kept in `printer`, and
+    every line for the main screen in `held` too."""
 
     drawn = True
 
@@ -606,9 +632,32 @@ class Drawn(Script):
 
         super().__init__(answers)
         self.printer = Printer(io.StringIO(), io.StringIO(), plain=True)
+        self.held: list[tuple[Any, str]] = []
 
     def styled(self, line: str, indent: str = "") -> None:
         self.printer.line(line)
+        self.held.append((None, line))
+
+    def summary(self, mark: Any, line: str, hint: str = "") -> None:
+        self.held.append((None, line))
+
+    def muted(self, line: str) -> None:
+        self.held.append((None, line))
+
+
+def test_escape_on_a_step_goes_back_to_the_one_before_keeping_what_was_done_and_its_summary_is_said_once(
+        tmp_path: Path) -> None:
+    root, home = new(tmp_path), tmp_path / "home"
+    w, _, ran = walk(root, home, [])
+    w.new, w.screen = True, (screen := Drawn([ENTER, DONE, 0, "stand-in-fireworks-key", None, ENTER, DONE, DONE]))
+    w.all()
+    heads = [head[0] for head, _ in screen.menus]
+    assert heads == ["Model provider", "Model selection", "Model keys", "Model keys", "Model provider",
+                     "Model selection", "Model keys", "MCP clients"], heads
+    assert screen.opened[-2][0].rows[0].state == "connected"  # Model keys again: the key kept before Escape
+    assert [line for _, line in screen.held if line in ("Model selection", "1 of 2 model keys set")] == [
+        "Model selection", "1 of 2 model keys set"]  # each step's summary once, as it was left
+    assert ran == ["lobby"]
 
 
 def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_calls(
@@ -619,8 +668,8 @@ def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_c
         (tmp_path / name).chmod(0o755)
         monkeypatch.setenv(f"CEREBRO_{name.upper()}", str(tmp_path / name))
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, [ENTER, None, PICKS.index("claude-code"), 0, None, None,
-                                     PICKS.index("codex"), None])
+    w, screen, _ = walk(root, home, [ENTER, DONE, PICKS.index("Claude"), 0, None, DONE,
+                                     PICKS.index("ChatGPT"), DONE])
     w.screen = screen = Drawn(screen.answers)
     w.environ = {"FIREWORKS_API_KEY": "set"}
     for _ in range(3):
@@ -630,8 +679,8 @@ def test_a_jobs_row_and_its_summary_are_marked_only_once_its_provider_can_take_c
     assert [bool(row.mark) for row in first.rows] == [True, False, True]  # no Typesafe key yet
     assert all(row.mark for row in signed.rows) and not any(row.mark for row in unsigned.rows)
     summary = screen.printer.out.getvalue().split("Model selection\n")[1].splitlines()[:3]
-    assert summary == ["  [ok] Extraction: fireworks glm-5p3-flash", "       Decision: typesafe jev-1.13.0",
-                       "  [ok] Compilation: fireworks glm-5p3"]
+    assert summary == ["  [ok] Extraction: Fireworks glm-5p3-flash", "       Decision: Typesafe jev-1.13.0",
+                       "  [ok] Compilation: Fireworks glm-5p3"]
     assert sorted(asked.read_text().split()) == ["claude"] * 3 + ["codex"] * 3  # once a step, as it redraws
 
 
@@ -639,8 +688,10 @@ def test_the_one_steps_cursor_skips_its_group_labels() -> None:
     from cerebro.checklist import Key, Menu
 
     menu = Menu(guided.setups_menu(dict.fromkeys(PICKS, (True, "")))[0])
-    seen = [menu.cursor] + [(menu.press(key), menu.cursor)[1] for key in (Key.UP, Key.DOWN, Key.DOWN, Key.UP)]
-    assert [PICKS[at] for at in seen] == ["claude-code", "claude-code", "codex", "fireworks", "codex"]
+    keys = (Key.UP, Key.DOWN, Key.DOWN, Key.DOWN, Key.DOWN, Key.UP)
+    seen = [menu.cursor] + [(menu.press(key), menu.cursor)[1] for key in keys]
+    assert [PICKS[at] for at in seen] == ["Fireworks + Typesafe", "Fireworks + Typesafe", "Fireworks", "Claude API",
+                                          "OpenAI API", "Claude", "OpenAI API"]
 
 
 def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -659,21 +710,39 @@ def test_the_one_step_says_where_each_setup_stands(tmp_path: Path, monkeypatch: 
         monkeypatch.setenv("CEREBRO_CODEX", str(claude.with_name("codex")))
         claude.with_name("codex").write_text("#!/bin/sh\nexit 1\n")
         claude.with_name("codex").chmod(0o755)
-    assert shown[0] == [("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]"),
-                        ("Fireworks + Typesafe", "no Typesafe key", "[x]"), ("Claude API", "key set", "[ok]"),
-                        ("OpenAI API", "no key", "[x]")]
-    assert [row[1] for row in shown[1][1:3]] == ["not signed in", "keys set"]
-    assert [row[1] for row in shown[2][2:]] == ["no keys", "no key", "no key"]
+    assert shown[0] == [("Fireworks + Typesafe", "no Typesafe key", "[x]"),
+                        ("Fireworks", "key found in environment", "[ok]"),
+                        ("Claude API", "key found in environment", "[ok]"), ("OpenAI API", "no key", "[x]"),
+                        ("Claude", "signed in", "[ok]"), ("ChatGPT", "not installed", "[x]")]
+    assert [row[1] for row in shown[1][:2] + shown[1][5:]] == ["keys found in environment",
+                                                               "key found in environment", "not signed in"]
+    assert [row[1] for row in shown[2][:4]] == ["no keys", "no key", "no key", "no key"]
+
+
+def test_the_one_step_says_a_key_the_workspace_keeps_is_set_and_one_only_in_the_environment_is_found_there(
+        tmp_path: Path) -> None:
+    from cerebro.app import Cerebro
+
+    root = new(tmp_path)
+    with Cerebro(root) as workspace:
+        assert workspace.secrets is not None
+        workspace.secrets.set("fireworks", "kept-key")
+    w, screen, _ = walk(root, tmp_path / "home", [None])
+    w.environ = {"TYPESAFE_API_KEY": "set", "ANTHROPIC_API_KEY": "set"}
+    w.models()
+    states = {row.title: row.state for row in screen.opened[0][0].rows if not row.inert}
+    assert [states[title] for title in ("Fireworks", "Fireworks + Typesafe", "Claude API")] == [
+        "key set", "keys set", "key found in environment"]
 
 
 def test_a_rows_models_are_shown_then_written_only_on_done(tmp_path: Path) -> None:
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
     scaffold.set_model(root, "compilation", ModelSpec("anthropic", "claude-sonnet-5-5", "", "compilation"))
     before = (root / "settings.yaml").read_text()
-    w, screen, _ = walk(root, home, [PICKS.index("anthropic"), None])  # another row, then Escape
+    w, screen, _ = walk(root, home, [PICKS.index("Claude API"), None])  # another row, then Escape
     w.models()
-    assert [row.state for row in screen.opened[1][0].rows] == ["anthropic claude-haiku-5-5"] * 2 + [
-        "anthropic claude-opus-5-5"]
+    assert [row.state for row in screen.opened[1][0].rows] == ["Claude API claude-haiku-5-5"] * 2 + [
+        "Claude API claude-opus-5-5"]
     assert (root / "settings.yaml").read_text() == before
 
 
@@ -719,6 +788,24 @@ def test_the_clients_step_runs_the_claude_a_plans_calls_run(tmp_path: Path, monk
     assert (tmp_path / "ran").read_text() == "mcp get cerebro-wiki\n"
 
 
+def test_init_that_starts_the_first_run_ends_with_the_first_runs_last_line_alone(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import click
+
+    from cerebro.output import Printer
+
+    root = new(tmp_path)
+    monkeypatch.setattr(cli, "_checked_workspace", lambda target: None)
+    monkeypatch.setattr(cli, "_client_home", lambda: tmp_path / "home")
+    monkeypatch.setattr(guided.Walk, "all", lambda w: (w.first_run(14), (w.checks, ""))[1])
+    monkeypatch.setattr(cli, "serve", click.Command("serve", params=[click.Option([f"--{n}"]) for n in (
+        "root", "once", "port", "host", "allowed", "under-init")], callback=lambda **_: click.echo("! Done with "
+                                                                                                    "warnings.", err=True)))
+    with click.Context(cli.init).scope():
+        cli._guided_init(root, Printer(plain=True), asking=False)
+    assert capsys.readouterr().err.splitlines()[-1:] == ["! Done with warnings."]  # no Done. of init's after it
+
+
 def test_with_its_keys_kept_and_nothing_to_read_the_first_run_says_so_and_waits(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     w, screen, ran = walk(root, home, [])
@@ -755,7 +842,7 @@ def test_on_a_plan_the_walk_asks_for_no_key_says_what_its_program_lacks_and_pric
     codex.chmod(0o755)
     monkeypatch.setenv("CEREBRO_CODEX", str(codex))
     root, home = scaffold.init(tmp_path / "wiki", timezone="UTC", provider="codex").root, tmp_path / "home"
-    w, screen, _ = walk(root, home, [ENTER, 0, 4, None, None, None])  # as they are: extraction, codex, then back out
+    w, screen, _ = walk(root, home, [ENTER, 0, guided.providers_menu("extraction")[1].index("codex"), None, None, None])
     w.keys()
     w.models()
     assert screen.said[:2] == ["keys      none needed: the models run on your plan, through its program",
@@ -768,7 +855,7 @@ def test_on_a_plan_the_walk_asks_for_no_key_says_what_its_program_lacks_and_pric
 
 def test_a_key_that_does_not_verify_is_not_kept_and_says_why(tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, [0, "stand-in-key", None], prove=Proofs("401 unauthorized"))
+    w, screen, _ = walk(root, home, [0, "stand-in-key", DONE], prove=Proofs("401 unauthorized"))
     w.keys()
     assert screen.menus[-1][0][-1] == "[x] Fireworks did not verify: 401 unauthorized (the key was ****)"
     assert "check     the Fireworks key did not work for extraction and compilation (401 unauthorized (the key " \
@@ -840,8 +927,8 @@ def test_at_a_terminal_that_draws_init_starts_blank_or_from_a_template_and_escap
     assert got.exit_code == 0 and got.output.strip() == "Nothing written." and not root.exists()
     assert drawing.menus[0][1][0] == ("blank", "no agent", "you write the first one")
     assert ("gtm", "template", "starts with the gtm template's agents") in drawing.menus[0][1]
-    monkeypatch.setattr(cli, "_lobby", lambda *a, **k: None)
-    drawing.answers = [0, "Ann Lee", "ann@ourco.example", "", "", "5", "5", "UTC", None, None, None]
+    monkeypatch.setattr(cli, "_lobby", lambda *a, **k: True)
+    drawing.answers = [0, "Ann Lee", "ann@ourco.example", "", "", "5", "5", "UTC", ENTER, DONE, DONE, DONE]
     made = CliRunner().invoke(cli.main, ["init", str(root)])
     assert made.exit_code == 0, made.output
     assert made.output.splitlines()[0] == f"workspace {root.resolve()}"
@@ -857,6 +944,36 @@ def test_at_a_terminal_that_draws_init_starts_blank_or_from_a_template_and_escap
     assert made.output.rstrip().splitlines()[-1].startswith("[!] Done with warnings. Check: no Fireworks key yet")
     again = CliRunner().invoke(cli.main, ["init", str(root)])
     assert again.exit_code == 0 and again.output.splitlines()[0] == f"workspace {root.resolve()}"
+
+
+def test_ctrl_c_at_inits_first_menu_ends_it_with_130_no_aborted_and_writes_nothing(
+        tmp_path: Path, drawing: Script, monkeypatch: pytest.MonkeyPatch) -> None:
+    def stop(menu: Any, cursor: int = 0) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(drawing, "menu", stop)
+    got = CliRunner().invoke(cli.main, ["init", str(tmp_path / "wiki")])
+    assert got.exit_code == 130 and "Aborted" not in got.output and not (tmp_path / "wiki").exists(), got.output
+
+
+def test_escape_on_model_provider_keeps_the_new_workspace_and_says_setup_stopped_not_done(
+        tmp_path: Path, drawing: Script, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.output import Mark, Printer, strip_escapes
+
+    styled = Printer(terminal=lambda stream: True, getenv={"COLORTERM": "truecolor"}.get)
+    for name, printer in [("plain", Printer(plain=True)), ("styled", styled)]:
+        monkeypatch.setattr(cli, "_drawing", lambda plain, printer=printer: printer)
+        drawing.answers = [0, "Ann Lee", "ann@ourco.example", "", "", "5", "5", "UTC", None]  # Escape on Model provider
+        got = CliRunner().invoke(cli.main, ["init", str(tmp_path / name)], color=True)
+        assert got.exit_code == 0 and (tmp_path / name / "settings.yaml").is_file(), got.output
+        assert "Done" not in strip_escapes(got.output)
+        stopped = f"Setup stopped. Run {printer.key('cerebro init')} again to finish."
+        assert got.output.rstrip("\n").splitlines()[-1] == stopped
+        root = scaffold.init(tmp_path / f"{name}-again", timezone="UTC", environ={}).root
+        drawing.answers = ["", None]  # run again: no name or email, then Escape on Model provider
+        again = CliRunner().invoke(cli.main, ["init", str(root)], color=True)
+        assert again.output.rstrip("\n").splitlines()[-2:] == [
+            f"{printer.mark(Mark.WARNING)} Check: profile.md {printer.accent('name')} field is empty", stopped]
 
 
 @pytest.mark.untrusted
@@ -964,16 +1081,12 @@ def test_a_flags_answer_that_does_not_do_is_refused_before_anything_is_asked_or_
 # ---- a plain terminal asks init's questions one at a time ---------------------------------------------------------
 
 
-def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str, *args: str) -> tuple[Any, Path]:
+def plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: str) -> tuple[Any, Path]:
     """init at a plain terminal, stood in: the terminal check says yes, and the answers are typed lines."""
     monkeypatch.setattr("cerebro.clock.local_zone", lambda *a, **k: "Europe/Berlin")
     monkeypatch.setattr(cli, "_asking", lambda: True)
     root = (tmp_path / "wiki").resolve()
-    return CliRunner().invoke(cli.main, ["init", str(root), *args], input=answers), root
-
-
-PROMPTS = ("Your name", "Your work email", "Team or organization name", "Team or organization web domain",
-           "Daily budget in dollars for fact extraction", "Daily budget in dollars for article compilation", "Time zone")
+    return CliRunner().invoke(cli.main, ["init", str(root)], input=answers), root
 
 
 def test_an_empty_answer_to_each_question_takes_its_default_or_none(tmp_path: Path,
@@ -1009,27 +1122,6 @@ def test_a_wrong_email_is_told_why_and_asked_again(tmp_path: Path, monkeypatch: 
     assert "Team or organization web domain [ourco.example, from your email's domain]: " in got.output
     assert read_ours(root) == Ours(("ann@ourco.example",), ("ourco.example",))
     assert front(root / "workspace.md")["identity"]["name"] == "Ourco" and "placeholder" not in (root / "workspace.md").read_text()
-
-
-@pytest.mark.parametrize(("flag", "value", "skipped"), [
-    ("--name", "Ann Lee", "Your name"), ("--email", "ann@ourco.example", "Your work email"),
-    ("--org", "Our Co", "Team or organization name"), ("--domain", "ourco.example", "Team or organization web domain"),
-    ("--extraction-daily-usd", "5", "Daily budget in dollars for fact extraction"), ("--timezone", "UTC", "Time zone")])
-def test_a_question_whose_flag_was_given_is_not_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str,
-                                                      value: str, skipped: str) -> None:
-    got, _ = plain(tmp_path, monkeypatch, "\n" * 6, flag, value)
-    assert got.exit_code == 0, got.output
-    assert skipped not in got.output.split("workspace ")[0]
-    assert all(p in got.output for p in PROMPTS if p != skipped)
-
-
-def test_with_every_answer_given_as_a_flag_init_asks_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    got, root = plain(tmp_path, monkeypatch, "", "--name", "Ann Lee", "--email", "ann@ourco.example", "--org",
-                      "Our Co", "--domain", "ourco.example", "--extraction-daily-usd", "5", "--compilation-daily-usd", "5",
-                      "--timezone", "UTC")
-    assert got.exit_code == 0, got.output
-    assert got.output.startswith("workspace ") and not any(p in got.output for p in PROMPTS)
-    assert front(root / "workspace.md")["identity"]["name"] == "Our Co"
 
 
 # ---- one rule for every path ---------------------------------------------------------------------------------------
@@ -1222,7 +1314,7 @@ def test_claude_code_holding_the_name_shows_steps_that_work_and_cerebro_removes_
         ran.append(list(argv))
         return 1, "MCP server cerebro-wiki already exists in user config"
 
-    w, screen, _ = walk(root, home, [1, None], claude=claude)
+    w, screen, _ = walk(root, home, [1, DONE], claude=claude)
     w.clients()
     row = screen.menus[0][1][1]
     assert row[0] == "Claude Code" and row[2] == f"{line}: Enter shows the steps", row
@@ -1331,7 +1423,7 @@ def test_input_that_ends_at_inits_plain_lines_asks_nothing_more_and_lays_the_wor
     workspace down with what it has, each question unanswered taking its default, and exits 0."""
     plain_lines(monkeypatch)
     root = tmp_path / "wiki"
-    got = CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm"], input=given)
+    got = CliRunner().invoke(cli.main, ["init", str(root)], input=given)
     assert got.exit_code == 0, got.output
     assert "Aborted" not in got.output and (root / "settings.yaml").is_file()
     settings = (root / "settings.yaml").read_text()
@@ -1360,8 +1452,7 @@ def test_ctrl_c_at_inits_plain_lines_ends_init_with_130_and_writes_nothing(
 
     monkeypatch.setattr(click.termui, "_readline_prompt", prompt)
     root = tmp_path / "wiki"
-    got = CliRunner().invoke(cli.main, ["init", str(root), "--template", "gtm"],
-                             input="Ann Lee\nann@quillmoor.example\n\n\n5\nUTC\n")
+    got = CliRunner().invoke(cli.main, ["init", str(root)], input="Ann Lee\nann@quillmoor.example\n\n\n5\nUTC\n")
     assert got.exit_code == 130, got.output
     assert "Aborted" not in got.output and not (root / "settings.yaml").exists()
 
@@ -1379,9 +1470,9 @@ def test_input_that_ends_in_the_walk_asks_no_line_after_it(monkeypatch: pytest.M
         raise EOFError
 
     monkeypatch.setattr(click.termui, "_readline_prompt", ended)
-    assert guided.ask_you(screen, guided.You(name="Ann Lee")) == guided.You("Ann Lee", "", "", ())
-    assert screen.ended and cli._budget_and_zone(None, None, False, None, "Europe/Berlin", screen) == (25, 25, "Europe/Berlin")
-    assert asked == ["Your work email [Enter to skip]: "]
+    assert guided.ask_you(screen) == guided.You("", "", "", ())
+    assert screen.ended and cli._budget_and_zone("Europe/Berlin", screen) == (25, 25, "Europe/Berlin")
+    assert asked == ["Your name [Enter to skip]: "]
 
 
 def test_init_writes_a_daily_cap_of_25_dollars_for_each_job_unless_told_another(
@@ -1393,7 +1484,7 @@ def test_init_writes_a_daily_cap_of_25_dollars_for_each_job_unless_told_another(
     for folder in ("a", "b"):
         if folder == "b":
             plain_lines(monkeypatch)
-            asked = CliRunner().invoke(cli.main, ["init", str(tmp_path / "b"), "--template", "gtm"], input="\n" * 7)
+            asked = CliRunner().invoke(cli.main, ["init", str(tmp_path / "b")], input="\n" * 7)
             assert asked.exit_code == 0, asked.output
             assert ("Daily budget in dollars for fact extraction [25.0]: \nDaily budget in dollars for article "
                     "compilation [25.0]: \n") in asked.output

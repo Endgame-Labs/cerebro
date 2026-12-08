@@ -37,7 +37,7 @@ from textual.theme import Theme
 from textual.widget import Widget
 
 from cerebro.errors import CerebroError
-from cerebro.output import Printer, Styles, cut, is_terminal, visible_width
+from cerebro.output import FRAME, Printer, Styles, accent_commands, cut, end_frame, is_terminal, visible_width
 
 __all__ = [
     "DETAIL_INDENT",
@@ -400,7 +400,8 @@ class Model:
         rows above or below the view, and the foot pinned under it. A note's line may wrap; every other is cut."""
         draw = _Draw(styles)
         lst = self.list
-        head = [draw("title" if i == 0 else "muted", part) for i, h in enumerate(lst.head)
+        head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
+                for i, h in enumerate(lst.head)
                 for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
         foot = self._foot(draw, width)
 
@@ -552,26 +553,28 @@ class MenuRow:
 class MenuList:
     """What a menu shows: `head` above the rows (a title, then an intro), the rows, and `end`, the title of an action
     row under them after a blank line, which Enter ends the menu on. `open` and `done` are what the legend says Enter
-    and Escape do."""
+    and Escape do. Escape never selects: it goes back with what was chosen before it."""
 
     rows: Sequence[MenuRow]
     head: Sequence[str] = ()
     end: str = ""
     open: str = "open"
-    done: str = "done"
+    done: str = "back"
     end_takes: bool = False  # Enter on the end row gives its place, len(rows), apart from Escape
 
 
 MENU_DONE = -1
+LEFT = -2  # Ctrl-C in a menu or the pager, which `choose` and `read` raise as KeyboardInterrupt
 """What a menu returns when it ends with no row opened: Escape, or Enter on the end row."""
 
 
 class Menu:
     """A menu being answered: up and down (or k and j) move past inert rows, Enter opens the cursor's row, Escape or
-    Enter on the end row ends it."""
+    Enter on the end row ends it. A menu given as a function is read again at each draw, its cursor on the same row."""
 
-    def __init__(self, menu: MenuList, cursor: int = 0) -> None:
-        self.list = menu
+    def __init__(self, menu: MenuList | Callable[[], MenuList], cursor: int = 0) -> None:
+        self._read = menu if callable(menu) else None
+        self.list = menu = menu() if callable(menu) else menu
         self.cursor = max(min(cursor, len(menu.rows) if menu.end else len(menu.rows) - 1), 0)  # the end row too
         self.top = 0
         self._settle()
@@ -615,9 +618,16 @@ class Menu:
     def render(self, width: int, height: int, cursor: bool = True, styles: Styles | None = None) -> list[str]:
         """The menu drawn to fit height lines: the head, the rows scrolled so the cursor shows, each with its lines
         below it, a line for the rows out of view, the end row after a blank line, and the keys."""
+        if self._read is not None:
+            rows = self.list.rows
+            title = rows[self.cursor].title if self.cursor < len(rows) else None
+            self.list = self._read()
+            self.cursor = next((i for i, r in enumerate(self.list.rows) if r.title == title), len(self.list.rows))
+            self._settle()
         draw = _Draw(styles)
         lst = self.list
-        head = [draw("title" if i == 0 else "muted", part) for i, h in enumerate(lst.head)
+        head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
+                for i, h in enumerate(lst.head)
                 for part in (wrap_head(h, width) if i < 2 and width > 1 else [h])] + [""]
         foot = ["", legend(styles, ("↑↓", "move"), ("⏎", lst.open), ("esc", lst.done))]
         end: list[str] = []
@@ -899,6 +909,9 @@ _KEYS: list[BindingType] = [
     Binding("enter,ctrl+j", "press('enter')", show=False),  # a newline is Enter too
     Binding("escape,ctrl+c", "press('esc')", show=False),
 ]
+# a menu and the pager are screens a person steps back from with Escape: Ctrl-C there leaves the command instead
+_LEAVING: list[BindingType] = [*_KEYS[:-1], Binding("escape", "press('esc')", show=False),
+                               Binding("ctrl+c", "leave", show=False)]
 
 class _KeysView[T](Widget, can_focus=True):
     """A widget that draws a model's frame at the terminal's size and hands it the keys pressed; when the model is
@@ -908,6 +921,7 @@ class _KeysView[T](Widget, can_focus=True):
     _KeysView { height: auto; }
     """
     BINDINGS: ClassVar[list[BindingType]] = _KEYS
+    KEEP = True  # on a screen apart its last frame stays when it ends, for the next frame to draw over
 
     def __init__(self, model: Any, styles: Styles | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -948,6 +962,11 @@ class _KeysView[T](Widget, can_focus=True):
         event.prevent_default()
         self.action_press(press)
 
+    def action_leave(self) -> None:
+        if not self.done:
+            self.done = True
+            self.app.exit(LEFT)
+
     def action_press(self, key: str) -> None:
         if self.done:
             return
@@ -978,11 +997,13 @@ class ChecklistView(_KeysView[list[bool]]):
 
 
 class MenuView(_KeysView[int]):
-    """A menu as a Textual widget: it ends the app with the opened row's place, or MENU_DONE."""
+    """A menu as a Textual widget: it ends the app with the opened row's place, MENU_DONE, or LEFT for Ctrl-C."""
 
     DEFAULT_CSS = "MenuView { height: auto; }"
+    BINDINGS: ClassVar[list[BindingType]] = _LEAVING
 
-    def __init__(self, menu: MenuList, styles: Styles | None = None, cursor: int = 0, **kwargs: Any) -> None:
+    def __init__(self, menu: MenuList | Callable[[], MenuList], styles: Styles | None = None, cursor: int = 0,
+                 **kwargs: Any) -> None:
         super().__init__(Menu(menu, cursor), styles, **kwargs)
 
     def _render_lines(self, width: int, height: int, cursor: bool) -> list[str]:
@@ -993,9 +1014,10 @@ class MenuView(_KeysView[int]):
 
 
 class PagerView(_KeysView[None]):
-    """A pager as a Textual widget, read until Escape."""
+    """A pager as a Textual widget, read until Escape, or LEFT for Ctrl-C."""
 
     DEFAULT_CSS = "PagerView { height: auto; }"
+    BINDINGS: ClassVar[list[BindingType]] = _LEAVING
 
     def __init__(self, lines: Callable[[int], list[str]] | Sequence[str], styles: Styles | None = None,
                  **kwargs: Any) -> None:
@@ -1016,6 +1038,7 @@ class FieldView(_KeysView[str], inherit_bindings=False):
 
     DEFAULT_CSS = "FieldView { height: auto; }"
     BINDINGS: ClassVar[list[BindingType]] = []  # every key is read in order in on_key: a binding would jump the queue
+    KEEP = False  # its line is written again with the answer once it ends
     _KEYS: ClassVar[dict[str, str]] = {"enter": "enter", "ctrl+j": "enter", "ctrl+m": "enter", "escape": "back",
                                        "ctrl+c": "cancel", "backspace": "erase", "ctrl+h": "erase", "ctrl+u": "kill"}
 
@@ -1127,6 +1150,21 @@ class _Reading:
         return data
 
 
+def _unechoed() -> list[Any] | None:
+    """Stdin's terminal with no echo and no line editing until the view reads its keys raw, and its modes as they
+    were; None off a terminal."""
+    try:
+        import termios
+
+        modes = termios.tcgetattr(sys.stdin.fileno())
+        quiet = list(modes)
+        quiet[3] &= ~(termios.ECHO | termios.ICANON)
+        termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, quiet)
+    except (ImportError, OSError, ValueError, AttributeError):
+        return None
+    return modes
+
+
 class _InlineApp[T](App[T]):
     """An app that hosts one view inline, under the prompt, on the terminal's own colors."""
 
@@ -1185,17 +1223,28 @@ class _InlineApp[T](App[T]):
 
         driver_class.write = write  # type: ignore[method-assign]
 
-        kept = {}
-        with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
-            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
-                kept[sig] = signal.signal(sig, stop)
+        kept, typed = {}, None
         try:
+            with contextlib.suppress(ValueError):  # not the main thread, where no signal comes
+                for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+                    kept[sig] = signal.signal(sig, stop)
+            if FRAME:  # on a screen apart, the view's first frame ends the one open, drawn over it in place
+                import shutil
+
+                typed = _unechoed()  # a key typed at the frame drawn before the view reads keys stays unseen
+                end_frame(self.view._render_lines(*shutil.get_terminal_size(), True))
+                kwargs["inline_no_clear"] = kwargs.get("inline_no_clear") or self.view.KEEP
             got = super().run(*args, **kwargs)
         finally:
             driver_class.write = driver_write  # type: ignore[method-assign]
             linux_inline_driver.os = os  # type: ignore[attr-defined]
             for sig, handler in kept.items():
                 signal.signal(sig, handler)
+            if typed is not None:
+                with contextlib.suppress(ImportError, OSError, ValueError, AttributeError):
+                    import termios
+
+                    termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, typed)
         if caught:
             raise SystemExit({signal.SIGTERM: 130, signal.SIGHUP: 129}.get(caught[0], 128 + caught[0]))
         if self.return_code and self._exception is not None:
@@ -1220,7 +1269,7 @@ class ChecklistApp(_InlineApp[list[bool]]):
 
 
 class MenuApp(_InlineApp[int]):
-    def __init__(self, menu: MenuList, styles: Styles | None = None, *, cursor: int = 0,
+    def __init__(self, menu: MenuList | Callable[[], MenuList], styles: Styles | None = None, *, cursor: int = 0,
                  saved_theme: Theme | None = None):
         super().__init__(MenuView(menu, styles, cursor), saved_theme=saved_theme)
 
@@ -1239,26 +1288,29 @@ def _raw_keys(printer: Printer) -> None:
         raise NoRawKeys("the terminal cannot take raw keys: print the list with write_plain and ask on a plain line")
 
 
-def ask(checklist: Checklist, printer: Printer) -> list[bool] | None:
+def ask(checklist: Checklist, printer: Printer, keep: bool = True) -> list[bool] | None:
     """Show the list inline under the prompt and return every row's check once Enter is pressed, by its place in the
     rows, or None for Escape. It raises NoRawKeys off a terminal and when plain text was asked for. The list's last
-    frame stays on the screen."""
+    frame stays on the screen, unless not `keep`: then every line it drew is gone once it ends."""
     _raw_keys(printer)
-    return ChecklistApp(checklist, printer.st if printer.styled_out else None).run(inline=True, inline_no_clear=True)
+    return ChecklistApp(checklist, printer.st if printer.styled_out else None).run(inline=True, inline_no_clear=keep)
 
 
-def choose(menu: MenuList, printer: Printer, cursor: int = 0) -> int:
-    """Show the menu inline and return the place of the row Enter opened, or MENU_DONE. It raises NoRawKeys as ask
-    does."""
+def choose(menu: MenuList | Callable[[], MenuList], printer: Printer, cursor: int = 0) -> int:
+    """Show the menu inline and return the place of the row Enter opened, or MENU_DONE. Ctrl-C raises
+    KeyboardInterrupt. It raises NoRawKeys as ask does."""
     _raw_keys(printer)
     got = MenuApp(menu, printer.st if printer.styled_out else None, cursor=cursor).run(inline=True)
+    if got == LEFT:
+        raise KeyboardInterrupt
     return MENU_DONE if got is None else got
 
 
 def read(lines: Callable[[int], list[str]] | Sequence[str], printer: Printer) -> None:
-    """Show text in the pager inline until Escape. It raises NoRawKeys as ask does."""
+    """Show text in the pager inline until Escape. Ctrl-C raises KeyboardInterrupt. It raises NoRawKeys as ask does."""
     _raw_keys(printer)
-    PagerApp(lines, printer.st if printer.styled_out else None).run(inline=True)
+    if PagerApp(lines, printer.st if printer.styled_out else None).run(inline=True) == LEFT:
+        raise KeyboardInterrupt
 
 
 class FieldBack(CerebroError):

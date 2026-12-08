@@ -44,7 +44,7 @@ from _no_sf import refuse_sf
 from _paths import paths, ran_lines
 from spend import spent_line, table
 
-from cerebro import evals, rendered, scaffold
+from cerebro import evals, scaffold
 from cerebro.app import Cerebro
 from cerebro.article import MARK, cut, passages
 from cerebro.budget import LOG
@@ -225,8 +225,6 @@ def read_articles(workspace: Cerebro, reasons: list[str]) -> dict[str, list[str]
                   f"{sum(s.text.count(MARK) for s in full.compilations)} sentences marked")
             for part in passages(full):
                 print(f"## {part.heading}\n{part.text}")
-                if part.by.startswith(rendered.MARK):
-                    continue  # written by code from what the store holds: it cites nothing, and is never grounded
                 for path in re.findall(r"(?<!!)\[[^\]^][^\]]*\]\(([^)\s#]+)", part.text):
                     target = posixpath.normpath(posixpath.join(posixpath.dirname(full.identity.id), path))
                     if not re.match(r"^[a-z][a-z0-9+.-]*:", path, re.IGNORECASE) and not path.endswith("/") and \

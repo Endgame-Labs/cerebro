@@ -173,10 +173,9 @@ def test_on_a_pseudo_terminal_a_pass_draws_one_region_in_place_and_leaves_it_who
     assert "stage     " not in got and "\nran       " not in got  # the region takes the plain lines' place
     text = strip_escapes(got)
     last = text[text.rindex("Distilling"):]  # the region's last frame, drawn whole, then the summary
-    assert last.index("Distilling") < last.index("Compiling") < last.index("3 of 3 complete • 0 in flight")
-    assert "  ✓ local  5 records • 5 facts  " in last
-    assert "  ✓ notes  articles/things/notes.md  " in last and "  ✓ review  articles/things/review.md  " in last
-    assert "  ✗ writer  articles/parts/writer.md  " in last
+    assert last.index("Distilling") < last.index("Compiling") < last.index("3 of 3 complete    0 in flight")
+    assert "  ✓ local    5 records    5 facts    " in last
+    assert "  ✓ things/notes     " in last and "  ✓ things/review    " in last and "  ✗ parts/writer     " in last
     assert "    parts/writer: TimeoutError: the stand-in model gave no answer\n" in last
     # then the end: a table of what the pass did, and the last line, which names what to check by its path; what the region
     # showed, as the listing, what was written and the writer's failure, is not said again
@@ -196,9 +195,9 @@ def test_the_regions_frames_in_a_light_and_a_dark_terminal_are_the_saved_ones_an
     assert light == (DATA / "progress-light.ansi").read_text() and dark == (DATA / "progress-dark.ansi").read_text()
     assert light != dark and strip_escapes(light) == strip_escapes(dark)
     middle, end = strip_escapes(dark).split("\n\n-- the pass ends --\n\n")
-    assert middle.splitlines()[-1] == "1 of 4 complete • 3 in flight • 9s"
-    assert "  ⠏ things/beta  2s" in middle and "  ✓ alpha  articles/things/alpha.md  2s" in middle
-    assert end.splitlines()[-1] == "4 of 4 complete • 0 in flight • 10s"
+    assert middle.splitlines()[-1] == "1 of 4 complete    3 in flight    9s"
+    assert "  ⠏ things/beta     0m 2s" in middle and "  ✓ things/alpha    0m 2s" in middle
+    assert end.splitlines()[-1] == "4 of 4 complete    0 in flight    10s"
     assert all(len(line) < 80 for line in strip_escapes(dark).splitlines())
 
 
@@ -224,16 +223,34 @@ def test_the_agents_block_shows_what_each_curator_admitted_and_proposed_in_colum
         screen(Progress("agents", "start", key))
         clock[0] += took
         screen(Progress("agents", "end", key, mark="done", text=text, cost=cost))
-    screen(Progress("agents", "end", "risk/curator", mark="warning", text="stopped at its budget " + "x" * 120,
-                    cost="$0.0010"))  # a warning's long words leave the other rows' columns where they are
     assert [strip_escapes(line) for line in screen.frame() if "s/curator" in line] == [
         "  ✓ accounts/curator         admitted 3, proposed 11    $0.1642    3m 10s",
         "  ✓ calls/curator            admitted 25                $0.1442    1m 42s",
         "  ✓ opportunities/curator    admitted 3                 $0.0576    0m 50s"]
+    screen(Progress("agents", "end", "risk/curator", mark="warning", text="stopped at its budget " + "x" * 120,
+                    cost="$0.0010"))  # a warning's long words widen its column as far as the width lets them
+    rows = [strip_escapes(line) for line in screen.frame() if "/curator" in line]
+    assert len(rows) == 4 and len({row.index("$0.") for row in rows}) == 1 and rows[-1].endswith("$0.0010    0m 0s")
+    assert all(len(row) < 100 for row in rows) and "stopped at its budget xxx" in rows[-1]
     alone = LiveProgress(printer(width=100), now=lambda: 0.0, ticking=False)
     alone(Progress("agents", "open", total=1))
     alone(Progress("agents", "end", "risk/curator", mark="warning", text="stopped at its budget", cost="$0.0010"))
     assert any("stopped at its budget" in strip_escapes(line) for line in alone.frame())
+
+
+@pytest.mark.parametrize(("width", "key"), [(40, "opportunities/alderworks-new-business-2026"),
+                                            (100, "things/" + "x" * 230)])
+def test_a_long_id_or_a_narrow_terminal_cuts_the_names_and_every_row_keeps_its_time(width: int, key: str) -> None:
+    clock = [0.0]
+    screen = LiveProgress(printer(width=width), now=lambda: clock[0], ticking=False)
+    screen(Progress("compile", "open", total=2))
+    for article in (key, "people/ada-lovelace"):
+        screen(Progress("compile", "start", article))
+        clock[0] += 65
+        screen(Progress("compile", "end", article, mark="done"))
+    rows = [strip_escapes(line) for line in screen.frame()][1:3]
+    assert rows[0].endswith("…    1m 5s") and rows[1].startswith("  ✓ people/ada-lovelace ")
+    assert all(len(row) < width for row in rows) and rows[0].index("1m 5s") == rows[1].index("1m 5s")
 
 
 def test_each_word_from_a_source_or_a_model_is_drawn_clean() -> None:
@@ -260,19 +277,19 @@ def test_the_footer_fits_the_width_or_breaks_at_a_word_and_a_tall_region_shows_i
         screen(Progress("compile", "start", f"parts/p{n}"))
     clock[0] = 3725
     footer = [strip_escapes(line) for line in screen.frame()[-2:]]
-    assert footer == ["0 of 120 complete", "5 in flight • 1h 2m"]  # broken between its parts
+    assert footer == ["0 of 120 complete", "5 in flight    1h 2m"]  # broken between its parts
     assert all(len(line) < 24 for line in footer)
     assert "  … and 3 more" in [strip_escapes(line) for line in screen.frame()]
     screen.begin()
     drawn = out.getvalue().split("\r\x1b[K")[-1]
-    assert len(drawn.split("\n")) == 5 and strip_escapes(drawn).endswith("5 in flight • 1h 2m")  # its tail
+    assert len(drawn.split("\n")) == 5 and strip_escapes(drawn).endswith("5 in flight    1h 2m")  # its tail
     for n in range(5):
         screen(Progress("compile", "end", f"parts/p{n}", mark="done"))
     screen.finish()
     whole = strip_escapes(out.getvalue().split("\x1b[K")[-1]).splitlines()
     # the last frame is whole, taller than the screen as it is, and a blank line parts it from what follows
     assert whole[0] == "Compiling" and len(whole) == 10 and whole[-1] == ""
-    assert whole[1] == "  ✓ p0  articles/parts…" and whole[-3:-1] == ["5 of 120 complete", "0 in flight • 1h 2m"]
+    assert whole[1] == "  ✓ parts/p0    62m 5s" and whole[-3:-1] == ["5 of 120 complete", "0 in flight    1h 2m"]
 
 
 # ---- the pass's events -----------------------------------------------------------------------------------------------
@@ -292,7 +309,7 @@ def test_a_distill_row_counts_only_the_records_it_reads_and_how_many_of_them_it_
                  connectors=[crm]) as workspace:
         workspace.run_once(agents=False, on=events.append)
     assert [(e.done, e.total, e.text) for e in events if (e.stage, e.kind) == ("distill", "count")] == [
-        (0, 2, "1 with text • 0 facts"), (1, 2, "1 with text • 1 fact")]  # the record past its floor is no count
+        (0, 2, "0 facts • 1 with text"), (1, 2, "1 fact • 1 with text")]  # the record past its floor is no count
     assert [e.text for e in events if (e.stage, e.kind) == ("distill", "end")] == ["2 records • 2 facts"]
     crm.add(Record(id="t2", source="crm", revision="1", at="2026-11-17T09:00:00Z", body="Alder signed."))
     with Cerebro(tmp_path, extraction=FakeExtraction(), clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
@@ -300,6 +317,19 @@ def test_a_distill_row_counts_only_the_records_it_reads_and_how_many_of_them_it_
         events = []
         workspace.run_once(agents=False, on=events.append)  # the record past its floor, kept unread, is no count either
     assert [(e.done, e.total) for e in events if (e.stage, e.kind) == ("distill", "count")] == [(0, 1)]
+
+
+def test_each_sources_row_ends_once_its_own_records_are_read_so_its_time_is_its_own(tmp_path: Path) -> None:
+    newer = Record(id="n1", source="east", revision="1", at="2026-11-16T09:00:00Z", body="Alder signed.")
+    older = Record(id="o1", source="west", revision="1", at="2026-11-10T09:00:00Z", body="Birch asked for a quote.")
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    events: list[Progress] = []
+    with Cerebro(tmp_path, extraction=FakeExtraction(), clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC),
+                 connectors=[FakeConnector("east", [newer]), FakeConnector("none", []),
+                             FakeConnector("west", [older])]) as workspace:
+        workspace.run_once(agents=False, on=events.append)
+    assert [(e.kind, e.key) for e in events if e.stage == "distill" and e.kind in ("count", "end")] == [
+        ("end", "none"), ("count", "east"), ("end", "east"), ("count", "west"), ("end", "west")]
 
 
 def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
@@ -311,12 +341,12 @@ def test_a_pass_hands_its_events_in_order_each_masked_and_draws_nothing_itself(
         result = workspace.run_once(on=events.append)
     assert [(e.stage, e.kind, e.key, e.mark) for e in events] == [
         ("check", "start", "local", ""), ("check", "end", "local", "done"),
-        ("distill", "open", "", ""), ("distill", "start", "local", ""), ("distill", "count", "local", ""),
-        ("distill", "end", "local", "done"),
+        ("distill", "open", "", ""), ("distill", "start", "local", ""), ("distill", "heard", "local", "moved"),
+        ("distill", "count", "local", ""), ("distill", "end", "local", "done"),
         ("compile", "open", "", ""), ("compile", "start", "digests/weekly", ""),
         ("compile", "end", "digests/weekly", "done"), ("compile", "note", "digests/weekly", "")]
-    assert (events[4].done, events[4].total, events[4].text) == (0, 1, "1 with text • 0 facts")  # as it goes
-    assert events[5].text == "1 record • 2 facts" and events[6].total == 1
+    assert (events[5].done, events[5].total, events[5].text) == (0, 1, "0 facts • 1 with text")  # as it goes
+    assert events[6].text == "1 record • 2 facts" and events[7].total == 1
     assert events[-2].text == "articles/digests/weekly.md" and result.compiled == ["digests/weekly"]
     with cli.open_workspace(root) as workspace:
         (root / "local" / "kickoff.md").write_text(NOTE + "\nThe kickoff note changed.\n")
@@ -354,3 +384,61 @@ def test_a_writer_given_no_heading_that_hands_in_nothing_shows_one_failure_line_
     screen.thread([f"{key}: {why}" for key, why in result.failed.items()])
     under = [strip_escapes(line).strip() for line in screen.frame() if "handed in nothing" in line]
     assert len(under) == 1 and "heading" not in under[0] and under[0].startswith("digests/weekly: run run_"), under
+
+
+def stalled_read(root: Path, monkeypatch: pytest.MonkeyPatch, said: str | None) -> list[list[str]]:
+    """A read whose model call is heard failing with `said`, then none lands for as long as one call may take, then
+    one lands: the lines status and the screen show of it just short of that bound, at it, once one landed, and once
+    the read ended. The provider's key, fw-vega-0123, is kept as a secret."""
+    from contextlib import nullcontext
+    from datetime import timedelta
+
+    from cerebro.facts import told
+    from cerebro.runner import SAID_EVERY
+    from cerebro.subscription import CALL_SECONDS
+
+    clock, seen = [0.0], []
+
+    def look() -> list[str]:
+        shown = CliRunner().invoke(cli.main, ["status", "--workspace", str(root)]).output.splitlines()
+        at = next((n for n, line in enumerate(shown) if line.startswith("distilling")), len(shown))
+        return [*shown[at:at + 1], *(line for line in shown[at + 1:at + 2] if line.startswith(" " * 11)),
+                *(strip_escapes(line) for line in screen.frame() if "stalled" in line)]
+
+    class Quiet(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            told("fireworks/glm-5p3", said)
+            for wait in (CALL_SECONDS + SAID_EVERY.total_seconds() - 1, 1):  # just short of the bound, then at it
+                clock[0] += wait
+                seen.append(look())
+            told("fireworks/glm-5p3", landed=True)
+            seen.append(look())
+            return super().extract(record)
+
+    root.mkdir(exist_ok=True)
+    (root / "settings.yaml").write_text("{}\n")
+    notes = FakeConnector("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-17T09:00:00Z",
+                                           body="Alder asked for a quote.")])
+    workspace = Cerebro(root, extraction=Quiet(), connectors=[notes],
+                        secrets=FakeSecrets({"fireworks": "fw-vega-0123"}),
+                        clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC) + timedelta(seconds=clock[0]))
+    screen = LiveProgress(printer(width=200), now=lambda: clock[0], ticking=False)
+    monkeypatch.setattr(cli, "open_workspace", lambda root: nullcontext(workspace))
+    with workspace:
+        workspace.run_once(agents=False, on=screen)
+        seen.append(look())
+    return seen
+
+
+def test_a_read_whose_model_calls_stop_landing_says_so_in_status_and_on_the_screen_from_its_bound_with_what_was_heard(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """From the time no call of a read landed for as long as one call may take, status and the screen say for how
+    long, and what the provider last said, masked. A call that lands again ends it, and the read's end takes its row."""
+    seen = stalled_read(tmp_path, monkeypatch, "429 Too Many Requests: key fw-vega-0123 is over its limit")
+    heard = ('Fireworks replied "429 Too Many Requests: key [secret] is over its limit": wait, or switch models with '
+             "cerebro init")
+    assert seen == [
+        ["distilling notes: 1 record, in progress for 15m 59s"],
+        ["distilling notes: 1 record, in progress for 16m 0s, stalled for 16m 0s", f"           {heard}",
+         f"    stalled 16m 0s • {heard}"],
+        ["distilling notes: 1 record, in progress for 16m 0s"], []]

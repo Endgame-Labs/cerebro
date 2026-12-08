@@ -50,14 +50,17 @@ class Place:
 
 
 class Apart:
-    """The terminal's alternate screen, where lobbies and views of more than one screen draw: `take` moves
-    there, or clears it once there, so what comes next draws from the top of a clear screen; `leave` brings the main
-    screen back as it was. Nothing of it where standard error draws no styles."""
+    """The terminal's alternate screen, where lobbies and views of more than one screen draw: `take` moves there, or
+    once there begins a frame over the last, from the top; `leave` brings the main screen back as it was. A frame is
+    never cleared before it draws: each row is erased as it starts, before its text, so a full row keeps its last
+    column; the next view or live step drawn, or a wait, ends it with the rows under it erased, and the terminal shows
+    it whole once it ends. Nothing of it where standard error draws no styles."""
 
     def __init__(self, printer: Printer | None) -> None:
         self.printer = printer
         self.on = False
         self._kept: dict[int, Any] = {}
+        self._streams: list[tuple[Any, str, Any]] = []  # the streams a frame writes through, as they were
 
     def _write(self, s: str) -> None:
         try:
@@ -67,14 +70,39 @@ class Apart:
             pass
 
     def take(self) -> None:
+        import sys
+
+        from . import output
+
         if self.printer is None or not self.printer.styled_err:
             return
         if not self.on:
             self._hold_signals()
-        self._write(("" if self.on else "\x1b[?1049h") + "\x1b[H\x1b[2J")
-        self.on = True
+            self._write("\x1b[?1049h")
+            self.on = True
+        if not self._streams:
+            places = ((sys, "stdout"), (sys, "stderr"), (self.printer, "out"), (self.printer, "err"))
+            self._streams = [(owner, name, getattr(owner, name)) for owner, name in places]
+            for owner, name, stream in self._streams:
+                setattr(owner, name, _Erasing(stream))
+        self._write(output.SYNC_ON + "\x1b[H\x1b[K")
+        output.FRAME[:] = [self._end]
+
+    def _end(self, lines: Sequence[str] = ()) -> None:
+        """End the frame: `lines`, the first frame of the view that takes the screen next, drawn in place with the
+        cursor back at their top, and the rows under them erased."""
+        from . import output
+
+        output.FRAME.clear()
+        for owner, name, stream in reversed(self._streams):
+            setattr(owner, name, stream)
+        self._streams = []
+        up = f"\x1b[{len(lines) - 1}A" if len(lines) > 1 else ""
+        self._write("\n\x1b[K".join(lines) + "\x1b[J" + up + "\r" * bool(lines) + output.SYNC_OFF)
 
     def leave(self) -> None:
+        if self._streams:
+            self._end()
         if self.on:
             self._write("\x1b[?1049l")
             self.on = False
@@ -109,6 +137,20 @@ class Apart:
         return rows < shutil.get_terminal_size().lines
 
 
+class _Erasing:
+    """A stream whose every new row is erased before its text, so a frame drawn over a longer line leaves nothing of
+    it, and a row the text fills keeps its last column."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def write(self, s: str) -> int:
+        return self._stream.write(s.replace("\n", "\n\x1b[K"))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
 # -- the lobby
 
 
@@ -128,15 +170,17 @@ def lobby_menu(places: Sequence[Place], printer: Printer, status: Sequence[str] 
     intro = (f"Pick one to connect. Come back any time with {printer.key('cerebro connect')}, or in the "
              f"{printer.key('sources/')} folder of the workspace.")
     head = ["Sources", intro, *status]
-    return MenuList(rows, head, end="Done", open="select", done="done")
+    return MenuList(rows, head, end="Done", open="select", end_takes=True)
 
 
-def lobby(places: Sequence[Place], printer: Printer, cursor: int = 0, status: Sequence[str] = ()) -> int | None:
-    """Show the lobby inline and give the place of the row Enter opened, or None for Escape or Done. Raises
-    `checklist.NoRawKeys` where the terminal takes no raw keys."""
+def lobby(places: Callable[[], Sequence[Place]], printer: Printer, cursor: int = 0,
+          status: Sequence[str] = ()) -> int | None:
+    """Show the lobby inline, its rows read with `places` at each draw, and give the place of the row Enter opened
+    in the rows last read, their count for Done, or None for Escape. Raises `checklist.NoRawKeys` where the terminal
+    takes no raw keys."""
     from .checklist import MENU_DONE, choose
 
-    got = choose(lobby_menu(places, printer, status), printer, cursor)
+    got = choose(lambda: lobby_menu(places(), printer, status), printer, cursor)
     return None if got == MENU_DONE else got
 
 
@@ -172,8 +216,7 @@ def ways_menu(title: str, ways: Sequence[Way], lines: Sequence[str] = ()) -> Men
     menu, so the menu holds no head. Enter selects; Escape goes back."""
     from .checklist import MenuList, MenuRow
 
-    return MenuList([MenuRow(w.title, reason=w.reason) for w in ways], [] if lines else [title], open="select",
-                    done="back")
+    return MenuList([MenuRow(w.title, reason=w.reason) for w in ways], [] if lines else [title], open="select")
 
 
 def plain_ways(ways: Sequence[Way]) -> str:

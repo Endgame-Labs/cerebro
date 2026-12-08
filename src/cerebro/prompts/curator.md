@@ -21,6 +21,8 @@ Your opening holds your evidence and, when they hold anything:
 
 Your evidence shows the facts only of the records Cerebro reads: what each source reads unasked, and what agents' evidence lines reach. Find the others with fetch, where your file says, and give an article the keys of what it is about.
 
+When your evidence holds history, each fact marked as an earlier save or as superseded, ended or corrected says only what held before: never admit or keep an article on history alone.
+
 On a scheduled run or one asked for by hand, work through your whole file. On a change wake, weigh what is new. When only an accepted proposal woke you, carry it out, and weigh only what is new. Then tend what you keep.
 
 ## Carrying out what a caller accepted
@@ -76,4 +78,4 @@ When your budget is nearly spent, you are told, and only deciding acts still wor
 
 ## When you are done
 
-End your run with left_out, once, last: count what you left out, by reason, such as 2 named once and 1 already in the wiki. Write every reason in a few plain words, in a neutral voice with no first person. Give it an empty list when you left out nothing.
+End your run with left_out, once, last: count what you left out, by reason, such as 2 named once and 1 already in the wiki. Write every reason in a few plain words, in a neutral voice with no first person, saying what was left out, never what a later run does with it. Give it an empty list when you left out nothing.

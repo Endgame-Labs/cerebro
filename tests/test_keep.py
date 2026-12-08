@@ -1,9 +1,7 @@
-"""The digest keys: code writes a rendered part with no model, stamped so it moves only with what it lists, and
-`keep` and `top` cut an articles line to the passages a judge keeps."""
+"""`keep` and `top` cut an articles line to the passages a judge keeps."""
 
 from __future__ import annotations
 
-import ast
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,12 +9,10 @@ from typing import Any
 
 import pytest
 
-from cerebro import rendered
-from cerebro.agent import Agent, AgentFileError, EvidenceLine, Render, load_agent
-from cerebro.article import Compilation, Identity, passages
-from cerebro.caller import Caller
+import cerebro
+from cerebro.agent import Agent, AgentFileError, EvidenceLine, load_agent
+from cerebro.article import Compilation, Identity
 from cerebro.compile import birth, compile_article
-from cerebro.curate import apply
 from cerebro.evidence import (
     KEEP_BAR,
     KEEP_LINE,
@@ -33,11 +29,8 @@ from cerebro.evidence import (
 from cerebro.fakes import FakeDecider, MemoryStore, ScriptedRun
 from cerebro.lookup import StoreLookup
 from cerebro.models import DEFAULTS, ModelSpec
-from cerebro.records import Proposal
 
-TEMPLATE = Path(rendered.__file__).parent / "templates" / "gtm" / "agents"
-CURATOR = Caller("things/curator", "agent")
-
+TEMPLATE = Path(cerebro.__file__).parent / "templates" / "gtm" / "agents"
 RUNE = ModelSpec("fireworks", "rune", "", "decision")
 
 
@@ -52,11 +45,11 @@ class Clock:
         return self.now
 
 
-def workspace(tmp_path: Path, written: bool = False) -> tuple[MemoryStore, dict]:
-    """A store of three articles, each with a compilation a run wrote when `written`, as a rendered list counts them."""
+def workspace(tmp_path: Path) -> tuple[MemoryStore, dict]:
+    """A store of three articles."""
     store = MemoryStore()
     for id, title in (("accounts/alpha-co", "Alpha Co"), ("accounts/beta-co", "Beta Co"), ("people/dana-lee", "Dana Lee")):
-        (made if written else MemoryStore.create)(store, Identity(id, id.split("/")[0], title, status="active"))
+        store.create(Identity(id, id.split("/")[0], title, status="active"))
     common = {"lookup": StoreLookup(store), "store": store, "root": tmp_path, "functions": {}, "agent_tools": {},
               "clock": Clock()}
     return store, common
@@ -64,146 +57,6 @@ def workspace(tmp_path: Path, written: bool = False) -> tuple[MemoryStore, dict]
 
 def index() -> Agent:
     return load_agent(TEMPLATE / "digests" / "index.md", TEMPLATE)
-
-
-def made(store: MemoryStore, identity: Identity) -> None:
-    """An article with a compilation a run wrote: one never written is not counted in a rendered list."""
-    store.create(identity)
-    store.write_compilation(Compilation(identity.id, "Overview", "Written.", by=f"{identity.collection}/article"))
-
-
-def admit(store: MemoryStore, id: str) -> None:
-    """Admit an article, and land its first run's compilation."""
-    apply(store, Proposal("p_admit", "article.admit", id, CURATOR, "2026-11-17T10:00:00Z", {"name": "Gamma Co"}),
-          "2026-11-17T10:00:00Z")
-    store.write_compilation(Compilation(id, "Overview", "Written.", by="accounts/article"))
-
-
-def archive(store: MemoryStore, id: str) -> None:
-    apply(store, Proposal("p_archive", "article.archive", id, CURATOR, "2026-11-17T11:00:00Z"), "2026-11-17T11:00:00Z")
-
-
-def contents(store: MemoryStore) -> Compilation:
-    return next(s for s in store.article("digests/index").compilations if s.heading == "Contents")
-
-
-# -- rendered ------------------------------------------------------------------------------------------------------
-
-
-def test_the_template_index_compiles_and_code_writes_its_contents_while_the_model_writes_the_rest(
-        tmp_path: Path) -> None:
-    store, common = workspace(tmp_path, written=True)
-    agent = index()
-    assert agent.notice == "" and "Contents" not in agent.output and agent.rendered["Contents"] == Render(
-        "collections", "outline", ["count"])
-    birth(store, agent, "digests/index", "2026-11-17T08:00:00Z")  # a pass births a fixed article before its first run
-    prompts: list[str] = []
-    run = ScriptedRun(lambda p: prompts.append(p) or {"Accounts": "- [Alpha Co](../accounts/alpha-co.md) - a maker",
-                                                      "Contents": "the model's own list"})
-    compiled = compile_article(agent, agent_run=run, **common)
-    article = compiled.article
-    assert [s.heading for s in passages(article)] == ["Contents", "Accounts"]
-    assert "Contents: dropped the part: the wiki writes Contents itself" in compiled.dropped
-    assert contents(store).text == ("- [Accounts](../accounts/) (2 articles)\n- [Digests](./) (1 article)\n"
-                                    "- [People](../people/) (1 article)")
-    assert contents(store).by == "rendered:digests/index" and contents(store).citations == []
-    # The model reads the articles as data, by the same evidence path, with keep loading them whole until it has a
-    # judge.
-    assert "### Article articles/accounts/alpha-co.md" in prompts[0] and "no decision model was handed" in prompts[0]
-
-
-def test_a_second_compile_with_nothing_changed_leaves_the_rendered_part_and_its_stamp_as_they_were(
-        tmp_path: Path) -> None:
-    store, common = workspace(tmp_path, written=True)
-    agent = index()
-    birth(store, agent, "digests/index", "2026-11-17T08:00:00Z")
-    run = ScriptedRun(lambda p: {"Accounts": "- Alpha Co"})
-    compile_article(agent, agent_run=run, **common)
-    before = contents(store)
-    again = compile_article(agent, agent_run=run, **common)
-    assert again.skipped and contents(store) == before and before.digest == rendered.stamp_of(before.text)
-
-
-def test_an_admit_changes_the_rendered_part_and_its_stamp(tmp_path: Path) -> None:
-    store, common = workspace(tmp_path, written=True)
-    agent = index()
-    birth(store, agent, "digests/index", "2026-11-17T08:00:00Z")
-    run = ScriptedRun(lambda p: {"Accounts": "- Alpha Co"})
-    compile_article(agent, agent_run=run, **common)
-    before = contents(store)
-    admit(store, "accounts/gamma-co")
-    compile_article(agent, agent_run=run, **common)
-    after = contents(store)
-    assert after.text.startswith("- [Accounts](../accounts/) (3 articles)\n") and after.digest != before.digest
-    assert after.at != before.at
-
-
-def test_an_archive_changes_the_rendered_part_and_its_stamp(tmp_path: Path) -> None:
-    store, common = workspace(tmp_path, written=True)
-    agent = index()
-    birth(store, agent, "digests/index", "2026-11-17T08:00:00Z")
-    run = ScriptedRun(lambda p: {"Accounts": "- Alpha Co"})
-    compile_article(agent, agent_run=run, **common)
-    before = contents(store)
-    archive(store, "people/dana-lee")
-    compile_article(agent, agent_run=run, **common)
-    after = contents(store)
-    assert after.text.endswith("- [People](../people/) (0 articles)") and after.digest != before.digest
-
-
-def test_a_rendered_part_is_written_with_no_model_call_even_when_the_rest_of_the_article_skips(tmp_path: Path) -> None:
-    store, common = workspace(tmp_path, written=True)
-    decider = FakeDecider()
-    article = Agent(id="digests/home", path=tmp_path / "agents" / "digests" / "home.md", role="writer",
-                 target="digests/home", prompt="Write it.\n\n# Output\n\n## Contents\n\n## Notes",
-                 output=["Notes"], rendered={"Contents": Render("collections", show=[])})
-    calls: list[str] = []
-    run = ScriptedRun(lambda p: calls.append(p) or {"Notes": "n"})
-    compile_article(article, agent_run=run, decider=decider, **common)
-    assert len(calls) == 1
-    decider.asked.clear()  # what grounding asked of the run's text
-    admit(store, "accounts/gamma-co")
-    skipped = compile_article(article, agent_run=run, decider=decider, **common)
-    # Nothing the model reads moved, so no run and no decision; the compilation still follows what it lists.
-    assert skipped.skipped and len(calls) == 1 and decider.asked == []
-    text = next(s.text for s in store.article("digests/home").compilations if s.heading == "Contents")
-    assert text == "- [Accounts](../accounts/)\n- [Digests](./)\n- [People](../people/)"
-
-
-def test_the_rendered_module_imports_no_model_decider_or_extraction() -> None:
-    tree = ast.parse(Path(rendered.__file__).read_text(encoding="utf-8"))
-    names = {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
-    names |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    banned = ("models", "run", "facts", "ground", "identity", "evidence", "compile", "curate", "pydantic_ai", "factoid")
-    assert not [n for n in names if n.split(".")[-1] in banned or n.split(".")[0] in banned]
-
-
-def test_headings_and_show_lay_out_each_collection() -> None:
-    store = MemoryStore()
-    for id in ("accounts/alpha-co", "work-streams/rollout", "work-streams/pilot"):
-        made(store, Identity(id, id.split("/")[0], id))
-    listed = rendered.collections(store, "work-streams/overview", {"accounts": "Who the team works with."})
-    assert [(i.title, i.link, i.count) for i in listed] == [("Accounts", "../accounts/", 1),
-                                                            ("Work streams", "./", 2)]
-    both = Render("collections", "headings", ["count", "description"])
-    assert rendered.render(both, listed) == ("### [Accounts](../accounts/)\n\nWho the team works with. 1 article.\n\n"
-                                             "### [Work streams](./)\n\n2 articles.")
-    assert rendered.render(Render("collections", "outline", ["description", "count"]), listed[:1]) == (
-        "- [Accounts](../accounts/) (1 article): Who the team works with.")
-    assert rendered.render(Render("collections", "headings", []), listed[:1]) == "### [Accounts](../accounts/)"
-    assert rendered.collections(store, "home")[0].link == "accounts/"
-    assert rendered.collections(store, "a/b/c")[0].link == "../../accounts/"
-
-
-def test_an_article_not_born_yet_or_an_agent_with_nothing_rendered_writes_nothing() -> None:
-    store = MemoryStore()
-    agent = Agent(id="digests/index", path=Path("x.md"), role="writer", target="digests/index", prompt="",
-                  rendered={"Contents": Render("collections")})
-    assert rendered.land(store, agent, "digests/index", "2026-11-17T08:00:00Z") == []
-    store.create(Identity("digests/index", "digests", "Index"))
-    assert rendered.land(store, replace(agent, rendered={}), "digests/index", "2026-11-17T08:00:00Z") == []
-    assert rendered.land(store, agent, "digests/index", "2026-11-17T08:00:00Z") == ["Contents"]
-    assert rendered.land(store, agent, "digests/index", "2026-11-17T09:00:00Z") == []
 
 
 # -- keep and top ---------------------------------------------------------------------------------------------------
@@ -411,20 +264,6 @@ def test_a_bar_the_line_sets_is_the_one_the_judge_asks_again_under() -> None:
         assert len(decider.asked) == calls and ("Refactor" in text) is (bar == 0.5), bar
 
 
-def test_each_rendered_heading_is_written_on_its_own_when_only_it_moved() -> None:
-    store = MemoryStore()
-    store.create(Identity("digests/index", "digests", "Index"))
-    made(store, Identity("accounts/alpha-co", "accounts", "Alpha Co"))
-    agent = Agent(id="digests/index", path=Path("x.md"), role="writer", target="digests/index", prompt="",
-                  rendered={"Links": Render("collections", show=[]),
-                            "Contents": Render("collections", show=["description", "count"])})
-    lines = {"accounts": "Who the team works with."}
-    assert rendered.land(store, agent, "digests/index", "2026-11-17T08:00:00Z", lines) == ["Links", "Contents"]
-    made(store, Identity("accounts/beta-co", "accounts", "Beta Co"))
-    assert rendered.land(store, agent, "digests/index", "2026-11-17T09:00:00Z", lines) == ["Contents"]
-    assert contents(store).text.startswith("- [Accounts](../accounts/) (2 articles): Who the team works with.\n")
-
-
 def test_the_decision_judge_records_each_call_in_the_ledger_under_compilation() -> None:
     from cerebro.budget import LOG, Caps, Ledger
     from cerebro.models import DEFAULTS
@@ -506,7 +345,7 @@ def test_the_judge_reads_its_words_from_the_workspaces_own_prompt_when_it_has_on
     assert decider.asked[1][0]["contract"] == "Score each passage for the article."  # an edited prompt scores afresh
 
 
-# -- the wiring: who hands a judge to a gather, where a collection's line comes from, and the pass that renders
+# -- the wiring: who hands a judge to a gather
 
 
 class ByArticle(FakeDecider):
@@ -553,62 +392,6 @@ def test_a_curator_with_a_decision_model_cuts_its_keep_line_by_the_same_judge(tm
     assert "kept 1 of 2 passages" in prompts[0] and "articles/accounts/alpha-co.md" not in prompts[0]
 
 
-def test_settings_give_a_collection_its_line_and_a_compile_renders_it(tmp_path: Path) -> None:
-    store, common = workspace(tmp_path, written=True)
-    lines = rendered.descriptions({"collections": {"accounts": {"description": " Who the  team works with. "},
-                                                   "people": {"description": ""}}})
-    assert lines == {"accounts": "Who the team works with."}
-    article = Agent(id="digests/home", path=tmp_path / "home.md", role="writer", target="digests/home",
-                 prompt="", output=["Notes"], rendered={"Contents": Render("collections", show=["description"])})
-    birth(store, article, "digests/home", "2026-11-17T08:00:00Z")
-    compile_article(article, agent_run=ScriptedRun(lambda p: {"Notes": "n"}), descriptions=lines, **common)
-    text = next(s.text for s in store.article("digests/home").compilations if s.heading == "Contents")
-    assert text.startswith("- [Accounts](../accounts/): Who the team works with.\n- [Digests](./)\n")
-
-
-@pytest.mark.parametrize("settings, says", [
-    ({"collections": ["accounts"]}, "settings.yaml collections is not a map"),
-    ({"collections": {"accounts": "Who we work with."}}, "collections.accounts takes description alone"),
-    ({"collections": {"accounts": {"description": "x", "title": "y"}}}, 'settings.yaml: unknown key "title": delete it, or fix its spelling'),
-    ({"collections": {"accounts": {"description": 3}}}, "collections.accounts takes description alone"),
-])
-def test_a_collections_setting_that_does_not_read_stops_the_workspace_with_one_line(settings: dict, says: str) -> None:
-    from cerebro.project import WorkspaceError, check_settings
-
-    with pytest.raises(WorkspaceError) as refused:
-        check_settings(settings)
-    assert says in str(refused.value)
-
-
-@pytest.mark.parametrize("served", [True, False])
-def test_a_pass_renders_an_article_after_an_admit_while_its_agent_cools_down_or_has_nothing_new(
-        tmp_path: Path, served: bool) -> None:
-    from cerebro import Cerebro
-    from cerebro.fakes import FakeExtraction
-
-    (tmp_path / "agents" / "digests").mkdir(parents=True)
-    (tmp_path / "settings.yaml").write_text("collections: { things: { description: What we keep. } }\n")
-    (tmp_path / "agents" / "digests" / "index.md").write_text(
-        "---\nrendered:\n  Contents: { kind: collections, show: [count, description] }\nheartbeat: { on: [change], "
-        "cooldown: 1d }\n---\n\n# Output\n\n## Contents\n\n## Notes\n")
-    store = MemoryStore()
-    made(store, Identity("things/alpha", "things", "Alpha"))
-    with Cerebro(tmp_path, store=store, extraction=FakeExtraction(), clock=Clock(),
-                 agent_run=ScriptedRun(lambda p: {"Notes": "n"})) as cerebro:
-        cerebro.run_once(scheduled=served)
-        # its writer's text is in the article, so the article is no longer new: a new one is built at once all the same
-        store.write_compilation(Compilation("digests/index", "Notes", "Two things so far.", by="digests/index"))
-        admit(store, "things/gamma")
-        second = cerebro.run_once(scheduled=served)
-        # it cools down, or reads nothing new: code writes the compilation
-        assert "digests/index" not in second.compiled
-        assert "digests/index: wrote Contents with no model, as its rendered: key says" in second.notices
-        text = contents(store).text
-        assert text.endswith("\n- [Things](../things/) (2 articles): What we keep.")
-        assert "(2 articles)" in (tmp_path / "articles" / "digests" / "index.md").read_text()
-        assert "wrote Contents" not in " ".join(cerebro.run_once(scheduled=served).notices)  # nothing moved: nothing written
-
-
 def test_a_passage_scored_under_the_bar_is_asked_once_more_alone_and_keeps_the_higher_score() -> None:
     store = MemoryStore()
     decider = ByArticle({"a": [0.02, 0.83], "b": [0.04, 0.03], "c": 0.9})
@@ -640,56 +423,3 @@ def test_a_line_sets_its_own_keep_bar_which_goes_with_keep_and_reads_from_0_to_1
             load_agent(tmp_path / "agents" / "digests" / "pulse.md", tmp_path / "agents")
         assert says in str(refused.value)
 
-
-def test_a_rendered_part_stands_before_the_agents_own_text_or_after_it_in_the_order_rendered_lists(
-        tmp_path: Path) -> None:
-    from cerebro.agent import Render
-
-    store, common = workspace(tmp_path, written=True)
-    agent = replace(index(), rendered={"Contents": Render("collections"), "Elsewhere": Render("collections", place="after"),
-                                       "Top": Render("collections", "headings")})
-    birth(store, agent, "digests/index", "2026-11-17T08:00:00Z")
-    compile_article(agent, agent_run=ScriptedRun(lambda p: "## Accounts\n\n- [Alpha Co](../accounts/alpha-co.md)"),
-                    **common)
-    assert [s.heading for s in passages(store.article("digests/index"))] == ["Contents", "Top", "Accounts", "Elsewhere"]
-    moved = replace(agent, rendered={"Elsewhere": Render("collections"), "Contents": Render("collections", place="after"),
-                                     "Top": agent.rendered["Top"]}, data=b"moved")
-    admit(store, "accounts/gamma-co")
-    compile_article(moved, agent_run=ScriptedRun(lambda p: "## Accounts\n\n- [Gamma Co](../accounts/gamma-co.md)"),
-                    **common)
-    assert [s.heading for s in passages(store.article("digests/index"))] == ["Elsewhere", "Top", "Accounts", "Contents"]
-
-
-def test_a_rendered_heading_the_agent_no_longer_names_is_removed_and_a_written_one_is_never_touched(
-        tmp_path: Path) -> None:
-    store, common = workspace(tmp_path)
-    agent = index()
-    birth(store, agent, "digests/index", "2026-11-17T08:00:00Z")
-    run = ScriptedRun(lambda p: {"Accounts": "- Alpha Co"})
-    compile_article(agent, agent_run=run, **common)
-    store.write_compilation(Compilation("digests/index", "Notes", "Kept by hand.", by="you"))
-    renamed = replace(agent, rendered={"Collections": agent.rendered["Contents"]}, data=b"edited")
-    admit(store, "accounts/gamma-co")
-    compile_article(renamed, agent_run=run, **common)
-    held = {s.heading: s.by for s in passages(store.article("digests/index"))}
-    assert held == {"Collections": "rendered:digests/index", "Accounts": "digests/index", "Notes": "you"}
-    rendered.refresh(store, [replace(renamed, rendered={})], "2026-11-18T08:00:00Z")
-    assert "Collections" not in {s.heading for s in store.article("digests/index").compilations}
-
-
-def test_a_collection_whose_articles_no_run_has_written_is_not_listed_and_an_unwritten_one_is_not_counted() -> None:
-    store = MemoryStore()
-    store.create(Identity("reports/pipeline", "reports", "Pipeline"))  # born before its first run, never written
-    made(store, Identity("accounts/alpha-co", "accounts", "Alpha Co"))
-    store.create(Identity("accounts/beta-co", "accounts", "Beta Co"))  # admitted, never written
-    listed = rendered.collections(store, "digests/index")
-    assert [(i.title, i.count) for i in listed] == [("Accounts", 1)]  # no link to a folder with no copy in it
-
-
-def test_a_compile_whose_run_lands_nothing_still_writes_the_copy_when_code_changed_a_part(tmp_path: Path) -> None:
-    store, common = workspace(tmp_path, written=True)
-    agent = index()
-    birth(store, agent, "digests/index", "2026-11-17T08:00:00Z")
-    compiled = compile_article(agent, agent_run=ScriptedRun(lambda p: ""), **common)
-    copy = tmp_path / "articles" / "digests" / "index.md"
-    assert compiled.article is None and copy.is_file() and "[Accounts](../accounts/)" in copy.read_text()

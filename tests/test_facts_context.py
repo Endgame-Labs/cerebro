@@ -128,7 +128,7 @@ def test_status_shows_what_the_facts_layer_dropped_only_when_it_dropped_any(tmp_
     data = json.loads(cli.invoke(main, ["status", "--json", "--workspace", str(tmp_path)]).output)
     assert data["facts"]["dropped"] == {"candidates": 1, "records": 1, "why": {"grounded": 1}}
     rows = [line for line in plain.splitlines() if line.startswith("dropped ")]
-    assert rows == [("dropped   1 candidate fact from 1 record did not pass the facts layer's checks, so it was not "
+    assert rows == [("dropped    1 candidate fact from 1 record did not pass the facts layer's checks, so it was not "
                     "kept: grounded 1")]
 
 

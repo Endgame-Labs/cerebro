@@ -59,14 +59,15 @@ class Program:
         self.replies, self.calls = list(replies), []
 
     def __call__(self, argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "--system-prompt-file" in argv:  # read while the call's folder is there
+            kwargs["system"] = Path(argv[argv.index("--system-prompt-file") + 1]).read_text()
         self.calls.append((argv, kwargs))
         return subprocess.CompletedProcess(argv, 0, self.replies.pop(0), "")
 
 
-def claude_said(result: Any, **rest: Any) -> str:
-    return json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Here it is.",
-                       "structured_output": result, "usage": {"input_tokens": 5, "cache_read_input_tokens": 100,
-                                                              "output_tokens": 7}, **rest})
+def claude_said(data: Any, **rest: Any) -> str:
+    return json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(data),
+                       "usage": {"input_tokens": 5, "cache_read_input_tokens": 100, "output_tokens": 7}, **rest})
 
 
 def test_a_plans_call_carries_no_api_key_and_runs_no_tool_setting_or_server_of_its_program(
@@ -88,7 +89,7 @@ def test_a_plans_call_carries_no_api_key_and_runs_no_tool_setting_or_server_of_i
     assert argv[argv.index("--setting-sources") + 1] == "" and kwargs["input"] == "the prompt"
     assert "shell_tool" in cargv and "--ignore-user-config" in cargv and "mcp_servers={}" in cargv
     assert argv[argv.index("--effort") + 1] == "none" and 'model_reasoning_effort="max"' in cargv  # as stated
-    assert "--json-schema" in argv and "--output-schema" in cargv
+    assert "--json-schema" not in argv and '{"type": "object"}' in kwargs["system"] and "--output-schema" in cargv
 
 
 def test_a_codex_call_that_ran_a_tool_fails_whatever_it_replied(programs: dict[str, str]) -> None:
@@ -98,12 +99,30 @@ def test_a_codex_call_that_ran_a_tool_fails_whatever_it_replied(programs: dict[s
         ask(ModelSpec("codex", "gpt-6-luna", retries=0), "s", "p", run=ran, environ=programs)
 
 
-def test_a_claude_reply_that_is_no_json_object_fails_and_counts_what_it_read(programs: dict[str, str]) -> None:
-    told = Tries()
+def test_a_claude_reply_that_is_not_the_json_asked_for_is_tried_again_then_fails_and_each_try_counts_what_it_cost(
+        programs: dict[str, str]) -> None:
+    told, held = Tries(), {"type": "object", "properties": {"answers": {"type": "array"}}}
     with pytest.raises(ProgramError, match="claude gave a reply that is not a JSON object"):
-        ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", run=Program("[1, 2]"),
+        ask(ModelSpec("claude-code", "claude-haiku-5-5", retries=0), "s", "p", held, run=Program("[1, 2]"),
             environ=programs, tried=told("decision"))
-    assert len(told.spent) == 1
+    unread = Program(claude_said(None, result="The answers follow."), claude_said({"answers": 1}))
+    with pytest.raises(ProgramError, match="claude's reply couldn't be read after 2 tries"):
+        ask(CLAUDE, "s", "p", held, run=unread, environ=programs, tried=told("decision"), sleep=lambda _: None)
+    assert len(unread.calls) == 2  # no usage said: what it read, the schema too; else what claude said it spent
+    assert told.spent[0][1] > 0 and told.spent[1:] == [("decision", 105)] * 2
+
+
+def test_a_claude_reply_that_holds_its_one_json_object_after_a_preface_or_in_a_code_fence_is_read(
+        programs: dict[str, str]) -> None:
+    turn = {"type": "object", "required": ["text", "calls"],
+            "properties": {"text": {"type": "string"}, "calls": {"type": "array"}}}
+    said = '{"text": "", "calls": [{"tool": "admit", "arguments": "{}"}]}'
+    prefaced = ("Checking the existing projects collection and how the notes spell the project key before admitting "
+                f"anything.\n\n\n{said}")
+    for text in (prefaced, f"```json\n{said}\n```"):
+        reply = ask(ModelSpec("claude-code", "claude-opus-5-5", retries=0), "s", "p", turn,
+                    run=Program(claude_said(None, result=text)), environ=programs)
+        assert reply.data == json.loads(said)
 
 
 def test_a_failed_call_is_tried_again_and_only_a_plans_usage_limit_stops_its_provider_for_the_pass(
@@ -134,7 +153,7 @@ def test_a_failed_call_is_tried_again_and_only_a_plans_usage_limit_stops_its_pro
     with pytest.raises(PlanLimited, match="try again in 4 hours"):  # Codex says it in words alone
         ask(CODEX, "s", "p", run=limited, environ=programs, route=gateway.route("codex"), tried=told("extraction"))
     assert len(limited.calls) == 1 and told.spent == []  # refused, so not tried again and counted at nothing
-    with pytest.raises(CallRefused, match="Codex refused a call for the plan's limit"):
+    with pytest.raises(CallRefused, match="ChatGPT refused a call for the plan's limit"):
         gateway.check("codex")
 
 
@@ -163,7 +182,7 @@ def test_a_bridged_call_on_a_plan_reaches_its_program_masked_and_each_judge_requ
 
     def answering(argv: list[str], *, input: str, **_: Any) -> subprocess.CompletedProcess[str]:
         sent.append(Path(argv[argv.index("--system-prompt-file") + 1]).read_text() + input)
-        if "--json-schema" not in argv:
+        if not input.startswith('{"state"'):  # the extraction's call, held to no schema
             return subprocess.CompletedProcess(argv, 0, claude_said(None), "")
         return subprocess.CompletedProcess(argv, 0, claude_said({"answers": [
             {"id": q["id"], "probabilities": [1, 0]} for q in json.loads(input)["questions"]]}), "")
@@ -215,7 +234,7 @@ def test_status_says_when_a_plans_program_is_signed_in_with_an_api_key(
     claude = program(tmp_path, "claude", f"echo '{said}'\n")
     monkeypatch.setenv("CEREBRO_CLAUDE", claude)
     status = CliRunner().invoke(main, ["--workspace", str(root), "status"])
-    assert f"plan      {claude} is signed in with an API key, which bills by the token and not your plan: run claude, " \
+    assert f"plan       {claude} is signed in with an API key, which bills by the token and not your plan: run claude, " \
         "then /login, once, and sign in with your plan" in status.output
     assert "1 program the models run on is not ready: see the plan lines" in status.output
     keyed = "echo 'API key configured - sk-proj-***' >&2\necho 'Authentication is checked when you send a request.' >&2\n"
@@ -600,7 +619,7 @@ def test_a_plans_name_is_no_key_under_providers_in_settings(tmp_path: Path) -> N
         check_settings({"providers": {"claude-code": {"base_url": "http://gateway.example"}}})
 
 
-def test_a_plans_program_runs_four_calls_at_once_and_the_facts_layer_asks_no_more(
+def test_a_plans_program_runs_eight_calls_at_once_and_the_facts_layer_asks_no_more(
         tmp_path: Path, programs: dict[str, str]) -> None:
     from cerebro.facts import FactoidExtraction
     from cerebro.fakes import MemoryStore
@@ -617,7 +636,7 @@ def test_a_plans_program_runs_four_calls_at_once_and_the_facts_layer_asks_no_mor
         return subprocess.CompletedProcess(argv, 0, claude_said({"a": 1}), "")
 
     calls = [threading.Thread(target=ask, args=(CLAUDE, "s", "p", {}), kwargs={"run": slow, "environ": programs})
-             for _ in range(6)]
+             for _ in range(10)]
     for call in calls:
         call.start()
     for call in calls:
@@ -625,7 +644,7 @@ def test_a_plans_program_runs_four_calls_at_once_and_the_facts_layer_asks_no_mor
     extraction = FactoidExtraction(tmp_path, CLAUDE, store=MemoryStore(), bridge=Bridge(None, FakeDecider(), Tries()),
                                    decision=CLAUDE)
     try:
-        assert most[0] == extraction.app.settings.concurrency == 4
+        assert most[0] == extraction.app.settings.concurrency == 8
     finally:
         extraction.close()
 

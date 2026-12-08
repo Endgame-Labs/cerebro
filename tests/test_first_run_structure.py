@@ -172,7 +172,7 @@ def test_discovery_keeps_the_curators_in_the_order_of_their_ids_whatever_one_rea
         said: list[str] = []
         run(workspace, choose=None, say=said.append)
         assert sorted(script.ran[:2]) == ["parts/curator", "things/curator"]  # side by side
-        assert [line.split(", by agents/")[1].split(".md")[0] for line in said if line.startswith("proposed ")][:2] == [
+        assert [line.split()[1] for line in said if line.startswith("[ok] ")][:2] == [
             "parts/curator", "things/curator"]  # said and kept by id, whichever finished first
 
 
@@ -239,3 +239,34 @@ def test_a_query_of_a_collection_on_a_first_run_gives_its_pending_admits_as_mark
         after = workspace.lookup.query(curator, "things")
         assert [getattr(item, "identity", None) and item.identity.id for item in after.items] == ["things/alder-works"]
         assert not any(isinstance(item, dict) for item in after.items)  # decided: the article, and no stand-in
+
+
+def test_each_curators_discovery_row_takes_the_time_its_own_run_took(tmp_path: Path, monkeypatch: Any) -> None:
+    # parts/curator, first by id, ends after things/curator, whose row ends when its own run does
+    import threading
+
+    from test_first_run_screen import screen_of, still
+
+    monkeypatch.setattr(Cerebro, "weighs_nothing", lambda self, agent: False)
+    screen, out, clock = still()
+    things_shown = threading.Event()
+
+    class Staggered(Script):
+        def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
+            if agent.id == "parts/curator":
+                things_shown.wait(5)
+                clock[0] = 30.0
+            else:
+                clock[0] = 10.0
+            return super().run(agent, evidence, tools, budget)
+
+    def on(event: Any) -> None:
+        screen(event)
+        if event.kind == "end" and event.key == "things/curator":
+            things_shown.set()
+
+    with open_it(lay_out_workspace(tmp_path), Staggered()) as workspace:
+        run(workspace, choose=None, say=lambda line: None, on=on)
+    screen.settle()
+    rows = [line.split() for line in screen_of(out.getvalue()).split("\n") if "curator" in line]
+    assert sorted((row[1], row[-1]) for row in rows) == [("parts/curator", "30s"), ("things/curator", "10s")]
