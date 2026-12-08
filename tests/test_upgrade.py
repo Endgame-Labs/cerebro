@@ -82,20 +82,24 @@ def test_the_upgrade_command_upgrades_undoes_with_no_next_step_on_a_store_it_run
                                                        "facts and 1 file are as they were\n")
 
 
-def test_what_the_upgrade_command_prints_is_masked_of_every_secret_the_workspace_keeps(tmp_path: Path) -> None:
+def test_what_the_upgrade_command_prints_is_masked_of_every_secret_the_workspace_keeps_or_the_environment_holds(
+        tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
-    secret = "zqvellum7drifted93kx4tw"  # lower case, as an agent file is named
+    secret, key = "zqvellum7drifted93kx4tw", "fwquaymarlin48tidesrk2v"  # lower case, as an agent file is named
     open_secrets(str(load(root).settings["id"]), root=root).set("crm", secret)
-    (root / "agents" / "things").mkdir()  # a file named for it, with a key this release no longer reads
-    (root / "agents" / "things" / f"{secret}.md").write_text(
-        "---\nevidence:\n  - facts: { about: this, latest: false }\n---\n\n# Instructions\n\nWrite it.\n")
+    (root / "agents" / "things").mkdir()  # a file named for each, with a key this release no longer reads
+    for name in (secret, key):
+        (root / "agents" / "things" / f"{name}.md").write_text(
+            "---\nevidence:\n  - facts: { about: this, latest: false }\n---\n\n# Instructions\n\nWrite it.\n")
     guide = root / "agents" / "digests" / "index.md"  # and the template file it edits, whose diff the dry run shows
     guide.write_text(guide.read_text() + f"Mine: {secret}\n")
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, "0.1.9")  # so its diff is set beside 0.1.9's text
     for flags in (["--dry-run"], []):
-        said = CliRunner().invoke(main, ["upgrade", *flags, "--workspace", str(root)], prog_name="cerebro")
-        assert said.exit_code == 0 and "things/" in said.output and secret[:12] not in said.output, said.output
+        said = CliRunner().invoke(main, ["upgrade", *flags, "--workspace", str(root)], prog_name="cerebro",
+                                  env={"FIREWORKS_API_KEY": key})
+        assert said.exit_code == 0 and "things/" in said.output, said.output
+        assert secret[:12] not in said.output and key[:12] not in said.output, said.output
 
 
 def test_serve_keeps_its_lease_through_a_wait_longer_than_the_lease(tmp_path: Path) -> None:
