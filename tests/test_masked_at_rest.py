@@ -149,7 +149,10 @@ LOGINS = [
                  "capabilities: [fetch_by_id]\n", "notes-login", json.dumps({**OAUTH, "access_token": KEY}), [KEY],
                  id="oauth"),
     pytest.param("kind: calendar\n", "calendar_notes", f"webcal://calendar.example/ical/private-{KEY}/basic.ics",
-                 [f"https://calendar.example/ical/private-{KEY}/basic.ics"], id="calendar")]
+                 [f"{scheme}://calendar.example/ical/private-{KEY}/basic.ics" for scheme in ("https", "http")] +
+                 [f"private-{KEY}"], id="calendar"),
+    pytest.param("kind: calendar\n", "calendar_notes", f"https://calendar.example/ical/private-{KEY}/basic.ics",
+                 [f"webcal://calendar.example/ical/private-{KEY}/basic.ics"], id="calendar-https")]
 
 
 @pytest.mark.parametrize(("file", "name", "login", "secret"), LOGINS)
