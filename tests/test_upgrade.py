@@ -356,7 +356,7 @@ def test_undo_whose_copy_fails_partway_leaves_no_torn_file_and_says_to_run_it_ag
     assert _held(root) == before
 
 
-@pytest.mark.parametrize("kill_at", [1, 2])  # the first folder undo removes, then the second
+@pytest.mark.parametrize("kill_at", [1, 2])  # the first folder undo removes, then the next
 def test_undo_a_kill_stopped_after_the_store_came_back_finishes_when_run_again(
         kill_at: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
@@ -367,8 +367,9 @@ def test_undo_a_kill_stopped_after_the_store_came_back_finishes_when_run_again(
 
     def killed(path: Path, *args: object, **kwargs: object) -> None:
         removed.append(path)
-        if len(removed) == kill_at:
-            raise KeyboardInterrupt  # as a kill once the store is restored, before undo has cleared up after it
+        if len(removed) == kill_at:  # a kill once the store is restored, part way through clearing up after it
+            (Path(path) / "manifest.json").unlink(missing_ok=True)  # as rmtree may take the manifest first
+            raise KeyboardInterrupt
         real(path, *args, **kwargs)
 
     monkeypatch.setattr(shutil, "rmtree", killed)
