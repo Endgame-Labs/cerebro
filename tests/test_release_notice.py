@@ -71,16 +71,17 @@ def test_a_check_keeps_its_answer_within_its_cap_and_one_that_fails_or_hangs_say
     release, finished = threading.Event(), []
 
     def offline() -> str:
+        finished.append(False)
         release.wait(10)
         finished.append(True)
         raise httpx.ConnectError("no network")
 
     monkeypatch.setattr(latest, "fetch", offline)
-    shown = status(monkeypatch, root, MemoryStore()).output
-    assert finished == []  # status ended at the cap while its check still hung
+    shown = status(monkeypatch, root, MemoryStore()).output + status(monkeypatch, root, MemoryStore()).output
+    assert finished == [False]  # status ended at the cap while its check still hung, and the next tried none
     release.set()
     checks_done()
-    assert finished == [True] and "is out" not in shown and "network" not in shown
+    assert finished == [False, True] and "is out" not in shown and "network" not in shown
     assert capsys.readouterr() == ("", "")
     now = latest.known()
     assert now["version"] == "0.1.9" and now["checked"] == checked and not latest.stale()  # tried, not checked

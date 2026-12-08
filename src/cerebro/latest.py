@@ -62,8 +62,13 @@ def check() -> None:
     """Ask, and keep when it was tried. Only an answer moves `checked` and the version. A failed try says nothing."""
     kept = known()
     kept["tried"] = time.time()
+    _keep(kept)  # first, so a check that hangs past the end of its command is still the day's one try
     with contextlib.suppress(Exception):  # offline, or any other failure
         kept |= {"version": fetch(), "checked": kept["tried"]}
+        _keep(kept)
+
+
+def _keep(kept: dict[str, Any]) -> None:
     with contextlib.suppress(Exception):  # a cache that cannot be written is tried again next time
         make_folder(cache().parent)
         write_file(cache(), json.dumps(kept))
