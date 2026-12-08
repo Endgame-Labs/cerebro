@@ -1,5 +1,5 @@
 """Make the test workspaces `tests/test_upgrade_fixtures.py` upgrades: a small gtm workspace made by an older
-release's own CLI and code, on a scripted model, with no model call. Not part of the test suite: it fetches each
+release's own CLI and code, on a scripted model and fakes: a model call or any HTTP request fails it. Not part of the test suite: it fetches each
 release from GitHub.
 
     uv run python checks/make_upgrade_fixture.py v0.1.5 v0.1.9 0.1.10=release-0.1.10
@@ -43,15 +43,17 @@ def inside(root: Path) -> None:
     import re
     from typing import Any
 
+    import httpx
     from factoid.judge import Choice, Judgments, Noul, ScoreAnswer
     from factoid.models import Meter
 
     from cerebro.app import Cerebro
     from cerebro.caller import Caller
     from cerebro.facts import FactoidExtraction
-    from cerebro.fakes import FakeSecrets
+    from cerebro.fakes import FakeDecider, FakeSecrets
     from cerebro.held import pass_first_run
     from cerebro.models import ModelSpec
+    from cerebro.run import block_model_requests
     from cerebro.store import DEFAULT_PATH, SQLiteStore
 
     class Scripted:
@@ -95,11 +97,17 @@ def inside(root: Path) -> None:
         def rerank(self, query: str, documents: list[str]) -> None:
             return None
 
+    def refused(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the fixture reached the network, which only a real model would: nothing was kept")
+
+    httpx.Client.send = refused  # type: ignore[method-assign]  # every model call and HTTP request fails the script
+    httpx.AsyncClient.send = refused  # type: ignore[method-assign]
+    block_model_requests()
     you = Caller("you", "person")
     store = SQLiteStore(root / DEFAULT_PATH)
     handler = FactoidExtraction(root, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=store, client=Scripted())
     pass_first_run(store, "2026-01-01T00:00:00Z")  # so a pass reads each source as it would after a person's first run
-    with Cerebro(root, store=store, extraction=handler, secrets=FakeSecrets()) as workspace:
+    with Cerebro(root, store=store, extraction=handler, secrets=FakeSecrets(), decider=FakeDecider()) as workspace:
         workspace.run_once(agents=False)
         workspace.tell(you, "Remember that Vega now leads the Zeta trial too.")
         workspace.act(you, "admit", {"article": "accounts/apollo", "reason": "we sell to Apollo",
@@ -116,7 +124,7 @@ def make(release: str, ref: str) -> None:
         home = Path(folder) / "home"
         env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
                "XDG_DATA_HOME": str(home / ".local" / "share"), "CEREBRO_SECRETS_STORE": "file",
-               "FIREWORKS_API_KEY": "fw_unused", "TYPESAFE_API_KEY": "ts_unused"}
+               "FIREWORKS_API_KEY": "fw_unused", "TYPESAFE_API_KEY": "ts_unused"}  # a pass reads only with a key
         root = Path(folder) / "ws"
         _run(ref, "cerebro", "init", str(root), "--template", "gtm", "--no-cap", "--timezone", "UTC", env=env)
         for name, text in NOTES.items():  # dated today, so each falls in its source's window

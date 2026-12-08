@@ -263,6 +263,9 @@ class _Reader:
     id: str = "#sources"
 
 
+SERVING = _Reader("#serve")  # held by serve while it runs, renewed before each pass: cerebro upgrade waits on it
+
+
 def _sources_held(workspace: Cerebro, result: PassResult) -> str:
     """Take the lease on the sources for this pass and give "", or, when a pass in another process holds it, give when
     that lease lapses, and say on `result` that this pass leaves the sources to it."""
@@ -351,9 +354,10 @@ def run_forever(workspace: Cerebro, *, interval: float, stop: Callable[[], bool]
     agent files again, so an edit runs on the next pass."""
     from .first_run import served  # imported here: the first run builds on this module
 
-    passes, kept = 0, {}
+    passes, kept, token = 0, {}, uuid.uuid4().hex
     while not stop():
         try:
+            _lease(workspace, SERVING, token)  # type: ignore[arg-type]
             _read_caps(workspace, kept, say)
             workspace.files_read()  # each pass reads workspace.md and profile.md again, and stops on a fault in either
             workspace.agents_read()
@@ -372,7 +376,13 @@ def run_forever(workspace: Cerebro, *, interval: float, stop: Callable[[], bool]
         passes += 1
         if stop():
             break
-        sleep(interval)
+        waited = 0.0
+        while True:  # the wait, in steps, with serve's lease renewed between them, so it never lapses
+            sleep(step := min(RENEW, interval - waited))
+            waited += step
+            if waited >= interval or stop():
+                break
+            _lease(workspace, SERVING, token)  # type: ignore[arg-type]
     return passes
 
 
@@ -866,14 +876,14 @@ def _release(workspace: Cerebro, agents: list[Agent], token: str) -> None:
 
 def let_go(workspace: Cerebro) -> int:
     """Give back every lease this process holds on `workspace`, and take no more, for a process that stops while a pass
-    is under way. Gives how many it gave back."""
+    is under way. Gives how many it gave back of the passes' own."""
     given = 0
     with workspace.store.exclusive():
         _STOPPING.add(workspace.store)
         for key, token in list(_TAKEN):
             if (workspace.store.state(key) or {}).get("by") == token:
                 workspace.store.set_state(key, None)
-                given += 1
+                given += key != f"lease:{SERVING.id}"  # serve's own lease is no lease of a pass
                 _TAKEN.pop((key, token), None)
     return given
 

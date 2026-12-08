@@ -16,7 +16,7 @@ cerebro status --workspace ~/wikis/team-wiki
 | `cerebro secrets list` | Lists the names of the keys kept, never the values |
 | `cerebro secrets unset <name>` | Removes a key |
 | `cerebro forget [folder]` | Removes what a workspace keeps outside its folder, before you delete it |
-| `cerebro upgrade` | Brings a workspace forward after you install a new release, backing it up first. `--dry-run` shows what it would change. `--undo` puts the last upgrade back. |
+| `cerebro upgrade` | Brings a workspace's agent files forward after you install a new release, backing it up first. `--dry-run` shows each file it would change. `--undo` puts the last upgrade back. |
 | `cerebro version` | Prints the installed version, and the latest release Cerebro knows of |
 
 Once a day, `cerebro status` and `cerebro serve` ask GitHub for the latest release, sending only Cerebro's version, and say when a newer one is out. Set `CEREBRO_NO_UPDATE_CHECK=1` to turn this off.

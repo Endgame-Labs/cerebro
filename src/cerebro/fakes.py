@@ -10,7 +10,6 @@ import functools
 import hashlib
 import inspect
 import json
-import pickle
 import re
 import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -263,7 +262,6 @@ class MemoryStore(Store):
         self.history: list[tuple[str, str]] = []
         self.kept_drops: dict[str, dict[str, Any]] = {}
         self.unread_rows: dict[str, dict[str, Record]] = {}
-        self.version: str | None = None
         self._exclusive = threading.RLock()
 
     @contextmanager
@@ -448,21 +446,17 @@ class MemoryStore(Store):
         later = self.history[cursor:]
         return [pair for n, pair in enumerate(later) if pair not in later[n + 1:]], len(self.history)
 
-    def data_version(self) -> str | None:
-        return self.version
-
-    def record_version(self, version: str) -> None:
-        self.version = version
-
     def _held(self) -> dict[str, Any]:
-        return {k: v for k, v in vars(self).items() if k not in ("_exclusive", "scrub", "masks")}
+        return {k: v for k, v in vars(self).items() if k not in ("_exclusive", "scrub", "masks", "copies")}
 
-    def backup(self, folder: Path) -> None:
-        folder.mkdir(parents=True, mode=0o700)
-        (folder / "memory-store.pickle").write_bytes(pickle.dumps(self._held()))
+    def backup(self, label: str) -> str:
+        self.copies = {**getattr(self, "copies", {}), label: deepcopy(self._held())}
+        return label
 
-    def restore(self, folder: Path) -> None:
-        vars(self).update(pickle.loads((folder / "memory-store.pickle").read_bytes()))
+    def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
+        with self._exclusive:
+            check()
+            vars(self).update(self.copies.pop(reference))
 
 
 def _locked(write: Callable[..., Any]) -> Callable[..., Any]:
