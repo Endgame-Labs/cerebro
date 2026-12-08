@@ -19,7 +19,7 @@ WRITER = Caller("things/writer", "agent")
 AT = "2026-11-19T09:00:00Z"
 # The protected names each layout version of the store indexes a field by. A change to them raises SCHEMA_VERSION,
 # with a step in store.LAYOUT_STEPS, and adds the new version's names here.
-PROTECTED_AT = {6: ["aliases", "compiled_at", "id", "identity", "keys", "status", "title"]}
+PROTECTED_AT = {5: ["aliases", "compiled_at", "id", "identity", "keys", "status", "title"]}
 
 
 def _override(store: MemoryStore, article: str, field: str, value: object) -> str:
