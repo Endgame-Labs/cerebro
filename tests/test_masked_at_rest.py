@@ -133,6 +133,16 @@ def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record(
     assert record is not None and record.body == "The staging model key is [secret] until Friday."
 
 
+def test_a_password_inside_a_login_never_read_is_masked_in_a_told_record(tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path / "ws")
+    login = {"warehouse-dsn": f"postgresql://reader:{KEY}@db.example:5432/team"}
+    with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets(login),
+                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
+        told = workspace.tell(YOU, f"The warehouse password is {KEY} until Friday.", as_="fact")
+        record = workspace.store.record(told.record)
+    assert record is not None and record.body == "The warehouse password is [secret] until Friday."
+
+
 def test_a_decide_reason_and_a_retract_reason_holding_a_key_never_read_are_masked_before_they_are_kept(
         tmp_path: Path) -> None:
     root = lay_out_workspace(tmp_path / "ws")

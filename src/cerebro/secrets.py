@@ -1197,8 +1197,11 @@ class Mask:
 
 
 def scrubber(store: Secrets) -> Scrubber:
-    """A scrubber for every value the store holds, read once. Build a new one after a secret changes."""
-    return Scrubber.of(store.get(name) for name in store.names())
+    """A scrubber for every value the store holds, and each password a connection string among them names, read once.
+    Build a new one after a secret changes."""
+    from .connectors.postgres import _passwords_in  # here: the connectors read this module
+
+    return Scrubber.of(form for name in store.names() for form in _passwords_in(store.get(name)))
 
 
 UNMASKED = "the secrets store could not be read, so no secret can be masked, and nothing is sent to a model until it can"
