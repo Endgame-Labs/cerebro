@@ -7,12 +7,14 @@ from pathlib import Path
 
 import pytest
 
+import cerebro
 from cerebro import scaffold
 from cerebro.agent import load_agent
 from cerebro.models import DEFAULTS
 from cerebro.project import load
 from cerebro.scaffold import ScaffoldError
 from cerebro.source import read_source
+from cerebro.store import DEFAULT_PATH, RELEASE, SQLiteStore
 
 GTM = scaffold.TEMPLATES / "gtm" / "agents"
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -53,6 +55,8 @@ def test_a_blank_workspace_holds_its_base_and_no_agent_and_names_no_key_the_envi
     assert not any(b"fw-test" in p.read_bytes() for p in tmp_path.rglob("*") if p.is_file())
     assert load(tmp_path).agents == [] and (tmp_path / "agents").is_dir()
     assert read_source(tmp_path / "sources" / "local.yaml").kind == "files"
+    with SQLiteStore(tmp_path / DEFAULT_PATH) as store:
+        assert store.state(RELEASE) == cerebro.__version__
     assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.iterdir() if p.name != "bare") == [
         ".cerebro", ".gitignore", "AGENTS.md", "agents", "local", "settings.yaml", "sources", "workspace.md"]
 

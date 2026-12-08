@@ -963,9 +963,12 @@ class _Masking(MCPServer):
     value, as `Cerebro.mask_every` does."""
 
     every: Callable[[], Callable[[str], str]] | None = None
+    workspace: Any = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         try:
+            if (reader := getattr(self.workspace, "reader", None)) is not None:
+                reader.ready()  # no call is answered while an upgrade could change what it reads
             arguments = self.checked(name, arguments)
         except CerebroError as error:  # the store cannot be read to mask a refusal: its own line, as `answer` says it
             raise Refusal(hide_tokens(_line(str(error)))) from None
@@ -1070,7 +1073,7 @@ def server(workspace: Cerebro, *, budget: int = BUDGET, log: bool | None = None,
     # request a pass makes beside the server. Warnings and errors still show.
     made = _Masking(server_name(workspace.root), version=__version__, tools=tools, log_level="WARNING",
                     instructions=DATA)
-    made.every = getattr(workspace, "mask_every", None)
+    made.every, made.workspace = getattr(workspace, "mask_every", None), workspace
     _instructed(made, workspace)
     return made
 
@@ -1912,20 +1915,33 @@ def serve_stdio(workspace: Cerebro) -> None:
 
 class _Refused(MCPServer):
     """A server for a workspace that refused to open: it answers a client and lists Cerebro's own tools as any server
-    does, and each tool call returns the refusal's `line`, so the person reads in their client what to run."""
+    does, and each tool call opens the workspace again with `reopen`, so a refusal that has passed, such as an upgrade
+    under way, is answered as an open workspace answers. While it still refuses, a call returns the refusal's line,
+    so the person reads in their client what to run."""
 
     line = ""
+    reopen: Callable[[], MCPServer] | None = None
+    opened: MCPServer | None = None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
-        raise Refusal(self.line)
+        if self.opened is None and self.reopen is not None:
+            try:
+                self.opened = await anyio.to_thread.run_sync(self.reopen)
+            except Refusal as refused:
+                self.line = str(refused)
+        if self.opened is None:
+            raise Refusal(self.line)
+        return await self.opened.call_tool(name, arguments, context)
 
 
-def serve_refused(root: Path, line: str) -> None:
-    """`serve_stdio` for the workspace at `root`, which refused to open with `line`."""
+def serve_refused(root: Path, line: str, reopen: Callable[[], MCPServer] | None = None) -> bool:
+    """`serve_stdio` for the workspace at `root`, which refused to open with `line`. `reopen` opens it again, or
+    raises `Refusal` with its line. Gives whether a call opened it."""
     made = _Refused(server_name(root), version=__version__, tools=_tools(None, None, BUDGET),  # type: ignore[arg-type]
                     log_level="WARNING", instructions=DATA)
-    made.line = line
+    made.line, made.reopen = line, reopen
     anyio.run(_stdio, made)
+    return made.opened is not None
 
 
 async def _stdio(made: MCPServer) -> None:

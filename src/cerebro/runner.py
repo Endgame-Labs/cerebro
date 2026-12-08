@@ -153,7 +153,7 @@ from .records import (
 )
 from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
-from .store import Store, own_key, update_state
+from .store import OPEN_WAIT, Store, StoreBusy, StoreUnwritable, brief_wait, own_key, update_state
 from .window import Span, inside, utc_text
 
 if TYPE_CHECKING:
@@ -263,6 +263,9 @@ class _Reader:
     id: str = "#sources"
 
 
+SERVING = _Reader("#serve")  # held by serve while it runs, renewed before each pass: cerebro upgrade waits on it
+
+
 def _sources_held(workspace: Cerebro, result: PassResult) -> str:
     """Take the lease on the sources for this pass and give "", or, when a pass in another process holds it, give when
     that lease lapses, and say on `result` that this pass leaves the sources to it."""
@@ -351,9 +354,10 @@ def run_forever(workspace: Cerebro, *, interval: float, stop: Callable[[], bool]
     agent files again, so an edit runs on the next pass."""
     from .first_run import served  # imported here: the first run builds on this module
 
-    passes, kept = 0, {}
+    passes, kept, token = 0, {}, uuid.uuid4().hex
     while not stop():
         try:
+            _lease(workspace, SERVING, token)  # type: ignore[arg-type]
             _read_caps(workspace, kept, say)
             workspace.files_read()  # each pass reads workspace.md and profile.md again, and stops on a fault in either
             workspace.agents_read()
@@ -372,8 +376,83 @@ def run_forever(workspace: Cerebro, *, interval: float, stop: Callable[[], bool]
         passes += 1
         if stop():
             break
-        sleep(interval)
+        waited = 0.0
+        while True:  # the wait, in steps, with serve's lease renewed between them, so it never lapses
+            sleep(step := min(RENEW, interval - waited))
+            waited += step
+            if waited >= interval or stop():
+                break
+            _lease(workspace, SERVING, token)  # type: ignore[arg-type]
     return passes
+
+
+READERS = "lease:#readers"  # each process that holds the workspace open to answer from it, such as cerebro mcp
+
+
+class Reader:
+    """This process among `READERS`, holding the workspace open to answer from it, as cerebro mcp and serve do, so
+    cerebro upgrade and its undo, on this machine or another that shares the store, refuse meanwhile: they would change
+    what it has open. `ready` is asked before each call it answers."""
+
+    def __init__(self, workspace: Cerebro):
+        self.workspace, self.token, self.until = workspace, uuid.uuid4().hex, ""
+
+    def hold(self, keep: bool = True, wait: float = OPEN_WAIT) -> None:
+        """Take or renew the lease for `LEASE` seconds, or with `keep` false let it go, waiting at most `wait` seconds
+        for another process's write. A store this user cannot write holds it for good: no upgrade runs on it."""
+        now, token = self.workspace.clock(), self.token
+        until = stamp(now + timedelta(seconds=LEASE))
+        try:
+            with brief_wait(self.workspace.store, wait):
+                update_state(self.workspace.store, READERS, lambda held: {
+                    key: value for key, value in (held or {}).items() if key != token and value["until"] > stamp(now)}
+                    | ({token: _held_by(self.workspace, token, now + timedelta(seconds=LEASE))} if keep else {}))
+            self.until = until if keep else ""
+        except StoreUnwritable:
+            self.until = "9999" if keep else ""
+
+    def ready(self) -> None:
+        """Make sure the lease holds before a call is answered: taken now, with a short wait, where it did not. Raises
+        `StoreBusy` while another process's write keeps it from being taken, so the call is refused, never answered
+        unheld, unless this process holds the workspace's upgrade lock."""
+        if self.until > stamp(self.workspace.clock()):
+            return
+        if getattr(self.workspace, "_upgrade_held", None) is None:
+            self.hold()
+            return
+        with contextlib.suppress(StoreBusy):  # no upgrade on this machine runs beside its hold on the upgrade lock: the
+            self.hold(wait=0)  # lease, for one on another machine sharing the store, is taken once the store is free
+
+
+@contextlib.contextmanager
+def held_open(workspace: Cerebro) -> Iterator[Reader]:
+    """Hold this process among `READERS` while the block runs, as `Reader` says: taken at once with a short wait, then
+    renewed every `RENEW` seconds. One that ends without letting go lapses after `LEASE` seconds, or at once once its
+    holder file is free, as a lease does."""
+    reader, done = Reader(workspace), threading.Event()
+
+    def keep() -> None:
+        while not done.wait(RENEW if reader.until else 1.0):  # one not taken yet is tried each second
+            try:
+                reader.hold()
+            except StoreBusy:
+                pass
+            except Exception:
+                logging.getLogger(__name__).error("renewing a reader's lease failed", exc_info=workspace.safe_error())
+
+    with contextlib.suppress(StoreBusy):  # the first call takes it, or is refused
+        reader.ready()
+    keeper = threading.Thread(target=keep, name="cerebro-held-open", daemon=True)
+    keeper.start()
+    workspace.reader = reader
+    try:
+        yield reader
+    finally:
+        workspace.reader = None
+        done.set()
+        keeper.join()
+        with contextlib.suppress(StoreBusy):
+            reader.hold(keep=False)
 
 
 # -- what is due, and what waits ---------------------------------------------------------------------------------------------------
@@ -866,14 +945,14 @@ def _release(workspace: Cerebro, agents: list[Agent], token: str) -> None:
 
 def let_go(workspace: Cerebro) -> int:
     """Give back every lease this process holds on `workspace`, and take no more, for a process that stops while a pass
-    is under way. Gives how many it gave back."""
+    is under way. Gives how many it gave back of the passes' own."""
     given = 0
     with workspace.store.exclusive():
         _STOPPING.add(workspace.store)
         for key, token in list(_TAKEN):
             if (workspace.store.state(key) or {}).get("by") == token:
                 workspace.store.set_state(key, None)
-                given += 1
+                given += key != f"lease:{SERVING.id}"  # serve's own lease is no lease of a pass
                 _TAKEN.pop((key, token), None)
     return given
 

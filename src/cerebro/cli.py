@@ -1123,6 +1123,30 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
     return f"held, so a check lists what changed since it; {full}"
 
 
+@main.command("upgrade")
+@_root_option
+@click.option("--dry-run", "dry_run", is_flag=True, help="Print what the upgrade would change, and change nothing.")
+@click.option("--undo", is_flag=True, help="Put the workspace back as the last upgrade found it, from its backup.")
+@_refusing
+def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
+    """Bring a workspace's agent files forward to this release, after installing it.
+
+    It backs up first, under .cerebro/backups/, then replaces each template file you never changed. A template file
+    you changed that the release changed too is left as it is: the release's new copy goes under
+    .cerebro/upgrade/<release>/new/ for your coding agent to merge. It lists what loading your files still says, such
+    as a key this release no longer reads. Stop serve first. With --dry-run, it shows each file and the release's
+    change, and changes nothing."""
+    from . import upgrade
+
+    if dry_run and undo:
+        raise click.ClickException("--dry-run and --undo do not go together: give one")
+    target = (root or Path.cwd()).resolve()
+    said = upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run)
+    mask = _every_value(target)  # a notice, a path or a diff can quote a workspace's own files
+    for line in said:
+        _echo(mask(line), cap=None)
+
+
 @main.command()
 @_root_option
 @_json_option
@@ -3932,7 +3956,9 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     early = _settings_first(root)
     taken = [_port_first(early, host, port, allowed, origins)] if early is not None else []
     try:
-        with open_workspace(root) as workspace, _masked_errors(workspace):
+        from .runner import held_open
+
+        with open_workspace(root) as workspace, _masked_errors(workspace), held_open(workspace):
             _echo(f"workspace {workspace.root}", cap=None)
             _serving(workspace, taken, host, port, allowed, origins)
     finally:
@@ -4370,6 +4396,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
         ending(0)  # a thread the stop could not end is in the store, as a request waiting on another command's lock
     elif lock is not None:
         lock.release()
+    let_go(workspace)  # serve's own lease too, so a store another machine shares is free to upgrade at once
     for line in cut() or ["stopped   no request is open and no pass is under way"]:
         say(line)
 
@@ -4552,16 +4579,37 @@ def distill(source: str | None, root: Path | None) -> None:
 @_refusing
 def mcp(root: Path | None) -> None:
     """Serve the wiki over MCP on standard input and output, for a client that starts it on demand."""
-    from .mcp import serve_refused, serve_stdio
+    from .mcp import Refusal, serve_refused, serve_stdio, server
+    from .private import held_from_upgrade
+    from .runner import held_open
 
     try:
         workspace = open_workspace(root)
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
         refused = _refusal(error, root)
         refused.show()
-        serve_refused((root or Path.cwd()).resolve(), refused.format_message())
-        raise SystemExit(refused.exit_code) from None
-    with workspace:
+        with contextlib.ExitStack() as opened:
+
+            def reopen() -> Any:
+                """The workspace opened again, read first for a refusal that runs none of its code: its trust, then
+                an upgrade under way, by its lock alone."""
+                try:
+                    _checked_workspace(root)
+                    target = (root or Path.cwd()).resolve()
+                    if (target / ".cerebro").is_dir() and (held := held_from_upgrade(target)) is not None:
+                        os.close(held)
+                    again = opened.enter_context(open_workspace(root))
+                except BlockingIOError as error:
+                    raise Refusal(str(error)) from None
+                except Exception as error:  # noqa: BLE001 - one that fails in a store's or a source's own code too
+                    raise Refusal(_refusal(error, root).format_message()) from None
+                opened.enter_context(held_open(again))
+                return server(again)
+
+            if not serve_refused((root or Path.cwd()).resolve(), refused.format_message(), reopen):
+                raise SystemExit(refused.exit_code) from None
+        return
+    with workspace, held_open(workspace):
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
 

@@ -80,7 +80,7 @@ from .lookup import (
 )
 from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenCount, YesNo, read_model
 from .models import Decision as Decided
-from .private import SIDE_FILES, tighten
+from .private import SIDE_FILES, held_from_upgrade, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
 from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
@@ -120,7 +120,18 @@ from .secrets import (
     sign_in_name,
 )
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
-from .store import DEFAULT_PATH, SQLiteIndex, SQLiteStore, Store, open_store, scrubbed
+from .store import (
+    DEFAULT_PATH,
+    RELEASE,
+    SchemaError,
+    SQLiteIndex,
+    SQLiteStore,
+    Store,
+    behind_line,
+    open_store,
+    release,
+    scrubbed,
+)
 from .subscription import SIGN_IN, unready
 from .tokens import Tokens
 from .workspace import Workspace
@@ -443,6 +454,7 @@ class Cerebro:
         else:
             self._unread = ""
         self._http, self._own_http = http, False
+        self.reader: Any = None  # the lease serve or cerebro mcp holds while it answers, made sure of before each call
         self.sf_run: Callable[..., Any] | None = None  # how a command-line login runs, so a test can stand in
         self.script_start: Callable[[Launch], Finished] = start  # how a script line's script runs, likewise
         self.imap_connect: Callable[[str], Any] | None = None  # how a mail login opens its connection, likewise
@@ -580,8 +592,21 @@ class Cerebro:
         way it masks what it keeps, as `_store_masks` says."""
         store = handed
         if store is None:
-            self.notices += tighten(self._private_paths(), self.root)
-            store = open_store(self.root, self.settings)
+            try:  # held while it is open: an upgrade would swap what it opens
+                self._upgrade_held = held_from_upgrade(self.root)
+            except BlockingIOError as error:
+                raise WorkspaceError(str(error)) from None
+            try:
+                self.notices += tighten(self._private_paths(), self.root)
+                store = open_store(self.root, self.settings)
+                from . import __version__
+
+                if line := behind_line(store, __version__):
+                    store.close()
+                    raise SchemaError(line)
+            except BaseException:
+                self._let_upgrade_go()
+                raise
         store.scrub, store.masks = self.mask, self._store_masks
         return store
 
@@ -613,6 +638,13 @@ class Cerebro:
                 connector.close()
         if self._http is not None and self._own_http:
             self._http.close()
+        self._let_upgrade_go()
+
+    def _let_upgrade_go(self) -> None:
+        """Let go of the hold against cerebro upgrade, once nothing of the workspace is open."""
+        if (held := getattr(self, "_upgrade_held", None)) is not None:
+            os.close(held)
+            self._upgrade_held = None
 
     def __enter__(self) -> Self:
         return self
@@ -1339,7 +1371,7 @@ class Cerebro:
             "rerank": self._rerank_status(),
             "refused": list(self.refused),
             "compile_order": runner.collection_order(self.store, self.agents, self.store.collections()).line(),
-            "notices": list(self.notices),
+            "notices": list(self.notices) + self._upgrade_due(),
             "missing_keys": missing_keys(needed, lambda spec: self.model_key(spec)()),
             "missing_logins": self._missing_logins(),
             "plans": unready(self.models.values(), self.mask_every()),
@@ -1414,6 +1446,17 @@ class Cerebro:
         """The models the facts layer calls, as it says."""
         needs = getattr(self.extraction, "needs", None)
         return list(needs()) if callable(needs) else []
+
+    def _upgrade_due(self) -> list[str]:
+        """The notice that this Cerebro is later than the one that made the workspace or last upgraded it, none
+        recorded counting as earlier."""
+        from . import __version__
+
+        held, mine = release(self.store.state(RELEASE)), release(__version__)
+        if mine is None or (held is not None and held >= mine):
+            return []
+        return [("this workspace is from an older Cerebro: cerebro upgrade brings its agent files forward, and backs it "
+                 "up first")]
 
     def class_notices(self) -> list[str]:
         """A line for each agent file whose facts evidence filters on a kind of fact the facts layer does not give,

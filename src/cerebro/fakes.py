@@ -267,7 +267,7 @@ class MemoryStore(Store):
     @contextmanager
     def exclusive(self) -> Iterator[None]:
         with self._exclusive:
-            kept = {k: deepcopy(v) for k, v in vars(self).items() if k not in ("_exclusive", "scrub", "masks")}
+            kept = {k: deepcopy(v) for k, v in self._held().items()}
             try:
                 yield
             except BaseException:
@@ -445,6 +445,18 @@ class MemoryStore(Store):
     def changed_since(self, cursor: int) -> tuple[list[tuple[str, str]], int]:
         later = self.history[cursor:]
         return [pair for n, pair in enumerate(later) if pair not in later[n + 1:]], len(self.history)
+
+    def _held(self) -> dict[str, Any]:
+        return {k: v for k, v in vars(self).items() if k not in ("_exclusive", "scrub", "masks", "copies")}
+
+    def backup(self, label: str) -> str:
+        self.copies = {**getattr(self, "copies", {}), label: deepcopy(self._held())}
+        return label
+
+    def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
+        with self._exclusive:
+            check()
+            vars(self).update(self.copies.pop(reference))
 
 
 def _locked(write: Callable[..., Any]) -> Callable[..., Any]:

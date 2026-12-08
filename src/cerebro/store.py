@@ -40,6 +40,7 @@ raises `StoreUnwritable`.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import importlib
 import inspect
 import json
@@ -67,9 +68,10 @@ from .search import DurableIndex, Hit
 from .window import utc_text
 
 __all__ = [
-    "DEFAULT_PATH", "LOGS", "OPS", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store",
-    "StoreError", "StoreSettingsError", "Where", "check_id", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
-    "scrubbed", "update_state",
+    "DEFAULT_PATH", "LOGS", "OPS", "RELEASE", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError",
+    "SQLiteIndex", "SQLiteStore", "SchemaError", "Store", "StoreError", "StoreSettingsError", "Where", "behind_line",
+    "check_id", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
+    "release", "scrubbed", "update_state",
 ]
 
 
@@ -517,6 +519,26 @@ class Store:
         cursor to pass next. Kinds are `article`, `record`, `log`, and `state`."""
         raise NotImplementedError
 
+    # -- moving the store forward, and backing it up first
+    def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
+        """A line for each step of the store's own layout, its tables, columns and indexes, that this Cerebro needs,
+        in order, each taken unless `dry_run`: none when the layout is this Cerebro's. A release that changes a
+        store's layout ships its steps here, and Cerebro runs on no store that has steps left."""
+        return []
+
+    def backup(self, label: str) -> str:
+        """Copy the whole store as it stands under `label`, letters, digits, dots and dashes, and give the reference
+        `restore` takes back. A store keeps its copy where it likes, a database store inside itself."""
+        raise NotImplementedError(f"the store class {type(self).__name__} cannot back itself up, so cerebro upgrade "
+                                  "changed nothing: give it backup and restore")
+
+    def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
+        """Put the store back whole as `backup` copied it under `reference`, its layout too, in place of everything it
+        holds now. `check` runs first, under the same hold on the store, so nothing is written between it and the
+        restore: it refuses the restore by raising, and may put back what lives beside the store meanwhile. A
+        restore that worked consumes its backup: the copy is gone."""
+        raise NotImplementedError(f"the store class {type(self).__name__} cannot restore a backup")
+
 
 def update_state(store: Store, key: str, change: Callable[[Any], Any]) -> Any:
     """Change the value kept under `key` as one write: `change` is handed the value as it stands, read inside the
@@ -551,6 +573,28 @@ def record_from(data: dict[str, Any]) -> Record:
     """A record from the dict `asdict` made of it. A key a record has no field for, such as the `listed_at` the
     runner keeps beside a held listing, is left out."""
     return Record(**({k: v for k, v in data.items() if k in RECORD_FIELDS} | {"by": _caller(data.get("by"))}))
+
+
+RELEASE = OWN + "release"  # the state key of the release of Cerebro that made the workspace or last upgraded it
+
+
+def release(version: str | None) -> tuple[int, ...] | None:
+    """A release's version as numbers that order as releases do, 0.1.9 before 0.1.10, or None for one that is no
+    release, such as dev."""
+    parts = (version or "").split(".")
+    return tuple(map(int, parts)) if all(part.isdigit() for part in parts) else None
+
+
+def behind_line(store: Store, ours: str) -> str:
+    """Why this Cerebro, of release `ours`, does not run on `store`, or "" when it does: its layout has steps left, or
+    a later Cerebro upgraded it."""
+    if store.migrate_layout(dry_run=True):
+        return "this workspace was made by an older Cerebro: run cerebro upgrade, which backs it up first"
+    held, mine = release(store.state(RELEASE)), release(ours)
+    if held is not None and mine is not None and held > mine:
+        return (f"the store holds the data of Cerebro {store.state(RELEASE)}, newer than this one, {ours}: install "
+                f"{store.state(RELEASE)} or later")
+    return ""
 
 
 # -- Which store a workspace opens
@@ -641,6 +685,9 @@ create table unread (source text not null, id text not null, at text not null, b
 create index unread_at on unread (source, at, id);
 """
 
+# Each older layout version this Cerebro brings forward, with the line `cerebro upgrade` says of its step to the next
+# and the step's SQL: a release that changes the tables raises SCHEMA_VERSION and adds the step from the one before.
+LAYOUT_STEPS: dict[int, tuple[str, str]] = {}
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
 
@@ -651,12 +698,12 @@ def _not_a_store(path: Path | str, why: object) -> SchemaError:
 
 def _refused(path: Path | str, owner: int, version: int, tables: set[str]) -> SchemaError | None:
     """The refusal of a file holding `tables` under `owner` and `version`, or None for a new file or a store this
-    cerebro reads. A store of another version is never upgraded."""
+    cerebro reads or brings forward."""
     if owner == 0 and not tables:
         return None
     if owner != APPLICATION_ID:
         return _not_a_store(path, "it holds another program's tables")
-    if version != SCHEMA_VERSION:
+    if version != SCHEMA_VERSION and version not in LAYOUT_STEPS:
         return SchemaError(f"{path} was made by a different version of Cerebro, which this one cannot read: move it "
                            "and .cerebro/factoid/ aside and the next run starts anew, which loses what people told, "
                            "their decisions and app records while every record is extracted again, or run the "
@@ -854,6 +901,37 @@ def _folding(db: sqlite3.Connection) -> sqlite3.Connection:
     return db
 
 
+def _remade(db: sqlite3.Connection) -> None:
+    """Make the main database what the attached `copy` is, inside the write under way: its tables, indexes and
+    full-text tables, made by its own statements, each table's rows, and its layout version."""
+    def objects(schema: str) -> list[tuple[str, str, str]]:
+        return db.execute(f"select type, name, sql from {schema}.sqlite_master where sql is not null and name not like "
+                          "'sqlite_%' order by rowid").fetchall()
+
+    for kind, name, sql in objects("main"):
+        if kind == "table" and sql.startswith("CREATE VIRTUAL"):
+            db.execute(f'drop table main."{name}"')  # its shadow tables with it
+    for kind, name, _ in objects("main"):
+        if kind in ("table", "view"):
+            db.execute(f'drop {kind} main."{name}"')  # its indexes and triggers with it
+    made = objects("copy")
+    shadows = tuple(f"{name}_" for kind, name, sql in made if sql.startswith("CREATE VIRTUAL"))
+    for kind, name, sql in made:
+        if kind != "trigger" and not (kind == "table" and name.startswith(shadows)):  # a full-text table makes its own
+            db.execute(sql)
+    tables = [name for kind, name, sql in made if kind == "table" and not sql.startswith("CREATE VIRTUAL")]
+    for name in [*tables, "sqlite_sequence"]:  # sqlite_sequence last: an insert into a numbered table writes it
+        if name == "sqlite_sequence" and not db.execute("select 1 from copy.sqlite_master where name = ?",
+                                                         (name,)).fetchone():
+            continue
+        db.execute(f'delete from main."{name}"')
+        db.execute(f'insert into main."{name}" select * from copy."{name}"')
+    for kind, _, sql in made:
+        if kind == "trigger":  # once the rows are in, so a trigger that keeps a full-text table fires on none of them
+            db.execute(sql)
+    db.execute(f"pragma main.user_version = {db.execute('pragma copy.user_version').fetchone()[0]}")
+
+
 class SQLiteStore(Store):
     """The basic store for one person: a SQLite file, or memory when `path` is None.
 
@@ -925,7 +1003,7 @@ class SQLiteStore(Store):
             return False  # a new file, which `_stamp_now` makes, or another program's, which it refuses
         if owner != APPLICATION_ID:
             raise _not_a_store(self.path or "the store", "it holds another program's tables")
-        return version == SCHEMA_VERSION  # another version is refused under the write lock, in its own words
+        return version == SCHEMA_VERSION or version in LAYOUT_STEPS  # another is refused under the write lock
 
     def _stamp_now(self) -> None:
         """`_stamp`'s write, under the store's write lock."""
@@ -1352,6 +1430,56 @@ class SQLiteStore(Store):
         with self._tx() as db:
             db.execute("insert or replace into state values (?,?)", (key, json.dumps(value)))
             self._changed(db, "state", key)
+
+    def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
+        """The steps of `LAYOUT_STEPS` from the file's layout version to this Cerebro's, each in a write of its own."""
+        steps = list(range(self._all("pragma user_version")[0][0], SCHEMA_VERSION))
+        for version in [] if dry_run else steps:
+            with self._tx() as db:
+                for statement in LAYOUT_STEPS[version][1].split(";"):
+                    db.execute(statement)
+                db.execute(f"pragma user_version = {version + 1}")
+        return [LAYOUT_STEPS[version][0] for version in steps]
+
+    def backup(self, label: str) -> str:
+        """A copy beside the file, under `backups/<label>/`, by SQLite's backup, which reads one snapshot and so is
+        whole while another process writes. The reference is the copy's path from the file's folder, so a workspace
+        copied or moved keeps its own. A store in memory keeps its copy there."""
+        reference = f"backups/{label}/{self.path.name}" if self.path is not None else label
+        if self.path is not None:
+            make_folder((self.path.parent / reference).parent)
+            make_file(self.path.parent / reference)
+        copy = sqlite3.connect(self.path.parent / reference if self.path is not None else ":memory:",
+                               check_same_thread=False)
+        with self._lock:
+            self.db.backup(copy)
+        if self.path is None:
+            self._copies = {**getattr(self, "_copies", {}), label: copy}
+        else:
+            copy.close()
+        return reference
+
+    def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
+        """In one write, `check` first: every table, index and full-text table dropped and made again as the copy
+        has them, their rows copied, a full-text table's as its shadow tables hold them, and the layout's version."""
+        with self._lock:
+            if self.path is None:
+                check()
+                self._copies.pop(reference).backup(self.db)
+                return
+            copy = self.path.parent / reference
+            if not copy.is_file():
+                raise StoreError(f"{copy} is gone, so the store was not restored: put the backup back there")
+            self.db.execute("attach database ? as copy", (str(copy),))
+            try:
+                with self._tx() as db:
+                    check()
+                    _remade(db)
+            finally:
+                self.db.execute("detach database copy")
+            copy.unlink()
+            with contextlib.suppress(OSError):  # its folder, once empty
+                copy.parent.rmdir()
 
     # -- what the facts layer dropped
     def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:

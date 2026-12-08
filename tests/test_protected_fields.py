@@ -13,9 +13,13 @@ from cerebro.caller import Caller
 from cerebro.compile import _Writes
 from cerebro.evidence import _front_text
 from cerebro.fakes import MemoryStore
+from cerebro.store import SCHEMA_VERSION
 
 WRITER = Caller("things/writer", "agent")
 AT = "2026-11-19T09:00:00Z"
+# The protected names each layout version of the store indexes a field by. A change to them raises SCHEMA_VERSION,
+# with its steps in SQLiteStore.migrate_layout, and adds the new version's names here.
+PROTECTED_AT = {5: ["aliases", "compiled_at", "id", "identity", "keys", "status", "title"]}
 
 
 def _override(store: MemoryStore, article: str, field: str, value: object) -> str:
@@ -278,3 +282,7 @@ def test_a_null_override_drops_a_free_field_and_is_refused_on_a_protected_one_as
     assert _override(store, "things/b", "level", None) == "dropped level"
     assert "level" not in store.article("things/b").properties
     assert "is the system's" in _override(store, "things/b", "status", None)
+
+
+def test_the_protected_field_names_change_only_with_a_new_store_layout() -> None:
+    assert sorted(PROTECTED) == PROTECTED_AT.get(SCHEMA_VERSION)

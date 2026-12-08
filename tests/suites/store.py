@@ -525,3 +525,26 @@ def test_unread_rows_come_back_once_each_newest_first_and_undated_last_across_pa
     got = [record.id for record in store.unread("notes")]
     assert len(got) == 703 and set(got) == {"new", "u1", "u2", *(r.id for r in tied)}
     assert got[0] == "new" and set(got[-2:]) == {"u1", "u2"}
+
+
+def test_a_store_restored_from_its_backup_holds_what_it_held_then(store: Store) -> None:
+    if type(store).backup is Store.backup:
+        pytest.skip("a store need not back itself up: cerebro upgrade refuses one that does not")
+    make(store, "projects/apollo", stage="open")
+    store.keep(Record(id="r_1", source="item", revision="1", body="kept"))
+    store.append("proposals", {"id": "p_1"})
+    store.set_state("cursor:notes", {"page": 1})
+
+    def held() -> tuple[object, ...]:
+        return (store.article("projects/apollo"), store.records("item"), store.rows("proposals"),
+                store.state("cursor:notes"), store.collections())
+
+    before = held()
+    copy = store.backup("before-a-change")
+    store.set_field("projects/apollo", "stage", Property("closed", YOU, T2))
+    make(store, "things/new")
+    store.keep(Record(id="r_2", source="item", revision="1", body="later"))
+    store.append("proposals", {"id": "p_2"})
+    store.set_state("cursor:notes", {"page": 2})
+    store.restore(copy)
+    assert held() == before and store.article("things/new") is None
