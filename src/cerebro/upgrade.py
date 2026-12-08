@@ -241,8 +241,10 @@ def _summary(plan: Plan, notices: list[str]) -> list[str]:
     if files := list(dict.fromkeys(line.split(":", 1)[0] for line in notices)):
         lines.append(f"notices   {', '.join(files)}: cerebro status says what to change in each")
     if plan.merge:
-        lines.append(f"merge     {', '.join(plan.merge)}: ask your coding agent to merge {UPGRADE}/{_ours()}/new/ "
-                     f"into {'it' if len(plan.merge) == 1 else 'them'}, as AGENTS.md says")
+        new = f"{UPGRADE}/{_ours()}/new/"  # a person's own AGENTS.md, when it is one to merge, lacks how until merged
+        guide = f"{new}AGENTS.md" if "AGENTS.md" in plan.merge else "AGENTS.md"
+        lines.append(f"merge     {', '.join(plan.merge)}: ask your coding agent to merge {new} "
+                     f"into {'it' if len(plan.merge) == 1 else 'them'}, as {guide} says")
     return lines
 
 

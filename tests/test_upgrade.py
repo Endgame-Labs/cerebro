@@ -199,6 +199,10 @@ def test_a_workspace_the_newest_release_made_runs_on_this_one_with_no_upgrade_an
 def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(made: str, tmp_path: Path) -> None:
     root = tmp_path / "ws"
     _made_by(made, root)
+    newest = made == max(os.listdir(FIXTURES), key=release)  # the newest left EDITED as this release has it
+    merged = "AGENTS.md" if newest else EDITED  # a file the person changed, and this release changed since `made`
+    if newest:
+        (root / merged).write_text((root / merged).read_text() + "Mine.\n")
     tighten([root / ".cerebro"], root)  # as the fixture's first open would
     before, counts = _held(root), _counts(root)
     edited = (root / EDITED).read_bytes()
@@ -210,16 +214,16 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     assert _counts(root) == counts
     assert f"notices   settings.yaml, {EDITED}: cerebro status says what to change in each" in lines
     template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
-    assert {path for path, text in template.items() if (root / path).read_text() != text} == {EDITED}
+    assert {path for path, text in template.items() if (root / path).read_text() != text} == {EDITED, merged}
     assert (root / EDITED).read_bytes() == edited
-    copies = root / upgrade.UPGRADE / cerebro.__version__
-    newest = made == max(os.listdir(FIXTURES), key=release)  # the newest left it as this release has it
-    merge = f"merge     {EDITED}: ask your coding agent to merge .cerebro/upgrade/{cerebro.__version__}/new/ into it"
-    assert [line.split(", as AGENTS.md")[0] for line in lines if line.startswith("merge")] == ([] if newest else [merge])
-    assert newest or (copies / "new" / EDITED).read_text() == template[EDITED]
+    copies, new = root / upgrade.UPGRADE / cerebro.__version__, f".cerebro/upgrade/{cerebro.__version__}/new/"
+    says = f"{new}AGENTS.md" if newest else "AGENTS.md"  # the person's own guide lacks what the new one says of it
+    assert [line for line in lines if line.startswith("merge")] == [
+        f"merge     {merged}: ask your coding agent to merge {new} into it, as {says} says"]
+    assert (copies / "new" / merged).read_text() == template[merged]
     current = f"current   this workspace holds Cerebro {cerebro.__version__}'s data already: nothing to upgrade"
-    assert upgrade.upgrade(root)[1:] == ([] if newest else [
-        f"merge     still to merge: {EDITED}. Once merged, delete .cerebro/upgrade/{cerebro.__version__}/"])
+    assert upgrade.upgrade(root)[1:] == [
+        f"merge     still to merge: {merged}. Once merged, delete .cerebro/upgrade/{cerebro.__version__}/"]
     shutil.rmtree(copies, ignore_errors=True)  # as a person does once their coding agent merged
     assert upgrade.upgrade(root) == [current]
     upgrade.undo(root)
