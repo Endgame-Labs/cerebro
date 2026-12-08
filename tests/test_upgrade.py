@@ -219,6 +219,33 @@ def test_an_upgrade_a_kill_stopped_is_finished_or_undone_from_its_first_backup(t
     assert len(list((root / upgrade.BACKUPS).iterdir())) == 1
     upgrade.undo(root)
     assert _held(root) == before
+    keep = upgrade.write_file
+
+    def emptied(path: Path, text: str) -> None:
+        if '"done": true' in text:
+            path.write_text("")  # a kill after the manifest's file was emptied, before its new text was written
+            raise KeyboardInterrupt
+        keep(path, text)
+
+    monkeypatch.setattr(upgrade, "write_file", emptied)
+    with pytest.raises(KeyboardInterrupt):
+        upgrade.upgrade(root)
+    monkeypatch.setattr(upgrade, "write_file", keep)
+    upgrade.undo(root)
+    assert _held(root) == before
+
+
+def test_undo_of_a_store_kept_outside_the_state_folder_leaves_no_copy_of_it(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    (root / DEFAULT_PATH).unlink()
+    (root / "settings.yaml").write_text((root / "settings.yaml").read_text() + "store:\n  path: data/cerebro.sqlite\n")
+    trust(root)
+    with SQLiteStore(root / "data" / "cerebro.sqlite") as store:
+        store.set_state(RELEASE, None)  # as a store an older Cerebro made
+    upgrade.upgrade(root)
+    assert list((root / "data").rglob("backups/*/*"))
+    upgrade.undo(root)
+    assert not list((root / "data").rglob("backups/*/*"))
 
 
 def _told(root: Path, id: str) -> None:
@@ -344,18 +371,20 @@ def test_a_second_upgrade_beside_a_running_one_refuses_and_undo_of_the_first_giv
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
     _made_by(min(os.listdir(FIXTURES), key=release), root)
-    before, real, beside = _held(root), upgrade._rewrite, []
+    before, real, copy, beside = _held(root), upgrade._rewrite, upgrade._copy, []
 
-    def writing(path: Path, text: str) -> None:
-        if not beside:
-            with pytest.raises(UpgradeError, match="a cerebro process, such as serve, is running on this workspace"):
-                upgrade.upgrade(root)
-            beside.append(True)
-        real(path, text)
+    def second(step: str, *args: object) -> None:  # another upgrade, and an undo, started part way through this step
+        if step not in beside:
+            beside.append(step)
+            for other in (upgrade.upgrade, upgrade.undo):
+                with pytest.raises(UpgradeError, match="a cerebro process, such as serve, is running on this "):
+                    other(root)
+        (real if step == "write" else copy)(*args)  # type: ignore[operator]
 
-    monkeypatch.setattr(upgrade, "_rewrite", writing)
+    monkeypatch.setattr(upgrade, "_copy", lambda *args: second("backup", *args))
+    monkeypatch.setattr(upgrade, "_rewrite", lambda *args: second("write", *args))
     upgrade.upgrade(root)
-    assert beside and len(list((root / upgrade.BACKUPS).iterdir())) == 1
+    assert beside == ["backup", "write"] and len(list((root / upgrade.BACKUPS).iterdir())) == 1
     upgrade.undo(root)
     assert _held(root) == before
 

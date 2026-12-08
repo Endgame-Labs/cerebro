@@ -21,7 +21,8 @@ import os
 import shutil
 import sqlite3
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -44,6 +45,7 @@ UPGRADE = Path(".cerebro") / "upgrade"  # this release's copies of the files a p
 FACTOID_FILES = ("store.db", "store.db-wal", "index.db", "index.db-wal")  # its calls.db is a cache, and goes as it is
 
 
+RUNNING = "a cerebro process, such as serve, is running on this workspace: stop it, then try again"
 SAID = {"replaced": "unchanged by you", "added": "new in this release",
         "removed": "gone from this release, and unchanged by you"}  # why each change was made
 
@@ -98,8 +100,28 @@ def _refuse_held(root: Path, store: Store) -> None:
     for key in _leases(root):
         held = store.state(key)
         if held and datetime.fromisoformat(held["until"]) > now and not _gone(SimpleNamespace(root=root), held):
-            raise UpgradeError("a cerebro process, such as serve, is running on this workspace: stop it, then try "
-                               "again")
+            raise UpgradeError(RUNNING)
+
+
+@contextmanager
+def _alone(root: Path) -> Iterator[None]:
+    """Hold the lock one upgrade or undo on this machine holds from its start, before its backup, which no lease
+    covers yet, to its end. Refused while another holds it. Where the system has no such lock, the leases alone hold
+    the workspace."""
+    make_folder(root / ".cerebro")
+    fd = os.open(root / ".cerebro" / "upgrade.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:
+            pass
+        except OSError:
+            raise UpgradeError(RUNNING) from None
+        yield
+    finally:
+        os.close(fd)
 
 
 def _take(root: Path, store: Store, check: Callable[[], None] = lambda: None) -> str:
@@ -237,7 +259,9 @@ def _manifest(folder: Path) -> dict[str, Any]:
 
 
 def _kept(folder: Path, manifest: dict[str, Any]) -> None:
-    write_file(folder / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+    """Write the manifest by a partial file renamed into place, so a kill leaves the one before or this one, whole."""
+    write_file(folder / "manifest.json.partial", json.dumps(manifest, indent=2) + "\n")
+    os.replace(folder / "manifest.json.partial", folder / "manifest.json")
 
 
 def _refuse_changed(root: Path, manifest: dict[str, Any], what: str) -> None:
@@ -297,7 +321,7 @@ def _waiting(root: Path) -> list[str]:
 def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = datetime.now) -> list[str]:
     """Upgrade the workspace at `root`, or with `dry_run` say what that would do, file by file, and change nothing. An
     upgrade a kill stopped part way is finished from its own backup. Gives the lines it says."""
-    store = open_store(root, read_settings(root))
+    store, alone = open_store(root, read_settings(root)), ExitStack()
     said: list[str] = []
 
     def backed_up() -> tuple[Path, Plan, dict[str, Any]] | None:
@@ -331,6 +355,7 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
         return folder, plan, _backup(root, folder, store, plan, manifest)
 
     try:
+        alone.enter_context(_alone(root))
         _refuse_held(root, store)
         resumed = (last := _latest(root)) is not None and not _manifest(last).get("done", True)
         if (held := backed_up()) is None:
@@ -354,6 +379,7 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
             _give_back(root, store, token)
     finally:
         store.close()
+        alone.close()
     return [f"backup    {folder.relative_to(root)}/", *_summary(plan, _notices(root, plan)),
             f"upgraded  to {_ours()}. cerebro upgrade --undo puts it back"]
 
@@ -401,8 +427,13 @@ def _write(path: Path, text: str | None) -> None:
 
 def undo(root: Path) -> list[str]:
     """Put the workspace at `root` back as its latest upgrade found it, from that upgrade's backup, and remove the
-    backup and the copies it left to merge. Refused, with nothing changed, while a file the upgrade wrote has
-    changed since, or something came into the store since, which undo would lose."""
+    backup and the copies it left to merge. Refused, with nothing changed, while another upgrade or undo runs, a file
+    the upgrade wrote has changed since, or something came into the store since, which undo would lose."""
+    with _alone(root):
+        return _undone(root)
+
+
+def _undone(root: Path) -> list[str]:
     folder = _latest(root)
     if folder is None:
         raise UpgradeError(f"there is no upgrade to undo: {BACKUPS}/ holds no backup")

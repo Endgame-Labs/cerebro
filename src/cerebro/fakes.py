@@ -456,7 +456,7 @@ class MemoryStore(Store):
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
         with self._exclusive:
             check()
-            vars(self).update(deepcopy(self.copies[reference]))
+            vars(self).update(self.copies.pop(reference))
 
 
 def _locked(write: Callable[..., Any]) -> Callable[..., Any]:

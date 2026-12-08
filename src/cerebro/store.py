@@ -40,6 +40,7 @@ raises `StoreUnwritable`.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import importlib
 import inspect
 import json
@@ -534,7 +535,8 @@ class Store:
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
         """Put the store back whole as `backup` copied it under `reference`, its layout too, in place of everything it
         holds now. `check` runs first, under the same hold on the store, so nothing is written between it and the
-        restore: it refuses the restore by raising, and may put back what lives beside the store meanwhile."""
+        restore: it refuses the restore by raising, and may put back what lives beside the store meanwhile. A
+        restore that worked consumes its backup: the copy is gone."""
         raise NotImplementedError(f"the store class {type(self).__name__} cannot restore a backup")
 
 
@@ -1463,7 +1465,7 @@ class SQLiteStore(Store):
         with self._lock:
             if self.path is None:
                 check()
-                self._copies[reference].backup(self.db)
+                self._copies.pop(reference).backup(self.db)
                 return
             copy = self.path.parent / reference
             if not copy.is_file():
@@ -1475,6 +1477,9 @@ class SQLiteStore(Store):
                     _remade(db)
             finally:
                 self.db.execute("detach database copy")
+            copy.unlink()
+            with contextlib.suppress(OSError):  # its folder, once empty
+                copy.parent.rmdir()
 
     # -- what the facts layer dropped
     def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
