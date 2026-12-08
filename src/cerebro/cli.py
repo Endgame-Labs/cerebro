@@ -1134,8 +1134,10 @@ def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
     if dry_run and undo:
         raise click.ClickException("--dry-run and --undo do not go together: give one")
     target = (root or Path.cwd()).resolve()
-    for line in upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run):
-        _echo(line, cap=None)
+    said = upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run)
+    mask = _every_value(target)  # a notice, a path or a diff can quote a workspace's own files
+    for line in said:
+        _echo(mask(line), cap=None)
 
 
 @main.command()
