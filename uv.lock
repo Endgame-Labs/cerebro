@@ -58,7 +58,7 @@ wheels = [
 ]
 
 [[package]]
-name = "cerebro-wiki"
+name = "cerebro-core"
 version = "0.1.10.post1"
 source = { editable = "." }
 dependencies = [

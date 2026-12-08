@@ -4,11 +4,11 @@ What changed in each release, newest first.
 
 ## 0.1.10.post1
 
-- **Cerebro is on PyPI as `cerebro-wiki`.** Install it with `uv tool install cerebro-wiki` and update it with `uv tool upgrade cerebro-wiki`, with no clone. The command is still `cerebro`, and the code is 0.1.10's.
+- **Cerebro is on PyPI as `cerebro-core`.** Install it with `uv tool install cerebro-core` and update it with `uv tool upgrade cerebro-core`, with no clone. The command is still `cerebro`, and the code is 0.1.10's.
 
 ### Upgrading
 
-- If you installed from a clone, run `uv tool uninstall cerebro`, then `uv tool install cerebro-wiki`. Your workspaces, keys and trusted folders stay as they are.
+- If you installed from a clone, run `uv tool uninstall cerebro`, then `uv tool install cerebro-core`. Your workspaces, keys and trusted folders stay as they are.
 
 ## 0.1.10
 
