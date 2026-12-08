@@ -190,25 +190,32 @@ def _masking(lines: list[str], root: Path | None) -> Callable[[str], str]:
 
 
 def _every_value(root: Path | None) -> Callable[[str], str]:
-    """A mask of every value the secrets store of the workspace at `root`, or the current folder, holds, read for a
-    refusal, which may quote one though the workspace did not open: by the id its settings name, from every store a
-    value of it can be in, and nothing written. When none can be read, text stays as it is: a refusal never fails for
+    """A mask of every value the secrets store of the workspace at `root`, or the current folder, holds, each login as
+    its source reads it, read for a refusal, which may quote one though the workspace did not open: by the id its
+    settings name, from every store a value of it can be in, and nothing written. When none can be read, text stays as it is: a refusal never fails for
     want of a store."""
     try:
         import yaml
 
+        from .app import login_secrets, logins_of
         from .secrets import every_store, scrubber
+        from .source import read_source
 
         folder = Path(root) if root is not None else Path.cwd()
         settings = yaml.safe_load((folder / "settings.yaml").read_text(encoding="utf-8").removeprefix("\ufeff"))
         workspace_id = settings.get("id") if isinstance(settings, dict) else None
         stores = every_store(workspace_id)[0] if isinstance(workspace_id, str) else []
+        files = []
+        for path in sorted((folder / "sources").glob("*.yaml")):
+            with contextlib.suppress(Exception):  # a file that does not read names no login
+                files.append(read_source(path))
+        parts = functools.partial(login_secrets, logins_of(files))
     except Exception:  # noqa: BLE001 - no store to read: the refusal is printed as it is
         stores = []
     scrubbers = []
     for store in stores:
         with contextlib.suppress(Exception):  # a store that cannot be read masks nothing, and the others still do
-            scrubbers.append(scrubber(store))
+            scrubbers.append(scrubber(store, parts))
     return lambda text: functools.reduce(lambda said, scrub: scrub(said), scrubbers, text)
 
 
