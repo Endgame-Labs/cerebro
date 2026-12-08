@@ -851,11 +851,8 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                     if turn.capped or turn.stops:  # what it spent counts toward the first run, cut or stopped
                         session["runs"] = [*session.get("runs", []), *(r.id for r in turn.result.runs if r.id)]
                     if turn.capped:
-                        _emit(workspace, "discover", "end", turn.agent.id, mark="budget", text=turn.agent.target)
                         continue  # cut at the cap: no failure of its own, and asked again first
                     if turn.stops:
-                        _emit(workspace, "discover", "end", turn.agent.id, mark="failed", why=turn.stops,
-                              text=f"Discovery for {turn.agent.target} collection did not finish")
                         stop = stop or turn.stops
                         meter.stop(f"the round stopped: {turn.stops}")
                         continue
@@ -871,7 +868,7 @@ def _round(workspace: Cerebro, session: dict[str, Any], todo: list[str], curator
                     if agent.id not in said:
                         tell(f"stage     discover: {doing} {agent.target} collection")
                         said.add(agent.id)
-                    started.append(pool.submit(_turn, workspace, agent, meter, ended))
+                    started.append(pool.submit(_turn, workspace, agent, meter, ended, _heard(workspace)))
                     continue
                 if not running:
                     break  # nothing runs, and none may start: the cap, or a stop
@@ -906,18 +903,19 @@ def _pending(workspace: Cerebro) -> int:
 
 @dataclass
 class _Turn:
-    """One curator's turn in a round: what it had filed before, and what its run did."""
+    """One curator's turn in a round: what its run did."""
 
     agent: Agent
-    before: set[str]
     result: PassResult
+    new: list[str]  # the rows it filed
     capped: bool = False  # the round's cap cut its run
     stops: str = ""  # what stopped its run that would meet every curator of the round
 
 
-def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _Turn:
-    """Ask one curator, in proposal mode, beside the others of its round, under the round's meter: it changes nothing
-    of the session, which `_landed` keeps in the round's order."""
+def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str],
+          on: Callable[[Progress], None] | None) -> _Turn:
+    """Ask one curator, in proposal mode, beside the others of its round, under the round's meter, and hand `on` its
+    row's end as its run ends: it changes nothing of the session, which `_landed` keeps in the round's order."""
     before = set(first_list(workspace, agent.id))
     result = PassResult()
     turn = meter.turn(agent.id)
@@ -935,7 +933,27 @@ def _turn(workspace: Cerebro, agent: Agent, meter: Meter, ended: list[str]) -> _
     capped = f"{BudgetSpent.__name__}: "  # the type name a pass's failed line carries, which a person does not need
     stops = failed.removeprefix(capped) if failed.startswith(capped) else paused or next(
         (f"{run.note or 'the provider refused the key'}" for run in result.runs if run.status == "refused"), "")
-    return _Turn(agent, before, result, capped=turn.cut, stops=stops)
+    new = [id for id in first_list(workspace, agent.id) if id not in before]
+    done = _Turn(agent, result, new, capped=turn.cut, stops=stops)
+    if on is not None:
+        on(_row_end(workspace, done))
+    return done
+
+
+def _row_end(workspace: Cerebro, turn: _Turn) -> Progress:
+    """The end of a curator's row in its round: cut at the cap, stopped, failed, or what it proposed and spent."""
+    agent = turn.agent
+    if turn.capped:
+        return Progress("discover", "end", agent.id, mark="budget", text=agent.target)
+    if why := turn.stops or _failure(turn.result, agent.id):
+        return Progress("discover", "end", agent.id, mark="failed", why=why,
+                        text=f"Discovery for {agent.target} collection did not finish")
+    cost = _usd(workspace, [run for run in turn.result.runs if run.agent == agent.id])
+    return Progress("discover", "end", agent.id, mark="done", text=_filed(turn), cost=cost)
+
+
+def _filed(turn: _Turn) -> str:
+    return f"proposed {len(turn.new)}" if turn.new else "proposed nothing"
 
 
 # What the library's errors mean, in the words a person reads after "the curator stopped", with the error's own words
@@ -982,31 +1000,25 @@ def _failure(result: PassResult, agent: str) -> str:
 
 def _landed(workspace: Cerebro, session: dict[str, Any], turn: _Turn, tell: Callable[[str], None],
             answering: bool) -> None:
-    """Say what one curator's turn did, its row's end, and keep what became of it. A turn `answering` what other
+    """Say what one curator's turn did and keep what became of it. A turn `answering` what other
     curators proposed that proposes nothing keeps what its first round made of its part."""
-    agent, result, before = turn.agent, turn.result, turn.before
+    agent, result, new = turn.agent, turn.result, turn.new
     session["runs"] = [*session.get("runs", []), *(run.id for run in result.runs if run.id)]
-    new = [id for id in first_list(workspace, agent.id) if id not in before]
     session["order"] = [*(session.get("order") or []), *new]  # the curators' order, whichever finished first
-    filed = len(new)
     state = session.setdefault("lists", {}).setdefault(agent.id, {"state": "nothing", "note": ""})
     state["passes"] = int(state.get("passes") or 0) + 1
     _keep_left_out(workspace, state, agent.id, result)
-    words = f"proposed {filed}" if filed > 0 else "proposed nothing"
-    cost = _usd(workspace, [run for run in result.runs if run.agent == agent.id])
+    words, cost = _filed(turn), _usd(workspace, [run for run in result.runs if run.agent == agent.id])
     if why := _failure(result, agent.id):
         note = workspace.mask_every()(f"discovery for {agent.target} collection did not finish: {why}")
         state.update(state="failed", note=note)
         tell(f"failed    {agent.id}: {note}")
-        _emit(workspace, "discover", "end", agent.id, mark="failed",
-              text=f"Discovery for {agent.target} collection did not finish", why=why)
         return
-    if filed > 0 or state["state"] == "proposed":
+    if new or state["state"] == "proposed":
         state.update(state="proposed", note="")
     elif not answering:  # it ran and proposed none
         empty = agent.id in result.empty  # it read nothing yet: it runs once more after the build
         state.update(state="empty" if empty else "nothing", note="")
-    _emit(workspace, "discover", "end", agent.id, mark="done", text=words, cost=cost)
     if _heard(workspace) is None:  # plain, its row as the drawn block shows it, once it lands
         from datetime import datetime
 
