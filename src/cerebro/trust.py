@@ -61,6 +61,7 @@ KINDS = "facts"
 CAP = 200  # characters of one value from a workspace's files in a listing
 ID_KEY = "workspace-id"  # the state key of the workspace's own id in its store
 PASSWORD = re.compile(r"(://[^/@\s:]*:).*@")  # the password of an address's user part, to its last @
+ADDRESS = re.compile(r"(?i)[a-z][a-z0-9+.-]*://[^?#\s]*")  # an address up to its query, which can hold a password
 
 
 class TrustError(CerebroError):
@@ -158,7 +159,6 @@ def allows(root: Path) -> list[str]:
     """What trusting the workspace at `root` would allow, each a line: what would run, each source and where it points,
     and how many agent files would be read as instructions to a model. Read as text: nothing is imported or run."""
     from .agent import read_yaml
-    from .store import scrubbed
 
     root = Path(root)
     lines = [f"run       {item}" for item in code(root)]
@@ -172,12 +172,14 @@ def allows(root: Path) -> list[str]:
         lines.append(f"read      sources/{shown(path.name, CAP)}: kind {shown(data.get('kind', 'unknown'), 40)}, "
                      f"{_where(data)}")
     store = store_of(root)
-    rest = {k: v for k, v in store.items() if k != "class"}
     block = _settings(root).get("store")
     given = isinstance(block, dict) and bool(block.get("path"))
-    rest = scrubbed(rest, lambda text: PASSWORD.sub(rf"\g<1>{MARK}@", text))
+    options = []  # any value but an address, its password masked, could be a secret, so only its name is shown
+    for name, value in sorted(store.items()) if store["class"] != "sqlite" else []:
+        found = ADDRESS.match(PASSWORD.sub(rf"\g<1>{MARK}@", value)) if isinstance(value, str) else None
+        options += [f"{name} {found.group()}" if found else f"{name} (not shown)"] if name != "class" else []
     where = ((shown(store["path"], LINE_CAP) if given else shown_path(store["path"])) if store["class"] == "sqlite" else
-             shown(json.dumps(rest, sort_keys=True), CAP) if rest else "")
+             shown(", ".join(options), CAP))
     lines.append(f"store     class {shown(store['class'], CAP)}" + (f", {where}" if where else ""))
     from .gateway import route_lines
 
