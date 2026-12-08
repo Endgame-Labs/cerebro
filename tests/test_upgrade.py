@@ -21,7 +21,7 @@ from cerebro.app import Cerebro
 from cerebro.cli import main
 from cerebro.connector import Record
 from cerebro.fakes import FakeExtraction, FakeSecrets
-from cerebro.private import tighten
+from cerebro.private import UPGRADE_LOCK, tighten
 from cerebro.project import load
 from cerebro.runner import held_open, let_go, run_forever
 from cerebro.secrets import open_secrets
@@ -63,7 +63,32 @@ def test_an_upgrade_refuses_while_serve_or_an_mcp_session_holds_the_workspace_or
         upgrade.upgrade(other)
 
 
-def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Path) -> None:
+@pytest.mark.untrusted
+def test_the_upgrade_command_and_its_undo_refuse_a_folder_its_owner_has_not_trusted_alike_and_write_nothing_in_it(
+        tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "settings.yaml").write_text("{}\n")
+    said = [CliRunner().invoke(main, ["upgrade", *flags, "--workspace", str(root)], prog_name="cerebro")
+            for flags in ([], ["--undo"])]
+    assert said[0].exit_code == 1 and "is not a workspace you trust" in said[0].output, said[0].output
+    assert (said[1].exit_code, said[1].output) == (1, said[0].output)
+    assert os.listdir(root) == ["settings.yaml"]
+
+
+def test_a_link_put_where_the_upgrade_lock_goes_is_never_followed(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    (root / UPGRADE_LOCK).unlink(missing_ok=True)
+    (root / UPGRADE_LOCK).symlink_to(tmp_path / "elsewhere")
+    _opens(root).close()
+    for run in (upgrade.upgrade, upgrade.undo):
+        with pytest.raises(UpgradeError):
+            run(root)
+    assert not (tmp_path / "elsewhere").exists()
+
+
+def test_the_upgrade_command_upgrades_undoes_with_no_next_step_on_a_store_it_runs_and_refuses_dry_run_with_undo(
+        tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
@@ -77,23 +102,28 @@ def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Pa
                                  prog_name="cerebro")
     assert refused.exit_code == 1 and "--dry-run and --undo do not go together" in refused.output
     undone = CliRunner().invoke(main, ["upgrade", "--undo", "--workspace", str(root)], prog_name="cerebro")
-    assert undone.exit_code == 0 and "the store, the facts and 1 file are as they were" in undone.output
+    assert undone.exit_code == 0 and undone.output == (f"undone    the upgrade to {cerebro.__version__}: the store, the "
+                                                       "facts and 1 file are as they were\n")
 
 
-def test_what_the_upgrade_command_prints_is_masked_of_every_secret_the_workspace_keeps(tmp_path: Path) -> None:
+def test_what_the_upgrade_command_prints_is_masked_of_every_secret_the_workspace_keeps_or_the_environment_holds(
+        tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
-    secret = "zqvellum7drifted93kx4tw"  # lower case, as an agent file is named
+    secret, key = "zqvellum7drifted93kx4tw", "fwquaymarlin48tidesrk2v"  # lower case, as an agent file is named
     open_secrets(str(load(root).settings["id"]), root=root).set("crm", secret)
-    (root / "agents" / "things").mkdir()  # a file named for it, with a key this release no longer reads
-    (root / "agents" / "things" / f"{secret}.md").write_text(
-        "---\nevidence:\n  - facts: { about: this, latest: false }\n---\n\n# Instructions\n\nWrite it.\n")
+    (root / "agents" / "things").mkdir()  # a file named for each, with a key this release no longer reads
+    for name in (secret, key):
+        (root / "agents" / "things" / f"{name}.md").write_text(
+            "---\nevidence:\n  - facts: { about: this, latest: false }\n---\n\n# Instructions\n\nWrite it.\n")
     guide = root / "agents" / "digests" / "index.md"  # and the template file it edits, whose diff the dry run shows
     guide.write_text(guide.read_text() + f"Mine: {secret}\n")
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, "0.1.9")  # so its diff is set beside 0.1.9's text
     for flags in (["--dry-run"], []):
-        said = CliRunner().invoke(main, ["upgrade", *flags, "--workspace", str(root)], prog_name="cerebro")
-        assert said.exit_code == 0 and "things/" in said.output and secret[:12] not in said.output, said.output
+        said = CliRunner().invoke(main, ["upgrade", *flags, "--workspace", str(root)], prog_name="cerebro",
+                                  env={"FIREWORKS_API_KEY": key})
+        assert said.exit_code == 0 and "things/" in said.output, said.output
+        assert secret[:12] not in said.output and key[:12] not in said.output, said.output
 
 
 def test_serve_keeps_its_lease_through_a_wait_longer_than_the_lease(tmp_path: Path) -> None:
@@ -401,7 +431,7 @@ def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
     assert held and all(held)
 
 
-def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its_store_back(
+def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its_store_back_and_says_it_needs_that_build(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
     _made_by(max(os.listdir(FIXTURES), key=release), root)
@@ -413,7 +443,8 @@ def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its
         _opens(root)
     assert "store     add a column and a table" in upgrade.upgrade(root)
     _opens(root).close()
-    upgrade.undo(root)
+    assert upgrade.undo(root)[1:] == [("next      this workspace needs the Cerebro that made it: install that release "
+                                       "again, or run cerebro upgrade once more")]
     assert _held(root) == before
     monkeypatch.setattr(store_module, "SCHEMA_VERSION", 5)  # the build before, which opens it as it was
     monkeypatch.setattr(store_module, "LAYOUT_STEPS", {})
@@ -536,14 +567,15 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
     assert "replaced  AGENTS.md: unchanged by you" in lines
 
 
-def test_an_upgrade_of_a_store_that_cannot_back_itself_up_leaves_nothing(tmp_path: Path,
-                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_upgrade_or_its_dry_run_of_a_store_that_cannot_back_itself_up_refuses_alike_and_leaves_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
     monkeypatch.setattr(SQLiteStore, "backup", store_module.Store.backup)
-    with pytest.raises(NotImplementedError, match="cannot back itself up, so cerebro upgrade changed nothing"):
-        upgrade.upgrade(root)
+    for dry_run in (True, False):
+        with pytest.raises(NotImplementedError, match="cannot back itself up, so cerebro upgrade changed nothing"):
+            upgrade.upgrade(root, dry_run=dry_run)
     assert not list((root / upgrade.BACKUPS).glob("*"))
     with SQLiteStore(root / DEFAULT_PATH) as store:
         assert store.state(RELEASE) is None

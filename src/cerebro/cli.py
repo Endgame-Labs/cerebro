@@ -1134,17 +1134,17 @@ def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
     It backs up first, under .cerebro/backups/, then replaces each template file you never changed. A template file
     you changed that the release changed too is left as it is: the release's new copy goes under
     .cerebro/upgrade/<release>/new/ for your coding agent to merge. It lists what loading your files still says, such
-    as a key this release no longer reads. Stop serve first. With --dry-run, it shows each file and the release's
-    change, and changes nothing."""
+    as a key this release no longer reads. Stop serve first. With --dry-run, it shows each file it would change, with
+    the release's diff for each file you changed, and changes nothing."""
     from . import upgrade
 
     if dry_run and undo:
         raise click.ClickException("--dry-run and --undo do not go together: give one")
     target = (root or Path.cwd()).resolve()
     said = upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run)
-    mask = _every_value(target)  # a notice, a path or a diff can quote a workspace's own files
+    every, keys = _every_value(target), environment_mask()  # a notice, a path or a diff can quote a workspace's files
     for line in said:
-        _echo(mask(line), cap=None)
+        _echo(keys(every(line)), cap=None)
 
 
 @main.command()
