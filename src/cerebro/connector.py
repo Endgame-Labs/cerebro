@@ -540,6 +540,12 @@ class Connector:
         keeps none."""
         return None
 
+    @classmethod
+    def login_secrets(cls, login: str) -> list[str]:
+        """Each part of a login a source of this kind keeps that must never show, as the source reads it, masked from
+        the moment the workspace opens: the login whole, and each secret part of a login that holds more than one."""
+        return [login]
+
     def cursor_for(self, cursor: str | None, *, full: bool) -> str | None:
         """The cursor `cursor`, set so the next listing from it reads the source in full, when `full`, or asks it
         only for what changed since, when not. A full listing from a cursor still lists only what changed against

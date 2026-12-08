@@ -76,7 +76,7 @@ def test_read_takes_ids_as_json_text_and_refuses_one_with_tool_call_markup() -> 
         lookup.read(YOU, [f"{ids[0]}<arg_key>about</arg_key>"])
 
 
-def test_a_query_of_an_app_kind_gives_its_records_and_agent_runs_come_newest_first_by_when_they_ended() -> None:
+def test_a_query_of_an_app_kind_gives_its_records_and_agent_runs_one_line_a_run_newest_first_by_when_it_ended() -> None:
     store = MemoryStore()
     lookup = StoreLookup(store, None, ["item"], clock=lambda: NOW)
     for id, at, owner in (("n1", "2026-11-16T09:00:00Z", "west"), ("n2", "2026-10-01T09:00:00Z", "west"),
@@ -87,7 +87,15 @@ def test_a_query_of_an_app_kind_gives_its_records_and_agent_runs_come_newest_fir
     assert [r.id for r in lookup.query(YOU, "item").items] == ["n3", "n2", "n1"]  # the last kept first
     for run, ended in (("a", "2026-11-17T10:00:00Z"), ("b", "2026-11-17T09:00:00Z"), ("c", "2026-11-17T11:00:00Z")):
         store.append("agent-runs", {"run": run, "ended_at": ended})
-    assert [r["run"] for r in lookup.query(YOU, "agent-runs").items] == ["c", "a", "b"]
+    ended = {"run": "a", "ended_at": "2026-11-17T10:00:00Z"}  # grounding, then cleanup, restate a run as it stood
+    store.append("agent-runs", {**ended, "article": "things/one", "notes": ["scored"]})
+    store.append("agent-runs", {**ended, "article": "things/one", "notes": ["scored", "cleaned"]})
+    for _ in range(2):  # a run that asked no model has no id, and each is its own line
+        store.append("agent-runs", {"run": "", "ended_at": "2026-11-17T08:00:00Z"})
+    runs = lookup.query(YOU, "agent-runs").items
+    assert [(r["run"], r.get("notes")) for r in runs] == [("c", None), ("a", ["scored", "cleaned"]), ("b", None),
+                                                          ("", None), ("", None)]
+    assert [r["notes"] for r in lookup.query(YOU, "agent-runs", {"run": "a"}).items] == [["scored", "cleaned"]]
 
 
 def test_a_query_of_an_app_kind_leaves_out_and_counts_what_a_retract_took_back_and_a_read_names_it() -> None:

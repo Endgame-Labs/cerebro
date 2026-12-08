@@ -29,6 +29,7 @@ __all__ = [
     "FOLDER",
     "POSIX",
     "SIDE_FILES",
+    "held_from_upgrade",
     "make_file",
     "make_folder",
     "open_to_others",
@@ -36,6 +37,8 @@ __all__ = [
     "tighten",
     "write_file",
 ]
+
+UPGRADE_LOCK = Path(".cerebro") / "upgrade.lock"  # what cerebro upgrade and its undo hold, from their start to their end
 
 
 def make_folder(path: Path) -> None:
@@ -145,3 +148,23 @@ def _named(path: Path, root: Path) -> str:
         return shown_path(path.relative_to(root))
     except ValueError:
         return shown_path(path)
+
+
+def held_from_upgrade(root: Path) -> int | None:
+    """Hold the workspace at `root` against cerebro upgrade and its undo for as long as the file this gives stays open:
+    their lock, taken shared, which they take whole. Raises BlockingIOError, asked without waiting, while one of them
+    holds it. None where there is no such lock, or no folder to keep it in that this user may write, where no upgrade
+    runs either."""
+    try:
+        import fcntl
+
+        make_folder(Path(root) / UPGRADE_LOCK.parent)
+        fd = os.open(Path(root) / UPGRADE_LOCK, os.O_RDWR | os.O_CREAT, FILE)
+    except (ImportError, OSError):
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        raise BlockingIOError("cerebro upgrade is running on this workspace: try again once it ends") from None
+    return fd

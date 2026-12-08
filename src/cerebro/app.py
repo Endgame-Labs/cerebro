@@ -17,6 +17,7 @@ the workspace holds. Two rules hold in all of them:
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import html
 import os
@@ -43,7 +44,7 @@ from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
 from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line, tls
 from .connectors import CONNECTORS
-from .connectors.mcp_oauth import LiveToken, is_login
+from .connectors.mcp_oauth import LiveToken, Login, SignInError, is_login
 from .connectors.mcp_source import McpSource
 from .connectors.mcp_source_client import Credentials, McpClient, reach
 from .curate import (
@@ -79,7 +80,7 @@ from .lookup import (
 )
 from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenCount, YesNo, read_model
 from .models import Decision as Decided
-from .private import SIDE_FILES, tighten
+from .private import SIDE_FILES, held_from_upgrade, tighten
 from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
 from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
@@ -397,6 +398,14 @@ def _decisions(name: str, entries: Any) -> list[str | Decision] | None:
             for e in entries if isinstance(e, (str, dict))]
 
 
+def environment_mask() -> Mask:
+    """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, and of
+    every token by its shape: what masks a line even when no workspace opens."""
+    mask = Mask()
+    mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
+    return mask
+
+
 class Cerebro:
     """One workspace, loaded from its folder. It loads only when `trusted` is True or its owner trusts it, as `trust`
     says: an untrusted folder is refused in one line, before anything of it is read or run."""
@@ -419,9 +428,9 @@ class Cerebro:
         self._own_extraction = extraction is None
         own_id = self.settings.get("id")
         self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
-        self.mask = Mask()  # each key Cerebro can take from the environment, a plan's sign-in too, before any is read
-        self.mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
-        self.every = EveryValue(self.secrets) if self.secrets is not None else None  # this workspace's alone
+        self.mask = environment_mask()
+        self._logins: dict[str, Callable[[str], list[str]]] = {}  # each source's login name, and how its kind reads it
+        self.every = EveryValue(self.secrets, self._login_secrets) if self.secrets is not None else None
         try:
             self.ours: Ours = read_ours(self.root)
         except WorkspaceError as error:  # reads go on: `status`, a pass and a compile name the fault
@@ -429,6 +438,7 @@ class Cerebro:
         else:
             self._unread = ""
         self._http, self._own_http = http, False
+        self.reader: Any = None  # the lease serve or cerebro mcp holds while it answers, made sure of before each call
         self.sf_run: Callable[..., Any] | None = None  # how a command-line login runs, so a test can stand in
         self.script_start: Callable[[Launch], Finished] = start  # how a script line's script runs, likewise
         self.imap_connect: Callable[[str], Any] | None = None  # how a mail login opens its connection, likewise
@@ -436,6 +446,10 @@ class Cerebro:
         self._mcp: dict[str, McpClient] = {}
         self._mcp_lock = threading.Lock()
         sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
+        self._logins.update({name: CONNECTORS[s.kind].login_secrets for s in sources.files
+                             if s.kind in CONNECTORS and (name := login_name(s))})
+        if self.every is not None:
+            self.every.refresh()  # read again with each source's own parse
         self.connectors = self._masked_connectors(sources, connectors)
         self._own_run = agent_run is None
         self.agent_run = self._agent_run(agent_run)
@@ -563,13 +577,21 @@ class Cerebro:
         way it masks what it keeps, as `_store_masks` says."""
         store = handed
         if store is None:
-            self.notices += tighten(self._private_paths(), self.root)
-            store = open_store(self.root, self.settings)
-            from . import __version__
+            try:  # held while it is open: an upgrade would swap what it opens
+                self._upgrade_held = held_from_upgrade(self.root)
+            except BlockingIOError as error:
+                raise WorkspaceError(str(error)) from None
+            try:
+                self.notices += tighten(self._private_paths(), self.root)
+                store = open_store(self.root, self.settings)
+                from . import __version__
 
-            if line := behind_line(store, __version__):
-                store.close()
-                raise SchemaError(line)
+                if line := behind_line(store, __version__):
+                    store.close()
+                    raise SchemaError(line)
+            except BaseException:
+                self._let_upgrade_go()
+                raise
         store.scrub, store.masks = self.mask, self._store_masks
         return store
 
@@ -601,6 +623,13 @@ class Cerebro:
                 connector.close()
         if self._http is not None and self._own_http:
             self._http.close()
+        self._let_upgrade_go()
+
+    def _let_upgrade_go(self) -> None:
+        """Let go of the hold against cerebro upgrade, once nothing of the workspace is open."""
+        if (held := getattr(self, "_upgrade_held", None)) is not None:
+            os.close(held)
+            self._upgrade_held = None
 
     def __enter__(self) -> Self:
         return self
@@ -623,6 +652,15 @@ class Cerebro:
             return self.mask
         every = self.every()
         return lambda text: self.mask(every(text))
+
+    def _login_secrets(self, name: str, value: str) -> list[str]:
+        """What of the value kept under `name` to mask, as the source that keeps it reads it, before it does: a
+        browser sign-in's tokens, else its kind's `login_secrets`, else the value whole."""
+        if is_login(value):
+            with contextlib.suppress(SignInError):
+                return [value, *Login.from_json(value, name).secrets()]
+        read = self._logins.get(name)
+        return read(value) if read is not None else [value]
 
     def mask_quoted(self, text: str) -> str:
         """A provider's reply that a failed model call quotes, masked of the values `mask_every` masks, whole and in
