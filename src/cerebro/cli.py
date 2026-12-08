@@ -738,6 +738,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
     walk; a workspace already there, the walk alone, which shows what is set and offers the rest. Not `asking`, on a
     workspace there off a terminal or under --plain, the walk shows what is set and asks nothing."""
     from . import guided
+    from .connect_screen import accented
 
     screen = guided.TerminalScreen(printer, _echo)
     screen.ended = not asking
@@ -792,7 +793,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         from . import first_run
 
         for line in checks:  # the first run's last line ends the command, so what still waits of init's is said first
-            _echo(f"check     {line}")
+            click.echo("check     " + accented(printer, shown(line, LINE_CAP)))
         ran.append(True)
         with open_workspace(target) as workspace:
             first_run.begin(workspace, days)
@@ -806,7 +807,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
     if ran:  # the first run ended the command with its own last line
         return
     for line in checks:  # what still waits, as the command's last line says it
-        printer.check(line)
+        printer.check(accented(printer, line))
     if then:
         printer.next(then)
     if drawn:  # set apart from the summaries above it
@@ -815,7 +816,8 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         from .output import Mark, accent_commands
 
         for line in checks:
-            click.echo(f"{printer.mark(Mark.WARNING)} Check: {accent_commands(printer.key, line)}", err=True)
+            click.echo(f"{printer.mark(Mark.WARNING)} Check: {accent_commands(printer.key, accented(printer, line))}",
+                       err=True)
         click.echo(accent_commands(printer.key, "Setup stopped. Run cerebro init again to finish."), err=True)
     else:
         click.echo(printer.last_line(), err=True)
