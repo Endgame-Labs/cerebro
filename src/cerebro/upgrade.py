@@ -256,6 +256,15 @@ def _put_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
             shutil.copyfile(folder / "files" / rel, root / rel)
 
 
+def _factoid_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
+    """Put Factoid's files back as the backup in `folder` holds them."""
+    for name in ("store.db", "index.db"):
+        for extra in ("-wal", "-shm"):
+            (root / FACTOID / (name + extra)).unlink(missing_ok=True)
+    for name in manifest["factoid"]:
+        shutil.copyfile(folder / "factoid" / name, root / FACTOID / name)
+
+
 def _waiting(root: Path) -> list[str]:
     """The files the latest upgrade left to merge, while its copies are there."""
     folder = _latest(root)
@@ -390,19 +399,21 @@ def undo(root: Path) -> list[str]:
     try:
         _refuse_changed(root, manifest, "undone")
         token = _take(root, store, unchanged)  # no pass starts from here on
+
+        def unchanged_then_put_back() -> None:
+            """Inside the restore's write, so nothing lands, and under the leases, so no pass reads: the check, then
+            the files and Factoid's, before the restore itself lets the leases go, as the backup holds none."""
+            unchanged()
+            _put_back(root, folder, manifest)
+            _factoid_back(root, folder, manifest)
+
         try:
-            store.restore(manifest["store"], unchanged)  # as the store was before the upgrade took its leases
+            store.restore(manifest["store"], unchanged_then_put_back)
         except BaseException:
             _give_back(root, store, token)
             raise
-        _put_back(root, folder, manifest)
     finally:
         store.close()
-    for name in ("store.db", "index.db"):
-        for extra in ("-wal", "-shm"):
-            (root / FACTOID / (name + extra)).unlink(missing_ok=True)
-    for name in manifest["factoid"]:
-        shutil.copyfile(folder / "factoid" / name, root / FACTOID / name)
     shutil.rmtree(folder)
     shutil.rmtree(root / UPGRADE / manifest["to"], ignore_errors=True)
     since = f" from {manifest['from']}" if release(manifest["from"]) is not None else ""

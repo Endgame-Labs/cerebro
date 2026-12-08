@@ -15,6 +15,7 @@ from click.testing import CliRunner
 
 import cerebro
 from cerebro import scaffold, upgrade
+from cerebro import store as store_module
 from cerebro.app import Cerebro
 from cerebro.cli import main
 from cerebro.connector import Record
@@ -263,6 +264,50 @@ def test_a_tell_that_lands_while_undo_takes_its_leases_makes_undo_refuse_and_cha
     assert _held(root)[0] == upgraded[0]
     with SQLiteStore(root / DEFAULT_PATH) as store:
         assert store.record("told-in-the-undo") is not None
+
+
+def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    upgrade.upgrade(root)
+    real, held = shutil.copyfile, []
+
+    def copying(source: Path, target: Path) -> object:  # what a pass starting now would find, as another process
+        if "factoid" in Path(target).parts:
+            with SQLiteStore(root / DEFAULT_PATH) as other:
+                lease = other.state("lease:#sources")
+            held.append(bool(lease) and datetime.fromisoformat(lease["until"]) > datetime.now(UTC))
+        return real(source, target)
+
+    monkeypatch.setattr(shutil, "copyfile", copying)
+    upgrade.undo(root)
+    assert held and all(held)
+
+
+def test_undo_puts_back_a_store_whose_layout_the_upgrade_changed(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(max(os.listdir(FIXTURES), key=release), root)
+    before = _held(root)
+
+    def step(self: SQLiteStore, *, dry_run: bool = False) -> list[str]:  # a later release's layout step
+        if self.db.execute("pragma user_version").fetchone()[0] != 5:
+            return []
+        if not dry_run:
+            with self._tx() as db:
+                db.execute("alter table records add column extra text")
+                db.execute("create table newer (x text)")
+                db.execute("pragma user_version = 6")
+            monkeypatch.setattr(store_module, "SCHEMA_VERSION", 6)
+        return ["add a column and a table"]
+
+    monkeypatch.setattr(SQLiteStore, "migrate_layout", step)
+    assert "store     add a column and a table" in upgrade.upgrade(root)
+    upgrade.undo(root)
+    assert _held(root) == before
+    with sqlite3.connect(root / DEFAULT_PATH) as db:
+        assert db.execute("pragma user_version").fetchone()[0] == 5
 
 
 def test_undo_in_a_moved_workspace_restores_its_own_store(tmp_path: Path) -> None:

@@ -532,9 +532,9 @@ class Store:
                                   "changed nothing: give it backup and restore")
 
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
-        """Put the store back as `backup` copied it under `reference`, in place of everything it holds now. `check`
-        runs first, under the same hold on the store, so nothing is written between it and the restore: it refuses
-        the restore by raising."""
+        """Put the store back whole as `backup` copied it under `reference`, its layout too, in place of everything it
+        holds now. `check` runs first, under the same hold on the store, so nothing is written between it and the
+        restore: it refuses the restore by raising, and may put back what lives beside the store meanwhile."""
         raise NotImplementedError(f"the store class {type(self).__name__} cannot restore a backup")
 
 
@@ -894,6 +894,34 @@ def _folding(db: sqlite3.Connection) -> sqlite3.Connection:
     """`db` with `casefold`, Python's case fold: SQLite's own `lower` folds ASCII letters alone."""
     db.create_function("casefold", 1, lambda value: str(value).casefold(), deterministic=True)
     return db
+
+
+def _remade(db: sqlite3.Connection) -> None:
+    """Make the main database what the attached `copy` is, inside the write under way: its tables, indexes and
+    full-text tables, made by its own statements, each table's rows, and its layout version."""
+    def objects(schema: str) -> list[tuple[str, str, str]]:
+        return db.execute(f"select type, name, sql from {schema}.sqlite_master where sql is not null and name not like "
+                          "'sqlite_%' order by rowid").fetchall()
+
+    for kind, name, sql in objects("main"):
+        if kind == "table" and sql.startswith("CREATE VIRTUAL"):
+            db.execute(f'drop table main."{name}"')  # its shadow tables with it
+    for kind, name, _ in objects("main"):
+        if kind in ("table", "view"):
+            db.execute(f'drop {kind} main."{name}"')  # its indexes and triggers with it
+    made = objects("copy")
+    shadows = tuple(f"{name}_" for kind, name, sql in made if sql.startswith("CREATE VIRTUAL"))
+    for kind, name, sql in made:
+        if not (kind == "table" and name.startswith(shadows)):  # a full-text table makes its own
+            db.execute(sql)
+    tables = [name for kind, name, sql in made if kind == "table" and not sql.startswith("CREATE VIRTUAL")]
+    for name in [*tables, "sqlite_sequence"]:  # sqlite_sequence last: an insert into a numbered table writes it
+        if name == "sqlite_sequence" and not db.execute("select 1 from copy.sqlite_master where name = ?",
+                                                         (name,)).fetchone():
+            continue
+        db.execute(f'delete from main."{name}"')
+        db.execute(f'insert into main."{name}" select * from copy."{name}"')
+    db.execute(f"pragma main.user_version = {db.execute('pragma copy.user_version').fetchone()[0]}")
 
 
 class SQLiteStore(Store):
@@ -1414,8 +1442,8 @@ class SQLiteStore(Store):
         return reference
 
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
-        """Each table's rows put back from the copy in one write, `check` first inside it, so no other writer lands
-        between them. A full-text table's rows are its shadow tables', copied as they are."""
+        """In one write, `check` first: every table, index and full-text table dropped and made again as the copy
+        has them, their rows copied, a full-text table's as its shadow tables hold them, and the layout's version."""
         with self._lock:
             if self.path is None:
                 check()
@@ -1428,13 +1456,7 @@ class SQLiteStore(Store):
             try:
                 with self._tx() as db:
                     check()
-                    tables = db.execute("select name, sql from copy.sqlite_master where type = 'table'").fetchall()
-                    # sqlite_sequence goes last, since an insert into a table of numbered rows writes it
-                    for name, sql in sorted(tables, key=lambda t: t[0] == "sqlite_sequence"):
-                        if sql.startswith("CREATE VIRTUAL") or (name.startswith("sqlite_") and name != "sqlite_sequence"):
-                            continue
-                        db.execute(f'delete from main."{name}"')
-                        db.execute(f'insert into main."{name}" select * from copy."{name}"')
+                    _remade(db)
             finally:
                 self.db.execute("detach database copy")
 
