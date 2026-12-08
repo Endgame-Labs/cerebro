@@ -770,6 +770,7 @@ def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_and_cursor_come_b
     child = subprocess.Popen([sys.executable, "-c", own + code], stdin=follower, stdout=follower, stderr=follower,
                              env=env, start_new_session=True)
     os.close(follower)
+    os.set_blocking(leader, False)  # on darwin a leader whose child has gone can read as ready, then block
     got = b""
     try:
         end = time.monotonic() + 20
@@ -777,9 +778,16 @@ def test_nothing_typed_while_a_step_runs_is_drawn_and_the_echo_and_cursor_come_b
         while time.monotonic() < end and child.poll() is None or select.select([leader], [], [], 0.1)[0]:
             if select.select([leader], [], [], 0.1)[0]:
                 try:
-                    got += os.read(leader, 65536)
-                except OSError:
+                    chunk = os.read(leader, 65536)
+                except BlockingIOError:  # nothing there after all: once the child has gone, nothing more comes
+                    if child.poll() is None:
+                        continue
                     break
+                except OSError:  # Linux's end of input
+                    break
+                if not chunk:  # darwin's end of input
+                    break
+                got += chunk
             if b"during:" in got and not typed:
                 os.write(leader, b"pasted-again-madeup")
                 typed = True
