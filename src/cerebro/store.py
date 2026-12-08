@@ -683,6 +683,9 @@ create table unread (source text not null, id text not null, at text not null, b
 create index unread_at on unread (source, at, id);
 """
 
+# Each older layout version this Cerebro brings forward, with the line `cerebro upgrade` says of its step to the next
+# and the step's SQL: a release that changes the tables raises SCHEMA_VERSION and adds the step from the one before.
+LAYOUT_STEPS: dict[int, tuple[str, str]] = {}
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
 
@@ -693,12 +696,12 @@ def _not_a_store(path: Path | str, why: object) -> SchemaError:
 
 def _refused(path: Path | str, owner: int, version: int, tables: set[str]) -> SchemaError | None:
     """The refusal of a file holding `tables` under `owner` and `version`, or None for a new file or a store this
-    cerebro reads. A store of another version is never upgraded."""
+    cerebro reads or brings forward."""
     if owner == 0 and not tables:
         return None
     if owner != APPLICATION_ID:
         return _not_a_store(path, "it holds another program's tables")
-    if version != SCHEMA_VERSION:
+    if version != SCHEMA_VERSION and version not in LAYOUT_STEPS:
         return SchemaError(f"{path} was made by a different version of Cerebro, which this one cannot read: move it "
                            "and .cerebro/factoid/ aside and the next run starts anew, which loses what people told, "
                            "their decisions and app records while every record is extracted again, or run the "
@@ -912,7 +915,7 @@ def _remade(db: sqlite3.Connection) -> None:
     made = objects("copy")
     shadows = tuple(f"{name}_" for kind, name, sql in made if sql.startswith("CREATE VIRTUAL"))
     for kind, name, sql in made:
-        if not (kind == "table" and name.startswith(shadows)):  # a full-text table makes its own
+        if kind != "trigger" and not (kind == "table" and name.startswith(shadows)):  # a full-text table makes its own
             db.execute(sql)
     tables = [name for kind, name, sql in made if kind == "table" and not sql.startswith("CREATE VIRTUAL")]
     for name in [*tables, "sqlite_sequence"]:  # sqlite_sequence last: an insert into a numbered table writes it
@@ -921,6 +924,9 @@ def _remade(db: sqlite3.Connection) -> None:
             continue
         db.execute(f'delete from main."{name}"')
         db.execute(f'insert into main."{name}" select * from copy."{name}"')
+    for kind, _, sql in made:
+        if kind == "trigger":  # once the rows are in, so a trigger that keeps a full-text table fires on none of them
+            db.execute(sql)
     db.execute(f"pragma main.user_version = {db.execute('pragma copy.user_version').fetchone()[0]}")
 
 
@@ -995,7 +1001,7 @@ class SQLiteStore(Store):
             return False  # a new file, which `_stamp_now` makes, or another program's, which it refuses
         if owner != APPLICATION_ID:
             raise _not_a_store(self.path or "the store", "it holds another program's tables")
-        return version == SCHEMA_VERSION  # another version is refused under the write lock, in its own words
+        return version == SCHEMA_VERSION or version in LAYOUT_STEPS  # another is refused under the write lock
 
     def _stamp_now(self) -> None:
         """`_stamp`'s write, under the store's write lock."""
@@ -1422,6 +1428,16 @@ class SQLiteStore(Store):
         with self._tx() as db:
             db.execute("insert or replace into state values (?,?)", (key, json.dumps(value)))
             self._changed(db, "state", key)
+
+    def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
+        """The steps of `LAYOUT_STEPS` from the file's layout version to this Cerebro's, each in a write of its own."""
+        steps = list(range(self._all("pragma user_version")[0][0], SCHEMA_VERSION))
+        for version in [] if dry_run else steps:
+            with self._tx() as db:
+                for statement in LAYOUT_STEPS[version][1].split(";"):
+                    db.execute(statement)
+                db.execute(f"pragma user_version = {version + 1}")
+        return [LAYOUT_STEPS[version][0] for version in steps]
 
     def backup(self, label: str) -> str:
         """A copy beside the file, under `backups/<label>/`, by SQLite's backup, which reads one snapshot and so is

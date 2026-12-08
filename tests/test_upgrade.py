@@ -285,29 +285,48 @@ def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
     assert held and all(held)
 
 
-def test_undo_puts_back_a_store_whose_layout_the_upgrade_changed(tmp_path: Path,
-                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its_store_back(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
     _made_by(max(os.listdir(FIXTURES), key=release), root)
     before = _held(root)
-
-    def step(self: SQLiteStore, *, dry_run: bool = False) -> list[str]:  # a later release's layout step
-        if self.db.execute("pragma user_version").fetchone()[0] != 5:
-            return []
-        if not dry_run:
-            with self._tx() as db:
-                db.execute("alter table records add column extra text")
-                db.execute("create table newer (x text)")
-                db.execute("pragma user_version = 6")
-            monkeypatch.setattr(store_module, "SCHEMA_VERSION", 6)
-        return ["add a column and a table"]
-
-    monkeypatch.setattr(SQLiteStore, "migrate_layout", step)
+    monkeypatch.setattr(store_module, "SCHEMA_VERSION", 6)  # a release whose layout adds a column and a table
+    step = "alter table records add column extra text; create table newer (x text)"
+    monkeypatch.setattr(store_module, "LAYOUT_STEPS", {5: ("add a column and a table", step)})
+    with pytest.raises(SchemaError, match="run cerebro upgrade, which backs it up first"):
+        _opens(root)
     assert "store     add a column and a table" in upgrade.upgrade(root)
+    _opens(root).close()
     upgrade.undo(root)
     assert _held(root) == before
-    with sqlite3.connect(root / DEFAULT_PATH) as db:
-        assert db.execute("pragma user_version").fetchone()[0] == 5
+    monkeypatch.setattr(store_module, "SCHEMA_VERSION", 5)  # the build before, which opens it as it was
+    monkeypatch.setattr(store_module, "LAYOUT_STEPS", {})
+    _opens(root).close()
+
+
+def test_undo_whose_copy_fails_partway_leaves_no_torn_file_and_says_to_run_it_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    before = _held(root)
+    upgrade.upgrade(root)
+    index, real = root / DUMPS["factoid-index.sql"], shutil.copyfile
+    upgraded = index.read_bytes()
+
+    def full(source: Path, target: Path) -> object:  # the disk fills while the index is copied back
+        if "index.db" in Path(target).name:
+            Path(target).write_bytes(Path(source).read_bytes()[:4096])
+            raise OSError(28, "No space left on device")
+        return real(source, target)
+
+    monkeypatch.setattr(shutil, "copyfile", full)
+    said = CliRunner().invoke(main, ["upgrade", "--undo", "--workspace", str(root)], prog_name="cerebro")
+    assert said.exit_code == 1 and "the undo stopped part way (No space left on device): free some disk or fix the " \
+        "folder's permissions, then run cerebro upgrade --undo again" in said.output
+    assert index.read_bytes() == upgraded and not list(index.parent.glob("*.partial"))
+    monkeypatch.setattr(shutil, "copyfile", real)
+    upgrade.undo(root)
+    assert _held(root) == before
 
 
 def test_undo_in_a_moved_workspace_restores_its_own_store(tmp_path: Path) -> None:

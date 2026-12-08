@@ -17,7 +17,9 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import os
 import shutil
+import sqlite3
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -253,16 +255,36 @@ def _put_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
             (root / rel).unlink(missing_ok=True)
         elif fingerprint(root / rel) != kept["before"]:
             make_folder((root / rel).parent)
-            shutil.copyfile(folder / "files" / rel, root / rel)
+            os.replace(_staged(folder / "files" / rel, root / rel), root / rel)
 
 
 def _factoid_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
-    """Put Factoid's files back as the backup in `folder` holds them."""
+    """Put Factoid's files back as the backup in `folder` holds them: each copied beside its place first, so a copy
+    that fails leaves every file as it was."""
+    staged: list[Path] = []
+    try:
+        for name in manifest["factoid"]:
+            staged.append(_staged(folder / "factoid" / name, root / FACTOID / name))
+    except BaseException:
+        for partial in staged:
+            partial.unlink(missing_ok=True)
+        raise
     for name in ("store.db", "index.db"):
         for extra in ("-wal", "-shm"):
             (root / FACTOID / (name + extra)).unlink(missing_ok=True)
-    for name in manifest["factoid"]:
-        shutil.copyfile(folder / "factoid" / name, root / FACTOID / name)
+    for name, partial in zip(manifest["factoid"], staged, strict=True):
+        os.replace(partial, root / FACTOID / name)
+
+
+def _staged(source: Path, target: Path) -> Path:
+    """A copy of `source` beside `target`, to rename into its place, or none when the copy fails."""
+    partial = target.with_name(f".{target.name}.partial")
+    try:
+        shutil.copyfile(source, partial)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    return partial
 
 
 def _waiting(root: Path) -> list[str]:
@@ -402,15 +424,20 @@ def undo(root: Path) -> list[str]:
 
         def unchanged_then_put_back() -> None:
             """Inside the restore's write, so nothing lands, and under the leases, so no pass reads: the check, then
-            the files and Factoid's, before the restore itself lets the leases go, as the backup holds none."""
+            Factoid's files and the workspace's, before the restore itself lets the leases go, as the backup holds
+            none."""
             unchanged()
-            _put_back(root, folder, manifest)
             _factoid_back(root, folder, manifest)
+            _put_back(root, folder, manifest)
 
         try:
             store.restore(manifest["store"], unchanged_then_put_back)
-        except BaseException:
+        except BaseException as error:
             _give_back(root, store, token)
+            if isinstance(error, OSError | sqlite3.Error):
+                raise UpgradeError(f"the undo stopped part way ({getattr(error, 'strerror', None) or error}): free "
+                                   "some disk or fix the folder's permissions, then run cerebro upgrade --undo "
+                                   "again") from None
             raise
     finally:
         store.close()
