@@ -118,6 +118,33 @@ def test_mcp_serves_over_standard_input_and_output(tmp_path: Path) -> None:
     assert outside.exit_code == 1 and "not a workspace" in outside.output
 
 
+def test_mcp_on_a_settings_file_that_does_not_check_serves_its_refusal_with_an_environment_key_masked(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_mcp_unreadable import call, over_stdio
+
+    key = "sk-ant-made-up-QZ7xV2pL9wK4"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+    (tmp_path / "settings.yaml").write_text(f"timezone: {key}\n")
+    done: list[Result] = []
+    replies = over_stdio(monkeypatch, lambda: done.append(CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)])),
+                         [call(2, "find", '{"name":"x"}')], {"hello", 2})
+    line = done[0].stderr.strip().removeprefix("Error: ")
+    assert line.startswith("settings.yaml: line 1: timezone is ") and key[6:] not in line and done[0].exit_code == 1
+    assert replies[2]["result"] == {"content": [{"type": "text", "text": line}], "isError": True}
+
+
+def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_nothing_and_fails_loud(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(root: Path | None) -> Cerebro:
+        raise RuntimeError("a fault no refusal names")
+
+    monkeypatch.setattr(cli, "open_workspace", broken)
+    hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    done = CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)], input=json.dumps(hello) + "\n")
+    assert isinstance(done.exception, RuntimeError) and done.stdout == "", done.output
+
+
 def test_a_bare_serve_runs_the_current_folder_and_never_one_above(tmp_path: Path, monkeypatch) -> None:
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "extensions.py").write_text("raise SystemExit('the parent ran')\n")

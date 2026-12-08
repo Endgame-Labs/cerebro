@@ -39,7 +39,7 @@ from . import clock, preview, scaffold
 from . import review as reviewing
 from . import trust as trusting
 from .agent import Agent, refusal_of, refused_ids
-from .app import Cerebro, PassResult
+from .app import Cerebro, PassResult, environment_mask
 from .budget import LAYERS, Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
 from .budget import stop as stop_calls
 from .caller import KIND_WORDS, Caller
@@ -4548,6 +4548,7 @@ def mcp(root: Path | None) -> None:
         workspace = open_workspace(root)
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
         refused = _refusal(error, root)
+        refused.message = environment_mask()(refused.message)  # as every reply to a client is masked
         refused.show()
         serve_refused((root or Path.cwd()).resolve(), refused.format_message())
         raise SystemExit(refused.exit_code) from None

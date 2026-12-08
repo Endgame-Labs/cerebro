@@ -386,6 +386,14 @@ def _decisions(name: str, entries: Any) -> list[str | Decision] | None:
             for e in entries if isinstance(e, (str, dict))]
 
 
+def environment_mask() -> Mask:
+    """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, and of
+    every token by its shape: what masks a line even when no workspace opens."""
+    mask = Mask()
+    mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
+    return mask
+
+
 class Cerebro:
     """One workspace, loaded from its folder. It loads only when `trusted` is True or its owner trusts it, as `trust`
     says: an untrusted folder is refused in one line, before anything of it is read or run."""
@@ -408,8 +416,7 @@ class Cerebro:
         self._own_extraction = extraction is None
         own_id = self.settings.get("id")
         self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
-        self.mask = Mask()  # each key Cerebro can take from the environment, a plan's sign-in too, before any is read
-        self.mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
+        self.mask = environment_mask()
         self.every = EveryValue(self.secrets) if self.secrets is not None else None  # this workspace's alone
         try:
             self.ours: Ours = read_ours(self.root)
