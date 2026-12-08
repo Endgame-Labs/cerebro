@@ -1137,7 +1137,6 @@ def status(root: Path | None, as_json: bool) -> None:
     from . import latest
 
     click.get_current_context().meta[ACCENT] = True
-    latest.refresh()  # for the next status: this one reads what is kept
     target = (root or Path.cwd()).resolve()
     if (target / "settings.yaml").is_file() and not trusting.trusted(target):
         allowed = trusting.allows(target)
@@ -1155,6 +1154,7 @@ def status(root: Path | None, as_json: bool) -> None:
     from .project import zone_of
 
     with open_workspace(root) as workspace:
+        click.get_current_context().call_on_close(latest.refresh())  # for the next status: this one reads what is kept
         data = workspace.status()
         data["cursors"] = workspace.cursors()
         data |= standing.gather(workspace, data)
@@ -4576,14 +4576,14 @@ def mcp(root: Path | None) -> None:
 
 @main.command("version")
 def version_command() -> None:
-    """Print the installed version."""
+    """Print the installed version, and the latest release Cerebro knows of."""
     from datetime import datetime
 
     from . import __version__, latest
 
     build = _build()
     _echo(f"cerebro {__version__}" + (f" ({build})" if build else ""), cap=None)
-    if not latest.off() and (kept := latest.known()).get("version"):
+    if not latest.off() and (kept := latest.known()).get("checked") and kept.get("version"):
         _echo(f"latest  {kept['version']}, checked {datetime.fromtimestamp(kept['checked']):%Y-%m-%d %H:%M}", cap=None)
 
 

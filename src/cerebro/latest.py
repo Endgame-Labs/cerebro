@@ -1,8 +1,9 @@
 """Whether a newer Cerebro is out, from GitHub's latest release, asked at most once a day on this machine.
 
 The answer is kept with when it was asked in `<config>/cerebro/latest.json`, beside `trusted.json`. The request carries
-a `cerebro/<version>` user agent and nothing of a workspace or the person. Nothing waits on it, and a check that
-fails, for no network or any other reason, says nothing. `CEREBRO_NO_UPDATE_CHECK=1` turns the check and its line off.
+a `cerebro/<version>` user agent and nothing of a workspace or the person. `status` waits for it at most the 2 seconds
+it may take, once a day, and a check that fails, for no network or any other reason, says nothing.
+`CEREBRO_NO_UPDATE_CHECK=1` turns the check and its line off.
 """
 
 from __future__ import annotations
@@ -47,32 +48,40 @@ def fetch() -> str:
 
 
 def known() -> dict[str, Any]:
-    """What the last check kept, `checked` in seconds and the `version` found, or nothing when none reads."""
-    try:
+    """What the last check kept: when one was `tried`, and when one `checked` and the `version` it found. A cache that
+    does not read, by hand or by a write cut short, is none."""
+    with contextlib.suppress(Exception):
         kept = json.loads(cache().read_text())
-        return {"checked": float(kept["checked"]), "version": kept["version"]}
-    except Exception:  # noqa: BLE001 - a cache that does not read is one never written
-        return {}
+        times, version = (kept["tried"], kept.get("checked", 0)), kept.get("version", "")
+        if all(isinstance(t, int | float) and 0 <= t <= time.time() for t in times) and isinstance(version, str):
+            return kept
+    return {}
 
 
 def check() -> None:
-    """Ask, and keep the answer with the time asked. A failed ask keeps the last answer, and counts as the day's."""
-    version = known().get("version")
-    with contextlib.suppress(Exception):  # offline, or any other failure, says nothing
-        version = fetch()
-    with contextlib.suppress(Exception):  # a cache that cannot be written is asked for again next time
+    """Ask, and keep when it was tried. Only an answer moves `checked` and the version. A failed try says nothing."""
+    kept = known()
+    kept["tried"] = time.time()
+    with contextlib.suppress(Exception):  # offline, or any other failure
+        kept |= {"version": fetch(), "checked": kept["tried"]}
+    with contextlib.suppress(Exception):  # a cache that cannot be written is tried again next time
         make_folder(cache().parent)
-        write_file(cache(), json.dumps({"checked": time.time(), "version": version}))
+        write_file(cache(), json.dumps(kept))
 
 
 def stale() -> bool:
-    return time.time() - known().get("checked", 0.0) >= DAY
+    return time.time() - known().get("tried", 0) >= DAY
 
 
-def refresh() -> None:
-    """When the last check is a day old, check in a daemon thread, for next time: nothing waits on it."""
-    if not off() and stale():
-        threading.Thread(target=check, name="cerebro-latest", daemon=True).start()
+def refresh() -> Callable[[], None]:
+    """When the last try is a day old, check in a daemon thread. Gives what waits for that check to keep its answer,
+    for at most what is left of `TIMEOUT`, as a command ends."""
+    if off() or not stale():
+        return lambda: None
+    began = time.monotonic()
+    checking = threading.Thread(target=check, name="cerebro-latest", daemon=True)
+    checking.start()
+    return lambda: checking.join(max(0.0, began + TIMEOUT - time.monotonic()))
 
 
 def notice() -> str:
@@ -80,7 +89,7 @@ def notice() -> str:
     found = known().get("version")
     if off() or not _newer(found, __version__):
         return ""
-    return f"cerebro {found} is out, you have {__version__}: see {PAGE}, then run cerebro upgrade"
+    return f"cerebro {found} is out, you have {__version__}: install it from {PAGE}, then run cerebro upgrade"
 
 
 def _newer(found: Any, have: str) -> bool:
