@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -21,7 +22,9 @@ from cerebro.cli import main
 from cerebro.connector import Record
 from cerebro.fakes import FakeExtraction, FakeSecrets
 from cerebro.private import tighten
+from cerebro.project import load
 from cerebro.runner import held_open, let_go, run_forever
+from cerebro.secrets import open_secrets
 from cerebro.store import DEFAULT_PATH, RELEASE, SchemaError, SQLiteStore, release
 from cerebro.trust import trust
 from cerebro.upgrade import UpgradeError
@@ -75,6 +78,22 @@ def test_the_upgrade_command_upgrades_and_refuses_dry_run_with_undo(tmp_path: Pa
     assert refused.exit_code == 1 and "--dry-run and --undo do not go together" in refused.output
     undone = CliRunner().invoke(main, ["upgrade", "--undo", "--workspace", str(root)], prog_name="cerebro")
     assert undone.exit_code == 0 and "the store, the facts and 1 file are as they were" in undone.output
+
+
+def test_what_the_upgrade_command_prints_is_masked_of_every_secret_the_workspace_keeps(tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
+    secret = "zqvellum7drifted93kx4tw"  # lower case, as an agent file is named
+    open_secrets(str(load(root).settings["id"]), root=root).set("crm", secret)
+    (root / "agents" / "things").mkdir()  # a file named for it, with a key this release no longer reads
+    (root / "agents" / "things" / f"{secret}.md").write_text(
+        "---\nevidence:\n  - facts: { about: this, latest: false }\n---\n\n# Instructions\n\nWrite it.\n")
+    guide = root / "agents" / "digests" / "index.md"  # and the template file it edits, whose diff the dry run shows
+    guide.write_text(guide.read_text() + f"Mine: {secret}\n")
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        store.set_state(RELEASE, "0.1.9")  # so its diff is set beside 0.1.9's text
+    for flags in (["--dry-run"], []):
+        said = CliRunner().invoke(main, ["upgrade", *flags, "--workspace", str(root)], prog_name="cerebro")
+        assert said.exit_code == 0 and "things/" in said.output and secret[:12] not in said.output, said.output
 
 
 def test_serve_keeps_its_lease_through_a_wait_longer_than_the_lease(tmp_path: Path) -> None:
@@ -330,6 +349,38 @@ def test_nothing_opens_the_workspace_while_undo_runs_and_undo_still_ends_exact(t
         (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 2
     assert _held(root) == before
 
+
+
+def test_an_mcp_session_started_while_an_upgrade_runs_answers_once_the_upgrade_ends(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import fcntl
+
+    from mcp.server.stdio import stdio_server
+    from test_mcp_unreadable import Pipe, call
+
+    import cerebro.mcp
+
+    root = scaffold.init(tmp_path / "ws", environ={}).root
+    lock = os.open(root / ".cerebro" / "upgrade.lock", os.O_RDWR | os.O_CREAT)
+    fcntl.flock(lock, fcntl.LOCK_EX)  # as an upgrade holds it, from its start to its end
+    pipe = Pipe()
+    monkeypatch.setattr(cerebro.mcp, "stdio_server", lambda *_: stdio_server(pipe, pipe))
+    monkeypatch.setattr("cerebro.cli.open_workspace", _opens)
+    served = threading.Thread(target=CliRunner().invoke, args=(main, ["mcp", "--workspace", str(root)]), daemon=True)
+    served.start()
+    pipe.lines.put('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",'
+                   '"capabilities":{},"clientInfo":{"name":"pipe","version":"1"}}}\n')
+    pipe.lines.put('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+    replies = [pipe.replies.get(timeout=10)]
+    pipe.lines.put(call(2, "query", '{"from":"agent-runs"}') + "\n")
+    replies.append(pipe.replies.get(timeout=10))
+    os.close(lock)  # the upgrade ends
+    pipe.lines.put(call(3, "query", '{"from":"agent-runs"}') + "\n")
+    replies.append(pipe.replies.get(timeout=10))
+    pipe.lines.put(None)
+    served.join(10)
+    assert replies[1]["result"]["content"][0]["text"] == "cerebro upgrade is running on this workspace: try again once it ends"
+    assert not replies[2]["result"].get("isError"), replies[2]
 
 def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
