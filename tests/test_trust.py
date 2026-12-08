@@ -121,13 +121,10 @@ def test_a_script_in_an_agent_file_that_starts_with_a_byte_order_mark_is_listed_
 
 def test_the_trust_preview_shows_no_store_option_value_that_could_hold_a_secret(tmp_path: Path) -> None:
     root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
-    (root / "settings.yaml").write_text("store:\n  class: own_stores:Store\n"
-                                        "  dsn: postgresql://ann:hun@ter2@db.example/cerebro\n"
-                                        "  replica: postgresql://db2.example/cerebro?password=swordfish\n"
-                                        "  password: tiger\n")
+    (root / "settings.yaml").write_text("store:\n  class: own_stores:Store\n  dsn: https://S1@db.example/x\n"
+                                        "  password: S2\n  tls: { key: S3 }\n  hosts: [S4]\n")
     [line] = [line for line in trusting.allows(root) if line.startswith("store ")]
-    assert not any(secret in line for secret in ("ter2", "swordfish", "tiger")), line
-    assert "postgresql://ann:[secret]@db.example/cerebro" in line and "password" in line, line
+    assert line == "store     class own_stores:Store, dsn (not shown), hosts (not shown), password (not shown), tls (not shown)"
 
 
 STORE = "store:\n  class: held_store_zz:Store\n  dsn: postgresql://ann:hunter2@db.example/cerebro\n"
