@@ -4,9 +4,9 @@ A store keeps everything Cerebro makes for a workspace: articles, records, logs 
 
 ## Plug in a store
 
-Name the class as `module:Class` under `store:` in `settings.yaml`. Every other key goes to the class, and the module must import from where Cerebro runs.
+Write the class in a module, install the module beside Cerebro, and name the class as `module:Class` under `store:` in `settings.yaml`. Every other key under `store:` goes to the class.
 
-This store keeps the SQLite store in one file outside the workspace:
+This store keeps the SQLite store in one file outside the workspace. Put it in a folder of its own, such as `~/wikis/shared-store/`:
 
 ```python
 # shared_store.py
@@ -26,6 +26,25 @@ class SharedStore(SQLiteStore):
     def exists(cls, root: Path, *, file: str) -> bool:
         return Path(file).expanduser().is_file()
 ```
+
+Add a `pyproject.toml` beside it:
+
+```toml
+# pyproject.toml
+[project]
+name = "shared-store"
+version = "0.1.0"
+```
+
+Install the folder into Cerebro's own environment. Cerebro imports the class from there, so a module that only sits in a folder is refused with `does not import`. With `--with-editable`, an edit to `shared_store.py` takes effect at the next command.
+
+```text
+$ uv tool install cerebro-core --with-editable ~/wikis/shared-store
+```
+
+Give the same `--with-editable` each time you run `uv tool install` for Cerebro, or the store stops importing.
+
+Name the class in the workspace's `settings.yaml`:
 
 ```yaml
 store:
