@@ -152,6 +152,9 @@ def _json_option(fn: Callable[..., Any]) -> Callable[..., Any]:
     return click.option("--json", "as_json", is_flag=True, help="Print the data as JSON.")(fn)
 
 
+REFUSALS = (trusting.UntrustedWorkspace, reviewing.NotATerminal, CerebroError, NotImplementedError, click.ClickException)
+
+
 def _refusing(fn: Callable[..., Any]) -> Callable[..., Any]:
     """Print a refusal the app raises as its one line, and exit 1, or 2 for what waits on a person off a terminal."""
 
@@ -159,20 +162,23 @@ def _refusing(fn: Callable[..., Any]) -> Callable[..., Any]:
     def run(*args: Any, **kwargs: Any) -> Any:
         try:
             return fn(*args, **kwargs)
-        except trusting.UntrustedWorkspace as error:
-            raise click.ClickException(shown_path(error)) from None
-        except reviewing.NotATerminal as error:  # masked before its whitespace folds, so a value's own runs match
-            raise _Waits(shown(" ".join(_every_value(kwargs.get("root"))(str(error)).split()))) from None
-        except (CerebroError, NotImplementedError) as error:
-            said = " ".join(_every_value(kwargs.get("root"))(str(error)).split())
-            raise click.ClickException(shown(_or_init(said, kwargs.get("root")))
-                                       or "refused, with no reason given") from None
-        except click.ClickException as error:
-            error.message = shown(_every_value(kwargs.get("root"))(error.message),
-                                  None if isinstance(error, _Whole) else LINE_CAP)
-            raise
+        except REFUSALS as error:
+            raise _refusal(error, kwargs.get("root")) from None
 
     return run
+
+
+def _refusal(error: Exception, root: Path | None) -> click.ClickException:
+    """One of `REFUSALS` as the one line a command prints for it."""
+    if isinstance(error, trusting.UntrustedWorkspace):
+        return click.ClickException(shown_path(error))
+    if isinstance(error, reviewing.NotATerminal):  # masked before its whitespace folds, so a value's own runs match
+        return _Waits(shown(" ".join(_every_value(root)(str(error)).split())))
+    if isinstance(error, click.ClickException):
+        error.message = shown(_every_value(root)(error.message), None if isinstance(error, _Whole) else LINE_CAP)
+        return error
+    said = " ".join(_every_value(root)(str(error)).split())
+    return click.ClickException(shown(_or_init(said, root)) or "refused, with no reason given")
 
 
 def _masking(lines: list[str], root: Path | None) -> Callable[[str], str]:
@@ -4536,9 +4542,16 @@ def distill(source: str | None, root: Path | None) -> None:
 @_refusing
 def mcp(root: Path | None) -> None:
     """Serve the wiki over MCP on standard input and output, for a client that starts it on demand."""
-    from .mcp import serve_stdio
+    from .mcp import serve_refused, serve_stdio
 
-    with open_workspace(root) as workspace:
+    try:
+        workspace = open_workspace(root)
+    except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
+        refused = _refusal(error, root)
+        refused.show()
+        serve_refused((root or Path.cwd()).resolve(), refused.format_message())
+        raise SystemExit(refused.exit_code) from None
+    with workspace:
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
 
