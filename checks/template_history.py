@@ -1,7 +1,7 @@
 """Write the history of the template files each release laid down, which `cerebro upgrade` reads to tell a file a
 person never changed from one they edited, and to show what a release changed in it. Not part of the test suite.
 
-    uv run python checks/template_history.py v0.1.5 v0.1.6 v0.1.7 v0.1.8 v0.1.9 0.1.10=origin/release-0.1.10
+    uv run python checks/template_history.py v0.1.5 v0.1.6 v0.1.7 v0.1.8 v0.1.9 v0.1.10 0.1.11=origin/release-0.1.11
 
 Each argument is a tag, read as the release it names, or `<release>=<ref>` for a release that has no tag yet. It
 writes `src/cerebro/templates/history.json`: each text once by its SHA-256 fingerprint, and for each release, each
