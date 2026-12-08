@@ -54,7 +54,7 @@ cerebro init ~/wikis/team-wiki
 
 **Upgrade**
 
-Update Cerebro, then restart `cerebro serve` and any MCP client that runs Cerebro, and upgrade each workspace.
+Stop `cerebro serve` and any MCP client that runs Cerebro. Update Cerebro, upgrade each workspace, then start them again.
 
 ```sh
 uv tool upgrade cerebro-core
@@ -63,7 +63,7 @@ cerebro upgrade --workspace ~/wikis/team-wiki              # back up under .cere
 cerebro upgrade --undo --workspace ~/wikis/team-wiki       # put the last upgrade back
 ```
 
-A workspace keeps working before you upgrade it, and `cerebro status` says when one is due. The upgrade replaces each template file you never changed. A file you changed that the release changed too stays as you had it: the release's new copy goes under `.cerebro/upgrade/<release>/new/`, and the `merge` line asks your coding agent to merge it. Stop `cerebro serve` on the workspace first. A workspace made before 0.1.5 cannot be upgraded. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
+A workspace keeps working before you upgrade it, and `cerebro status` says when one is due. The upgrade replaces each template file you never changed. A file you changed that the release changed too stays as you had it: the release's new copy goes under `.cerebro/upgrade/<release>/new/`, and the `merge` line asks your coding agent to merge it. A workspace made before 0.1.5 cannot be upgraded. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
 
 If you installed Cerebro from a clone, run `uv tool uninstall cerebro` once, then `uv tool install cerebro-core`.
 
