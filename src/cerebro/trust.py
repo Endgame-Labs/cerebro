@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import CerebroError
-from .secrets import secrets_dir
+from .secrets import MARK, secrets_dir
 from .shown import LINE_CAP, shell_path, shown, shown_path
 
 __all__ = [
@@ -59,6 +59,7 @@ FILE = "trusted.json"
 KINDS = "facts"
 CAP = 200  # characters of one value from a workspace's files in a listing
 ID_KEY = "workspace-id"  # the state key of the workspace's own id in its store
+PASSWORD = re.compile(r"(://[^/@\s:]*:).*@")  # the password of an address's user part, to its last @
 
 
 class TrustError(CerebroError):
@@ -156,6 +157,7 @@ def allows(root: Path) -> list[str]:
     """What trusting the workspace at `root` would allow, each a line: what would run, each source and where it points,
     and how many agent files would be read as instructions to a model. Read as text: nothing is imported or run."""
     from .agent import read_yaml
+    from .store import scrubbed
 
     root = Path(root)
     lines = [f"run       {item}" for item in code(root)]
@@ -172,6 +174,7 @@ def allows(root: Path) -> list[str]:
     rest = {k: v for k, v in store.items() if k != "class"}
     block = _settings(root).get("store")
     given = isinstance(block, dict) and bool(block.get("path"))
+    rest = scrubbed(rest, lambda text: PASSWORD.sub(rf"\g<1>{MARK}@", text))
     where = ((shown(store["path"], LINE_CAP) if given else shown_path(store["path"])) if store["class"] == "sqlite" else
              shown(json.dumps(rest, sort_keys=True), CAP) if rest else "")
     lines.append(f"store     class {shown(store['class'], CAP)}" + (f", {where}" if where else ""))
@@ -249,16 +252,13 @@ def store_of(root: Path) -> dict[str, Any]:
 def workspace_id(root: Path, make: bool = False) -> str | None:
     """The id of the workspace at `root`, kept in its store, never in a file a clone carries: made here when `make` is
     True and the store holds none, with the release of this Cerebro as the one whose data the store holds. None when
-    the store holds none, and then no store file is made."""
-    from .store import DEFAULT_PATH, RELEASE, open_store
+    the store holds none, and then no store is made."""
+    from .store import RELEASE, open_store, store_exists
 
     root = Path(root).resolve()
     settings = _settings(root)
-    block = settings.get("store") if isinstance(settings.get("store"), dict) else {}
-    if not make and block.get("class", "sqlite") == "sqlite":
-        file = Path(str(block.get("path") or DEFAULT_PATH)).expanduser()
-        if not (file if file.is_absolute() else root / file).is_file():
-            return None
+    if not make and not store_exists(root, settings):
+        return None
     store = open_store(root, settings)
     try:
         found = store.state(ID_KEY)  # a read, so a trust check never waits behind another process's write

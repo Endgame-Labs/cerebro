@@ -153,7 +153,7 @@ from .records import (
 )
 from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
-from .store import OPEN_WAIT, Store, StoreBusy, StoreUnwritable, brief_wait, own_key, update_state
+from .store import OPEN_WAIT, Store, StoreBusy, StoreUnwritable, own_key, update_state
 from .window import Span, inside, utc_text
 
 if TYPE_CHECKING:
@@ -403,7 +403,7 @@ class Reader:
         now, token = self.workspace.clock(), self.token
         until = stamp(now + timedelta(seconds=LEASE))
         try:
-            with brief_wait(self.workspace.store, wait):
+            with self.workspace.store.brief_wait(wait):
                 update_state(self.workspace.store, READERS, lambda held: {
                     key: value for key, value in (held or {}).items() if key != token and value["until"] > stamp(now)}
                     | ({token: _held_by(self.workspace, token, now + timedelta(seconds=LEASE))} if keep else {}))

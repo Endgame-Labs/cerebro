@@ -25,16 +25,16 @@ the SQLite store at `.cerebro/cerebro.sqlite` in the workspace folder:
 
 A higher volume workspace plugs in its own store by naming its class, importable as `module:Class`. Every other key
 of the block goes to its constructor as a keyword argument, or to its `from_settings`, with the workspace folder as
-`root`, if it overrides that:
+`root`, if it overrides that, as the SQLite store's does when it is named so:
 
     store:
-      class: example_stores:PostgresStore
-      dsn: postgresql://localhost/cerebro
+      class: cerebro.store:SQLiteStore
+      path: .cerebro/cerebro.sqlite
 
-Such a class subclasses `Store` and passes the `Store` suite. The SQLite store stamps its file with a schema
-version, and refuses a file of another version, which it never upgrades. Each write is one short transaction under the
-file's write lock. One that cannot take the lock in time raises `StoreBusy`, and one the file or its disk refuses
-raises `StoreUnwritable`.
+Such a class subclasses `Store`, implements the contract its methods list, and passes the `Store` suite, as
+docs/stores.md says. The SQLite store stamps its file with a schema version, and refuses a file of another version,
+which it never upgrades. Each write is one short transaction under the file's write lock. One that cannot take the lock
+in time raises `StoreBusy`, and one the file or its disk refuses raises `StoreUnwritable`.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, astuple, dataclass, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,14 +64,14 @@ from .caller import Caller
 from .connector import Record
 from .errors import CerebroError
 from .private import make_file, make_folder
-from .search import DurableIndex, Hit
+from .search import DurableIndex, Hit, Index
 from .window import utc_text
 
 __all__ = [
     "DEFAULT_PATH", "LOGS", "OPS", "RELEASE", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError",
     "SQLiteIndex", "SQLiteStore", "SchemaError", "Store", "StoreError", "StoreSettingsError", "Where", "behind_line",
     "check_id", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
-    "release", "scrubbed", "update_state",
+    "release", "scrubbed", "store_exists", "update_state", "utc",
 ]
 
 
@@ -81,6 +81,8 @@ OPS = ("=", "<", "<=", ">", ">=", "in")
 # The named logs Cerebro writes, each a query can read: proposals and merges, every agent run, every MCP call, the
 # spend ledger. An app's own logs are named by the app.
 LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
+
+OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
 
 class StoreError(CerebroError, ValueError):
@@ -177,7 +179,8 @@ def _scalar(value: Any) -> tuple[str, Any] | None:
 
 
 def compares(value: Any, op: str, want: Any) -> bool:
-    """Whether a property value meets one predicate. A list meets it when any item does."""
+    """Whether a property value meets one predicate. Numbers compare as numbers and text ignoring case. A list
+    meets it when any item does."""
     if op == "in":
         return any(compares(value, "=", item) for item in (want if isinstance(want, list) else [want]))
     goal = _scalar(want)
@@ -313,7 +316,7 @@ class Store:
         return cls(**options)
 
     def close(self) -> None:
-        """Release the store. A store with nothing to release does nothing."""
+        """Release what the store holds, such as a connection. The default releases nothing."""
 
     def __enter__(self) -> Self:
         return self
@@ -321,13 +324,17 @@ class Store:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    # == The contract a store implements, in two groups.
+    # Required: every data method from `create` to `changed_since`, then `backup` and `restore`.
+
     # -- articles
     def create(self, identity: Identity) -> None:
         """Create an article's identity. Raises `StoreError` if the id is taken."""
         raise NotImplementedError
 
     def set_identity(self, identity: Identity) -> None:
-        """Replace an article's identity whole: its title, keys, status, and admission. Its collection stays."""
+        """Replace an article's identity whole: its title, keys, status, and admission. Raises `StoreError` when the
+        article does not exist, or when `identity` names another collection than the one it was created in."""
         raise NotImplementedError
 
     def titled(self, identity: Identity) -> Identity:
@@ -389,8 +396,8 @@ class Store:
         return out, list(dict.fromkeys(changed)), list(dict.fromkeys(noted)), quoted, dropped
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
-        """Write one part, replacing that heading's earlier text in its place, landed as `landed` says, and give
-        the lines it says. A new heading goes last."""
+        """Write one part as `landed` gives it, replacing that heading's earlier text in its place, a new heading
+        last, and give `landed`'s changed lines, then `footnoted` of its quoted ones, then its noted ones."""
         raise NotImplementedError
 
     def delete_compilation(self, article: str, heading: str) -> None:
@@ -441,6 +448,7 @@ class Store:
         raise NotImplementedError
 
     def record(self, id: str) -> Record | None:
+        """The first-party record kept under `id`, whole, or None."""
         raise NotImplementedError
 
     def records(self, source: str) -> list[Record]:
@@ -465,20 +473,20 @@ class Store:
 
     def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
              limit: int | None = None, at_from: str = "") -> list[LogRow]:
-        """The rows of a log after `since`, oldest first, whose fields equal every value in `where`, and with
-        `at_from`, whose `at` is that UTC text or later, as text sorts. A row never appears at or below a seq already
+        """The rows of a log after `since`, oldest first, whose fields match every value in `where` as `compares`
+        reads `=`, and with `at_from`, whose `at` is that UTC text or later, as text sorts. A row never appears at or below a seq already
         returned, so the ledger reads on from the last seq it read."""
         raise NotImplementedError
 
     def latest(self, log: str, key: str = "id", where: dict[str, Any] | None = None) -> list[LogRow]:
-        """The newest row of a log for each value of `key`, oldest first, whose fields equal every value in
-        `where`. Rows with no `key` are left out. So a log of proposals reads as each proposal's latest state: a
+        """The newest row of a log for each value of `key`, oldest first, whose fields match every value
+        in `where` as `compares` reads `=`. Rows with no `key` are left out. So a log of proposals reads as each proposal's latest state: a
         decision is a new row for the proposal's id, and a query of waiting proposals passes no decided one."""
         raise NotImplementedError
 
     def total(self, log: str, field: str, where: dict[str, Any] | None = None) -> float:
-        """The sum of one numeric field over the rows of a log whose fields equal every value in `where`, as the
-        spend ledger reads a run's spend. A row whose field is no number counts nothing."""
+        """The sum of one numeric field over the rows of a log whose fields match every value in `where` as
+        `compares` reads `=`, as the spend ledger reads a run's spend. A row whose field is no number counts nothing."""
         raise NotImplementedError
 
     def state(self, key: str) -> Any:
@@ -490,6 +498,7 @@ class Store:
         raise NotImplementedError
 
     def set_state(self, key: str, value: Any) -> None:
+        """Keep `value`, data `check_value` takes, under `key`, in place of the one before. None reads back as None."""
         raise NotImplementedError
 
     def exclusive(self) -> AbstractContextManager[None]:
@@ -519,26 +528,44 @@ class Store:
         cursor to pass next. Kinds are `article`, `record`, `log`, and `state`."""
         raise NotImplementedError
 
-    # -- moving the store forward, and backing it up first
-    def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
-        """A line for each step of the store's own layout, its tables, columns and indexes, that this Cerebro needs,
-        in order, each taken unless `dry_run`: none when the layout is this Cerebro's. A release that changes a
-        store's layout ships its steps here, and Cerebro runs on no store that has steps left."""
-        return []
-
+    # -- backing the store up, for cerebro upgrade
     def backup(self, label: str) -> str:
-        """Copy the whole store as it stands under `label`, letters, digits, dots and dashes, and give the reference
-        `restore` takes back. A store keeps its copy where it likes, a database store inside itself."""
+        """Copy the whole store under `label`, letters, digits, dots and dashes, wherever the store likes, and give the
+        reference `restore` takes. `cerebro upgrade` refuses a store without it."""
         raise NotImplementedError(f"the store class {type(self).__name__} cannot back itself up, so cerebro upgrade "
                                   "changed nothing: give it backup and restore")
 
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
-        """Put the store back whole as `backup` copied it under `reference`, its layout too, in place of everything it
-        holds now. `check` runs first, under the same hold on the store, so nothing is written between it and the
-        restore: it refuses the restore by raising, and may put back what lives beside the store meanwhile. A
-        restore that worked consumes its backup: the copy is gone."""
+        """In one write that holds off every other writer, run `check`, which refuses by raising, then put the whole
+        store back as `backup` copied it under `reference`. A restore that worked removes that copy."""
         raise NotImplementedError(f"the store class {type(self).__name__} cannot restore a backup")
 
+    # With a working default, which a store overrides when it can do better.
+    def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
+        """Bring the store's own tables and indexes to this Cerebro's layout, unless `dry_run`, and give a line for each
+        step, none when it is current. Cerebro runs on no store that gives a step. A store with no layout gives none."""
+        return []
+
+    @classmethod
+    def exists(cls, root: Path, **options: Any) -> bool:
+        """Whether the store `from_settings` would open with `options` exists yet, found without making it. The
+        default says True, so a trust check opens the store to read the workspace's id."""
+        return True
+
+    def brief_wait(self, seconds: float = OPEN_WAIT) -> AbstractContextManager[None]:
+        """A block in which this thread's writes wait at most `seconds` for another process's, then raise `StoreBusy`.
+        The default leaves writes as they are."""
+        return nullcontext()
+
+    def writer(self) -> Store:
+        """A store on the same data for a background thread's writes, so they never hold this store's readers. The
+        default gives this store. One that is not this store is closed by whoever asked for it."""
+        return self
+
+    def search_index(self) -> Index:
+        """The index `matching` ranks articles with, which `sync` keeps up with the store. The default is one in
+        memory, built again at each start: give a durable `DurableIndex` to keep it."""
+        return SQLiteIndex()
 
 def update_state(store: Store, key: str, change: Callable[[Any], Any]) -> Any:
     """Change the value kept under `key` as one write: `change` is handed the value as it stands, read inside the
@@ -627,6 +654,18 @@ def _store_class(name: str) -> type[Store]:
 def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
     """Open the store a workspace's settings name: the SQLite store under `root` by default, or the class named in
     `store.class`, given the block's other keys."""
+    cls, options = _named(root, settings)
+    return cls.from_settings(Path(root), **options)
+
+
+def store_exists(root: Path, settings: dict[str, Any] | None = None) -> bool:
+    """Whether the store a workspace's settings name exists yet, as its class tells without making it."""
+    cls, options = _named(root, settings)
+    return cls.exists(Path(root), **options)
+
+
+def _named(root: Path, settings: dict[str, Any] | None) -> tuple[type[Store], dict[str, Any]]:
+    """The store class a workspace's settings name, and the other keys of its block, refused unless it takes them."""
     block = (settings or {}).get("store")
     if block is None:
         block = {}
@@ -645,7 +684,7 @@ def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
                                  "module:Class")
     cls: type[Store] = SQLiteStore if name == "sqlite" else _store_class(name)
     _fits(cls.from_settings, name, Path(root), **options)
-    return cls.from_settings(Path(root), **options)
+    return cls, options
 
 
 # -- The SQLite file: its schema, and the files it refuses
@@ -688,7 +727,6 @@ create index unread_at on unread (source, at, id);
 # Each older layout version this Cerebro brings forward, with the line `cerebro upgrade` says of its step to the next
 # and the step's SQL: a release that changes the tables raises SCHEMA_VERSION and adds the step from the one before.
 LAYOUT_STEPS: dict[int, tuple[str, str]] = {}
-OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
 
 def _not_a_store(path: Path | str, why: object) -> SchemaError:
@@ -785,29 +823,13 @@ def unwritable_line(path: Path | None, error: sqlite3.Error) -> str:
             "it, and one that changes it goes once that is fixed")
 
 
-@contextmanager
-def brief_wait(store: Store, seconds: float = OPEN_WAIT) -> Iterator[None]:
-    """A block whose writes to `store` wait at most `seconds` for another process's write, then raise `StoreBusy`,
-    for a read that writes only to keep a cache, such as the search index, and can go on without it. A store that is
-    not SQLite is left as it is."""
-    if not isinstance(store, SQLiteStore) or store.path is None:
-        yield
-        return
-    wait = store._wait
-    store._waits.seconds = min(seconds, wait)
-    try:
-        yield
-    finally:
-        store._waits.seconds = wait
-
-
 class _Later:
-    """Log rows written after the answer they log, so a row never holds a reply: at once on the store's own
-    connection when the store is free, else, in order, on a thread with a connection of its own that waits `seconds`
-    at most for another process's write. Rows that still cannot land are dropped, and the count is said in one line
-    on standard error, the server's own output."""
+    """Log rows written after the answer they log, so a row never holds a reply: at once when the store is free, else,
+    in order, on a thread that writes on the store's `writer` and waits `seconds` at most for another process's write.
+    Rows that still cannot land are dropped, and the count is said in one line on standard error, the server's own
+    output."""
 
-    def __init__(self, store: SQLiteStore, seconds: float):
+    def __init__(self, store: Store, seconds: float):
         self.store, self.seconds = store, seconds
         self.rows: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue()
         self.lock, self.waiting, self.dropped = threading.Lock(), 0, 0
@@ -816,16 +838,19 @@ class _Later:
     def append(self, log: str, data: dict[str, Any]) -> None:
         data = scrubbed(data, self.store.scrubbing())  # masked as the store masks, whichever connection writes it
         with self.lock:
-            if not self.waiting:
-                try:
-                    with brief_wait(self.store, 0):
-                        self.store.append(log, data)
-                    return
-                except StoreBusy:
-                    pass
-                except StoreUnwritable as error:
+            now = not self.waiting
+        if now:  # outside the lock, so a write that waits on the store never holds another thread's row
+            try:
+                with self.store.brief_wait(0):
+                    self.store.append(log, data)
+                return
+            except StoreBusy:
+                pass
+            except StoreUnwritable as error:
+                with self.lock:
                     self._drop(1, str(error))
-                    return
+                return
+        with self.lock:
             self.waiting += 1
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._write, name="cerebro-log-rows", daemon=True)
@@ -838,7 +863,7 @@ class _Later:
               "the answers went out as they were", file=sys.stderr, flush=True)
 
     def _write(self) -> None:
-        own: SQLiteStore | None = None
+        own: Store | None = None
         while True:
             batch = [self.rows.get()]
             while not self.rows.empty():
@@ -846,8 +871,8 @@ class _Later:
             rows = [row for row in batch if row is not None]
             try:
                 if rows:
-                    own = own or SQLiteStore(self.store.path, timeout=self.seconds)
-                    with own.exclusive():
+                    own = own or self.store.writer()
+                    with own.brief_wait(self.seconds), own.exclusive():
                         for log, data in rows:
                             own.append(log, data)
             except Exception as error:  # noqa: BLE001 - a row is never worth the answers after it
@@ -859,7 +884,7 @@ class _Later:
             for _ in batch:
                 self.rows.task_done()
             if len(rows) < len(batch):
-                if own is not None:
+                if own is not None and own is not self.store:
                     own.close()
                 return
 
@@ -876,10 +901,7 @@ _later_lock = threading.Lock()
 
 def append_later(store: Store, log: str, data: dict[str, Any]) -> None:
     """Append a row that logs an answer already given: it never waits behind another process's write, as `_Later`
-    says. A store that is not a SQLite file is written at once."""
-    if not isinstance(store, SQLiteStore) or store.path is None:
-        store.append(log, data)
-        return
+    says."""
     with _later_lock:
         later = _later.get(id(store))
         if later is None or later.store is not store:
@@ -978,11 +1000,19 @@ class SQLiteStore(Store):
     @classmethod
     def from_settings(cls, root: Path, *, path: str = DEFAULT_PATH) -> SQLiteStore:
         """The SQLite store at `path`, which is under the workspace folder `root` unless it is absolute."""
+        return cls(cls._file(root, path))
+
+    @classmethod
+    def exists(cls, root: Path, *, path: str = DEFAULT_PATH) -> bool:
+        return cls._file(root, path).is_file()
+
+    @staticmethod
+    def _file(root: Path, path: str) -> Path:
         if not isinstance(path, str) or not path.strip():
             raise StoreSettingsError(f"settings.yaml store.path is {path!r}: write a file path, such as "
                                      f"{DEFAULT_PATH}")
         file = Path(path).expanduser()
-        return cls(file if file.is_absolute() else Path(root) / file)
+        return file if file.is_absolute() else Path(root) / file
 
     def _stamp(self) -> None:
         """Create the schema in a new file, and refuse a file of another program or another schema version. A store
@@ -991,7 +1021,7 @@ class SQLiteStore(Store):
         with self._snapshot() as db:
             if self._stamped(db):
                 return
-        with brief_wait(self, OPEN_WAIT):
+        with self.brief_wait(OPEN_WAIT):
             self._stamp_now()
 
     def _stamped(self, db: sqlite3.Connection) -> bool:
@@ -1059,13 +1089,31 @@ class SQLiteStore(Store):
         with self._snapshot() as db:
             if set(names) <= {row[0] for row in db.execute("select name from sqlite_master")}:
                 return
-        with brief_wait(self), self._tx() as db:  # a first open's write, which waits as `_stamp`'s does
+        with self.brief_wait(), self._tx() as db:  # a first open's write, which waits as `_stamp`'s does
             for statement in schema.split(";"):
                 db.execute(statement)
 
     def close(self) -> None:
         with self._lock:
             self.db.close()
+
+    @contextmanager
+    def brief_wait(self, seconds: float = OPEN_WAIT) -> Iterator[None]:
+        if self.path is None:
+            yield
+            return
+        wait = self._wait
+        self._waits.seconds = min(seconds, wait)
+        try:
+            yield
+        finally:
+            self._waits.seconds = wait
+
+    def writer(self) -> Store:
+        return self if self.path is None else SQLiteStore(self.path, timeout=self.timeout)
+
+    def search_index(self) -> Index:
+        return SQLiteIndex(self)
 
     # -- transactions: a write under the file's write lock, and a read of one snapshot
     @property

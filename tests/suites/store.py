@@ -10,6 +10,7 @@ import pytest
 from cerebro.article import Citation, Compilation, Identity, Property
 from cerebro.caller import Caller
 from cerebro.connector import Record
+from cerebro.search import ARTICLES, sync
 from cerebro.store import PropertyError, Store, StoreError, Where
 
 YOU = Caller("you", "person")
@@ -510,13 +511,6 @@ def test_a_dropped_field_leaves_the_article_and_its_index_and_dropping_one_not_h
     assert store.changed_since(mark)[0] == []
 
 
-def test_an_unread_row_keeps_a_records_fields_masked(store: Store) -> None:
-    store.scrub = lambda text: text.replace("tok_qzvxmplrw", "[secret]")
-    store.keep_unread("notes", [Record(id="n1", source="notes", revision="1", at="2026-11-02",
-                                       fields={"note": "the key is tok_qzvxmplrw"})])
-    assert [record.fields for record in store.unread("notes")] == [{"note": "the key is [secret]"}]
-
-
 def test_unread_rows_come_back_once_each_newest_first_and_undated_last_across_pages(store: Store) -> None:
     tied = [Record(id=f"t{n:03d}", source="notes", revision="1", at="2026-11-20T09:00:00Z") for n in range(700)]
     store.keep_unread("notes", [Record(id="u1", source="notes", revision="1"), *tied,  # more than a page share a time
@@ -525,6 +519,43 @@ def test_unread_rows_come_back_once_each_newest_first_and_undated_last_across_pa
     got = [record.id for record in store.unread("notes")]
     assert len(got) == 703 and set(got) == {"new", "u1", "u2", *(r.id for r in tied)}
     assert got[0] == "new" and set(got[-2:]) == {"u1", "u2"}
+
+
+def test_every_text_a_store_keeps_reads_back_with_a_secrets_value_masked(store: Store) -> None:
+    secret = "hunter2-k3y"
+    store.scrub = lambda text: text.replace(secret, "[secret]")
+    store.create(Identity("projects/made", "projects", f"Made {secret}", {"email": [f"{secret}@x.example"]},
+                          aliases=[f"m {secret}"]))
+    store.create(Identity("projects/renamed", "projects", "Renamed"))
+    store.set_identity(Identity("projects/renamed", "projects", f"Renamed {secret}"))
+    store.write_compilation(Compilation("projects/made", f"About {secret}", f"It holds {secret} [^f_1].", by="w",
+                                        citations=[Citation("fact", "f_1", "memo-1", f"said {secret}")]))
+    store.set_field("projects/made", "note", Property({"said": [f"a {secret}"]}, YOU, T1))
+    store.keep(Record(id="r_1", source="item", revision="1", fields={"to": secret}, body=f"kept {secret}"))
+    store.keep_unread("notes", [Record(id="n_1", source="notes", revision="1", fields={"to": secret})])
+    store.append("proposals", {"id": "p_1", "why": [f"since {secret}"]})
+    kept = (store.article("projects/made"), store.article("projects/renamed"), store.record("r_1"),
+            list(store.unread("notes")), store.rows("proposals"))
+    assert "[secret]" in repr(kept) and secret not in repr(kept)
+
+
+def test_a_row_written_on_the_stores_writer_in_a_brief_wait_reads_back_from_the_store(store: Store) -> None:
+    own = store.writer()
+    try:
+        with own.brief_wait(0), own.exclusive():
+            own.append("mcp-requests", {"tool": "find"})
+    finally:
+        if own is not store:
+            own.close()
+    assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find"}]
+
+
+def test_the_search_index_a_store_gives_finds_an_article_sync_brought_into_it(store: Store) -> None:
+    make(store, "projects/apollo")
+    store.write_compilation(Compilation("projects/apollo", "Summary", "The harbor launch moved.", by="w"))
+    index = store.search_index()
+    sync(index, store)
+    assert [hit.id for hit in index.search(ARTICLES, "harbor", 5)] == ["projects/apollo#0"]
 
 
 def test_a_store_restored_from_its_backup_holds_what_it_held_then(store: Store) -> None:

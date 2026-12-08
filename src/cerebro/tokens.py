@@ -65,7 +65,7 @@ import anyio.to_thread
 from .caller import Caller
 from .clock import Clock, stamp
 from .errors import CerebroError
-from .store import Store, StoreBusy, StoreUnwritable, brief_wait
+from .store import Store, StoreBusy, StoreUnwritable
 
 __all__ = ["API", "BODY_CAP", "CALLER_KEY", "HEALTH", "HIDDEN", "LOG", "LOOPBACK_NAMES", "MASKED", "ONCE", "PREFIX",
            "SETTINGS_KEYS",
@@ -351,7 +351,7 @@ class Tokens:
         at = stamp(self.clock())
         key, used = USED + found["name"], {"id": found["id"], "at": at}
         if self.store.state(key) != used:
-            with contextlib.suppress(StoreBusy, StoreUnwritable), brief_wait(self.store, 0):  # never held: a later request stamps it
+            with contextlib.suppress(StoreBusy, StoreUnwritable), self.store.brief_wait(0):  # never held: a later request stamps it
                 self.store.set_state(key, used)
         return Token(found["name"], found["made"], at)
 

@@ -48,7 +48,7 @@ from .connector import Record
 from .errors import CerebroError
 from .identity import follow, redirects
 from .models import DECISION_MAX_BYTES, DEFAULTS, Answer, Choice, Decider, DecisionError, ModelSpec, Question, YesNo
-from .store import Store, StoreBusy, StoreError, brief_wait, own_key
+from .store import Store, StoreBusy, StoreError, own_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1032,7 +1032,7 @@ def extract_told(store: Store, extraction: Extraction, record: Record, at: str, 
     finally:
         if not settled and record.id in (store.state(RETRY) or []):
             try:
-                with brief_wait(store):
+                with store.brief_wait():
                     _let_go(store, record.id, token)
             except StoreBusy:
                 pass  # a claim not in `_HELD` is taken over at once, so a busy store need not hold up the tell

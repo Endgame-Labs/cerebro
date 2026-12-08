@@ -124,8 +124,6 @@ from .store import (
     DEFAULT_PATH,
     RELEASE,
     SchemaError,
-    SQLiteIndex,
-    SQLiteStore,
     Store,
     behind_line,
     open_store,
@@ -501,8 +499,8 @@ class Cerebro:
         self.ledger = Ledger(self.store, project.caps, self.gateway.check, project.zone)
         self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
         kinds = [kind for app in self.apps for kind in app.kinds]
-        if self.index is None:  # the search index in the store's own file, its tables made here and not in a read
-            self.index = SQLiteIndex(self.store if isinstance(self.store, SQLiteStore) else None)
+        if self.index is None:  # the store's own search index, made here and not in a read
+            self.index = self.store.search_index()
         self.lookup = self._lookup(kinds)
         self.handle = Workspace(self.lookup, self.store, kinds, self.clock, mask=self.mask_every)
         self._depths()

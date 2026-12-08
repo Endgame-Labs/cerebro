@@ -4,28 +4,42 @@ the settings that open it."""
 
 from __future__ import annotations
 
+import datetime
 import sqlite3
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from suites.store import *
 
+from cerebro import Cerebro
 from cerebro.article import Compilation, Identity, Property
 from cerebro.caller import Caller
 from cerebro.connector import Record
-from cerebro.fakes import MemoryStore
+from cerebro.fakes import MemoryIndex, MemoryStore
+from cerebro.search import ARTICLES
 from cerebro.store import (
     DEFAULT_PATH,
+    OPEN_WAIT,
+    LogRow,
     SchemaError,
     SQLiteStore,
     Store,
+    StoreBusy,
     StoreSettingsError,
     Where,
+    append_later,
     open_store,
+    store_exists,
 )
+from cerebro.tokens import Tokens
+from cerebro.trust import trust, trusted, workspace_id
 
 YOU = Caller("you", "person")
 T1 = "2026-11-01T09:00:00Z"
@@ -201,6 +215,14 @@ def test_a_workspace_with_no_store_settings_opens_sqlite_in_its_state_folder(tmp
         assert store.path == absolute and absolute.is_file()
 
 
+def test_whether_a_store_exists_is_told_without_making_it(tmp_path: Path) -> None:
+    settings = {"store": {"path": "data/cerebro.db"}}
+    assert not store_exists(tmp_path, settings) and not (tmp_path / "data").exists()
+    open_store(tmp_path, settings).close()
+    assert store_exists(tmp_path, settings) and not store_exists(tmp_path, {})
+    assert store_exists(tmp_path, {"store": {"class": "cerebro.fakes:MemoryStore"}})
+
+
 class PluggedStore(MemoryStore):
     """A store a workspace names in its settings, which reads its own key and the workspace folder."""
 
@@ -257,3 +279,128 @@ def test_an_exclusive_block_holds_against_a_writer_in_another_process(tmp_path: 
     assert [w.wait(timeout=60) for w in workers] == [0, 0]
     with open_store(tmp_path, {"store": {"path": "cerebro.sqlite"}}) as store:
         assert store.state("n") == 30  # no read and write of one process landed between the other's
+
+
+class _Beside:
+    """What an exclusive block that raises leaves as it was: the other writer's lock, each thread's brief wait, and the
+    store's search index."""
+
+    def __init__(self) -> None:
+        self.other, self.waits, self.index = threading.Lock(), threading.local(), MemoryIndex()
+
+    def __deepcopy__(self, memo: object) -> _Beside:
+        return self
+
+
+class HeldStore(MemoryStore):
+    """A store that is not SQLite, kept across opens as a server's is. Its writes wait for `other`, a lock another
+    writer such as a pass may hold, a brief wait's seconds at most, and it gives a search index of its own."""
+
+    made: ClassVar[dict[Path, HeldStore]] = {}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.beside = _Beside()
+
+    @classmethod
+    def from_settings(cls, root: Path) -> HeldStore:
+        return cls.made.setdefault(root, cls())
+
+    @classmethod
+    def exists(cls, root: Path) -> bool:
+        return root in cls.made
+
+    @contextmanager
+    def brief_wait(self, seconds: float = OPEN_WAIT) -> Iterator[None]:
+        waits = self.beside.waits
+        before = getattr(waits, "seconds", None)
+        waits.seconds = seconds
+        try:
+            yield
+        finally:
+            waits.seconds = before
+
+    def search_index(self) -> MemoryIndex:
+        return self.beside.index
+
+    def _wait(self) -> None:
+        seconds = getattr(self.beside.waits, "seconds", None)
+        if not self.beside.other.acquire(timeout=-1 if seconds is None else seconds):
+            raise StoreBusy("another writer holds the store")
+        self.beside.other.release()
+
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        self._wait()
+        with super().exclusive():
+            yield
+
+    def set_state(self, key: str, value: object) -> None:
+        self._wait()
+        super().set_state(key, value)
+
+    def append(self, log: str, data: dict[str, object]) -> LogRow:
+        self._wait()
+        return super().append(log, data)
+
+
+def _at_once(call: Callable[[], object]) -> None:
+    """Run `call`, which must end within a second, as a read beside another writer must."""
+    done = threading.Thread(target=call, daemon=True)
+    done.start()
+    done.join(1)
+    assert not done.is_alive(), "waited behind the other writer"
+
+
+@pytest.mark.untrusted
+def test_a_workspace_on_a_store_that_is_not_sqlite_is_trusted_and_a_read_before_makes_no_store(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    (root / "settings.yaml").write_text(f"store:\n  class: {__name__}:HeldStore\n")
+    assert workspace_id(root) is None and root not in HeldStore.made
+    trust(root)
+    assert trusted(root) and HeldStore.made[root].state("workspace-id") == workspace_id(root)
+
+
+def test_a_token_check_beside_another_writer_of_a_store_that_is_not_sqlite_answers_at_once() -> None:
+    store = HeldStore()
+    made = Tokens(store, lambda: datetime.datetime(2026, 11, 1, tzinfo=datetime.UTC)).make("ci")
+    with store.beside.other:
+        _at_once(lambda: Tokens(store, lambda: datetime.datetime(2026, 11, 2, tzinfo=datetime.UTC)).check(f"Bearer {made.token}"))
+
+
+def test_a_request_log_row_on_a_store_that_is_not_sqlite_lands_after_the_answer_once_the_store_is_free() -> None:
+    store = HeldStore()
+    with store.beside.other:
+        _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find"}))
+        assert store.rows("mcp-requests") == []
+    for _ in range(100):
+        if store.rows("mcp-requests"):
+            break
+        time.sleep(0.02)
+    assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find"}]
+
+
+def test_a_store_that_gives_its_own_search_index_is_searched_with_it(tmp_path: Path) -> None:
+    store = HeldStore()
+    store.create(Identity("things/alder", "things", "Alder"))
+    store.write_compilation(Compilation("things/alder", "Overview", "Alder keeps the harbor ledger.", by="w"))
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    with Cerebro(tmp_path, store=store) as cerebro:
+        cerebro.query(YOU, "things", matching="harbor")
+    assert [hit.id for hit in store.beside.index.search(ARTICLES, "harbor", 5)] == ["things/alder#0"]
+
+
+def test_a_request_log_row_written_inside_another_threads_exclusive_block_holds_up_neither_thread() -> None:
+    store = MemoryStore()
+
+    def inside() -> None:
+        with store.exclusive():
+            time.sleep(0.2)  # the other thread is writing its own row meanwhile
+            append_later(store, "mcp-requests", {"tool": "read"})
+
+    first = threading.Thread(target=inside, daemon=True)
+    first.start()
+    time.sleep(0.05)
+    _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find"}))
+    first.join(1)
+    assert not first.is_alive() and len(store.rows("mcp-requests")) == 2
