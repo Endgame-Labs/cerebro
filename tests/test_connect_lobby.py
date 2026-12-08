@@ -538,7 +538,8 @@ class Lobby:
     def __init__(self, picks: list[str | None]):
         self.picks, self.shown = list(picks), []
 
-    def __call__(self, places: list[Place], printer: Any, cursor: int = 0, status: Any = ()) -> int | None:
+    def __call__(self, read: Any, printer: Any, cursor: int = 0, status: Any = ()) -> int | None:
+        places = read()
         self.shown.append(({p.name: (p.state, p.reason) for p in places}, list(status), cursor))
         want = self.picks.pop(0) if self.picks else None
         return None if want is None else next(i for i, p in enumerate(places) if p.name == want)
@@ -559,6 +560,35 @@ def in_the_lobby(root: Path, monkeypatch: pytest.MonkeyPatch, picks: list[str | 
     with contextlib.redirect_stderr(err):
         cli._lobby(root, printer())
     return lobby, err.getvalue()
+
+
+def test_a_login_kept_from_another_terminal_shows_connected_at_the_lobbys_next_draw(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from cerebro import checklist
+
+    root = lay_out_workspace(tmp_path, monkeypatch)
+    (root / "sources" / "chat.yaml").write_text("kind: slack\nchannels:\n  - general\n")
+    drawn: list[str] = []
+
+    def run(app: Any, **kwargs: Any) -> None:
+        async def go() -> None:
+            async with app.run_test() as pilot:
+                drawn.append(strip_escapes("\n".join(app.view.frame())))
+                with Cerebro(root) as workspace:  # `cerebro connect chat` in another terminal
+                    workspace.secrets.set(need(read_source(root / "sources" / "chat.yaml")).name, "stand-in")
+                await pilot.press("j")
+                drawn.append(strip_escapes("\n".join(app.view.frame())))
+                await pilot.press("escape")
+
+        asyncio.run(go())
+
+    monkeypatch.setattr(checklist, "_raw_keys", lambda printer: None)
+    monkeypatch.setattr(checklist.MenuApp, "run", run)
+    cli._lobby(root, printer(), end=False)
+    chat = [next(line for line in frame.splitlines() if line.lstrip("> ").startswith("chat")) for frame in drawn]
+    assert "not connected" in chat[0] and "not connected" not in chat[1] and "connected" in chat[1], drawn
 
 
 def test_a_connect_that_fails_in_the_lobby_says_what_to_run_and_its_row_needs_attention_until_one_succeeds(

@@ -570,10 +570,11 @@ LEFT = -2  # Ctrl-C in a menu or the pager, which `choose` and `read` raise as K
 
 class Menu:
     """A menu being answered: up and down (or k and j) move past inert rows, Enter opens the cursor's row, Escape or
-    Enter on the end row ends it."""
+    Enter on the end row ends it. A menu given as a function is read again at each draw, its cursor on the same row."""
 
-    def __init__(self, menu: MenuList, cursor: int = 0) -> None:
-        self.list = menu
+    def __init__(self, menu: MenuList | Callable[[], MenuList], cursor: int = 0) -> None:
+        self._read = menu if callable(menu) else None
+        self.list = menu = menu() if callable(menu) else menu
         self.cursor = max(min(cursor, len(menu.rows) if menu.end else len(menu.rows) - 1), 0)  # the end row too
         self.top = 0
         self._settle()
@@ -617,6 +618,12 @@ class Menu:
     def render(self, width: int, height: int, cursor: bool = True, styles: Styles | None = None) -> list[str]:
         """The menu drawn to fit height lines: the head, the rows scrolled so the cursor shows, each with its lines
         below it, a line for the rows out of view, the end row after a blank line, and the keys."""
+        if self._read is not None:
+            rows = self.list.rows
+            title = rows[self.cursor].title if self.cursor < len(rows) else None
+            self.list = self._read()
+            self.cursor = next((i for i, r in enumerate(self.list.rows) if r.title == title), len(self.list.rows))
+            self._settle()
         draw = _Draw(styles)
         lst = self.list
         head = [draw("title", part) if i == 0 else draw("muted", accent_commands(lambda c: draw("key", c), part))
@@ -995,7 +1002,8 @@ class MenuView(_KeysView[int]):
     DEFAULT_CSS = "MenuView { height: auto; }"
     BINDINGS: ClassVar[list[BindingType]] = _LEAVING
 
-    def __init__(self, menu: MenuList, styles: Styles | None = None, cursor: int = 0, **kwargs: Any) -> None:
+    def __init__(self, menu: MenuList | Callable[[], MenuList], styles: Styles | None = None, cursor: int = 0,
+                 **kwargs: Any) -> None:
         super().__init__(Menu(menu, cursor), styles, **kwargs)
 
     def _render_lines(self, width: int, height: int, cursor: bool) -> list[str]:
@@ -1261,7 +1269,7 @@ class ChecklistApp(_InlineApp[list[bool]]):
 
 
 class MenuApp(_InlineApp[int]):
-    def __init__(self, menu: MenuList, styles: Styles | None = None, *, cursor: int = 0,
+    def __init__(self, menu: MenuList | Callable[[], MenuList], styles: Styles | None = None, *, cursor: int = 0,
                  saved_theme: Theme | None = None):
         super().__init__(MenuView(menu, styles, cursor), saved_theme=saved_theme)
 
@@ -1288,7 +1296,7 @@ def ask(checklist: Checklist, printer: Printer, keep: bool = True) -> list[bool]
     return ChecklistApp(checklist, printer.st if printer.styled_out else None).run(inline=True, inline_no_clear=keep)
 
 
-def choose(menu: MenuList, printer: Printer, cursor: int = 0) -> int:
+def choose(menu: MenuList | Callable[[], MenuList], printer: Printer, cursor: int = 0) -> int:
     """Show the menu inline and return the place of the row Enter opened, or MENU_DONE. Ctrl-C raises
     KeyboardInterrupt. It raises NoRawKeys as ask does."""
     _raw_keys(printer)

@@ -513,12 +513,14 @@ def set_aside_line(pile: Pile) -> str:
 
 
 def set_aside(workspace: Cerebro) -> dict[str, list[tuple[int, str]]]:
-    """By collection, what its curator set aside in its last run of the first run, counted by reason, while the list
-    it proposed awaits review: none for a workspace past it, or whose curators set nothing aside."""
-    lists = (_state(workspace) or {}).get("lists") or {}
+    """By collection, what its curator set aside in its last run of the first run, counted by reason, until that
+    curator runs again: none for a curator that set nothing aside."""
+    session = _state(workspace) or {}
+    ran, lists = set(session.get("runs") or []), session.get("lists") or {}
+    last = {row.data.get("agent"): row.data.get("run") for row in workspace.store.latest("agent-runs", key="agent")}
     found = {a.id: a.target for a in _curators(workspace)}
     return {found[agent]: counts for agent, state in lists.items() if agent in found and isinstance(state, dict)
-            if (counts := _counts(state.get("left_out"))) and first_list(workspace, agent)}
+            if (counts := _counts(state.get("left_out"))) and last.get(agent) in ran}
 
 
 def _counts(kept: Any) -> list[tuple[int, str]]:

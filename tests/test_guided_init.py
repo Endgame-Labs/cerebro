@@ -946,6 +946,31 @@ def test_at_a_terminal_that_draws_init_starts_blank_or_from_a_template_and_escap
     assert again.exit_code == 0 and again.output.splitlines()[0] == f"workspace {root.resolve()}"
 
 
+def test_ctrl_c_at_inits_first_menu_ends_it_with_130_no_aborted_and_writes_nothing(
+        tmp_path: Path, drawing: Script, monkeypatch: pytest.MonkeyPatch) -> None:
+    def stop(menu: Any, cursor: int = 0) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(drawing, "menu", stop)
+    got = CliRunner().invoke(cli.main, ["init", str(tmp_path / "wiki")])
+    assert got.exit_code == 130 and "Aborted" not in got.output and not (tmp_path / "wiki").exists(), got.output
+
+
+def test_escape_on_model_provider_keeps_the_new_workspace_and_says_setup_stopped_not_done(
+        tmp_path: Path, drawing: Script, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.output import Printer, strip_escapes
+
+    styled = Printer(terminal=lambda stream: True, getenv={"COLORTERM": "truecolor"}.get)
+    for name, printer in [("plain", Printer(plain=True)), ("styled", styled)]:
+        monkeypatch.setattr(cli, "_drawing", lambda plain, printer=printer: printer)
+        drawing.answers = [0, "Ann Lee", "ann@ourco.example", "", "", "5", "5", "UTC", None]  # Escape on Model provider
+        got = CliRunner().invoke(cli.main, ["init", str(tmp_path / name)], color=True)
+        assert got.exit_code == 0 and (tmp_path / name / "settings.yaml").is_file(), got.output
+        assert "Done" not in strip_escapes(got.output)
+        assert got.output.rstrip("\n").splitlines()[-1] == \
+            f"Setup stopped. Run {printer.key('cerebro init')} again to finish."
+
+
 @pytest.mark.untrusted
 def test_the_walk_writes_nothing_into_a_workspace_its_owner_has_not_trusted(tmp_path: Path, drawing: Script) -> None:
     root = scaffold.init(tmp_path / "wiki", timezone="UTC", environ={}).root
