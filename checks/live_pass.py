@@ -184,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
                                f"{[([h for h, _ in cut(run.result.text)] if run.result else []) for run in third.runs]}")
             for part in (passages(after) if after else []):
                 print(f"## {part.heading}\n{part.text}\n")
-            held = {f.id for f in workspace.extraction.facts()}
+            held = {f.id for f in workspace.extraction.facts(latest=False)}  # with the history its evidence shows
             for part in (passages(after) if after else []):
                 reasons += [f"after the edit, {part.heading}: [^{id}] is no fact the wiki holds"
                             for id in CITE.findall(unmarked(part.text)) if id not in held]
