@@ -80,13 +80,14 @@ def test_a_session_is_told_which_version_of_cerebro_answers_over_stdio_and_over_
     from test_mcp_unreadable import over_stdio
 
     from cerebro import __version__
+    from cerebro.mcp import serve_stdio
 
     workspace = workspace_at(tmp_path / "desk")
     token = workspace.make_token("desk").token
     hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
              "params": {"protocolVersion": "2025-06-18", "capabilities": {},
                         "clientInfo": {"name": "t", "version": "1"}}}
-    piped = over_stdio(monkeypatch, workspace, [], {"hello"})["hello"]
+    piped = over_stdio(monkeypatch, lambda: serve_stdio(workspace), [], {"hello"})["hello"]
     with serving(workspace) as client:
         served = _messages(client.post("/mcp", json=hello, headers=HEADERS | {"Authorization": f"Bearer {token}"}))[-1]
     assert piped["result"]["serverInfo"]["version"] == served["result"]["serverInfo"]["version"] == __version__

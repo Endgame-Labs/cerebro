@@ -21,7 +21,7 @@ from cerebro.cli import main
 from cerebro.connector import Record
 from cerebro.fakes import FakeExtraction, FakeSecrets
 from cerebro.private import tighten
-from cerebro.runner import run_forever
+from cerebro.runner import held_open, let_go, run_forever
 from cerebro.store import DEFAULT_PATH, RELEASE, SchemaError, SQLiteStore, release
 from cerebro.trust import trust
 from cerebro.upgrade import UpgradeError
@@ -31,13 +31,28 @@ def _opens(root: Path) -> Cerebro:
     return Cerebro(root, extraction=FakeExtraction(), secrets=FakeSecrets())
 
 
-def test_an_upgrade_refuses_while_serve_holds_the_workspace_or_a_later_cerebro_upgraded_it(tmp_path: Path) -> None:
+def test_an_upgrade_refuses_while_serve_or_an_mcp_session_holds_the_workspace_or_a_later_cerebro_upgraded_it(
+        tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
-    stops = iter([False, True])
-    with _opens(root) as workspace:  # one turn of serve's loop, which holds its lease from its first pass
-        run_forever(workspace, interval=0, stop=lambda: next(stops), sleep=lambda _: None)
-    with pytest.raises(UpgradeError, match="a cerebro process, such as serve, is running on this workspace"):
-        upgrade.upgrade(root)
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
+    stops, refused = iter([False, False, True]), []
+
+    def waiting(_: float) -> None:  # while serve waits between passes
+        with pytest.raises(UpgradeError, match=RUNNING):
+            upgrade.upgrade(root)
+        refused.append(True)
+
+    with _opens(root) as workspace:
+        run_forever(workspace, interval=0, stop=lambda: next(stops), sleep=waiting)
+        let_go(workspace)  # as serve's clean stop does
+    assert refused
+    upgrade.upgrade(root)
+    with _opens(root) as workspace, held_open(workspace):  # as cerebro mcp holds it while a client is connected
+        for run in (upgrade.upgrade, upgrade.undo):
+            with pytest.raises(UpgradeError, match=RUNNING):
+                run(root)
+    upgrade.undo(root)
     other = scaffold.init(tmp_path / "other", environ={}).root
     with SQLiteStore(other / DEFAULT_PATH) as store:
         store.set_state(RELEASE, "99.0.0")
@@ -82,6 +97,7 @@ FIXTURES = Path(__file__).parent / "data" / "upgrade"  # made by checks/make_upg
 DUMPS = {"cerebro.sql": DEFAULT_PATH, "factoid-store.sql": ".cerebro/factoid/store.db",
          "factoid-index.sql": ".cerebro/factoid/index.db"}
 EDITED = "agents/calls/curator.md"
+RUNNING = "a cerebro process, such as serve, is running on this workspace"
 UPGRADE_DUE = "this workspace is from an older Cerebro: cerebro upgrade brings its agent files forward, and backs it up first"
 
 
@@ -133,13 +149,15 @@ def test_a_workspace_the_newest_release_made_runs_on_this_one_with_no_upgrade_an
 def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(made: str, tmp_path: Path) -> None:
     root = tmp_path / "ws"
     _made_by(made, root)
+    tighten([root / ".cerebro"], root)  # as the fixture's first open would
     before, counts = _held(root), _counts(root)
     edited = (root / EDITED).read_bytes()
     upgrade.upgrade(root, dry_run=True)
     assert _held(root) == before and not (root / upgrade.BACKUPS).exists()
     lines = upgrade.upgrade(root)
+    assert tighten([root / ".cerebro"], root) == []
     _opens(root).close()
-    assert _counts(root) == counts and tighten([root / ".cerebro"], root) == []
+    assert _counts(root) == counts
     assert f"notices   settings.yaml, {EDITED}: cerebro status says what to change in each" in lines
     template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
     assert {path for path, text in template.items() if (root / path).read_text() != text} == {EDITED}
@@ -155,7 +173,7 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     shutil.rmtree(copies, ignore_errors=True)  # as a person does once their coding agent merged
     assert upgrade.upgrade(root) == [current]
     upgrade.undo(root)
-    assert _held(root) == before
+    assert _held(root) == before and tighten([root / ".cerebro"], root) == []
     with pytest.raises(UpgradeError, match="there is no upgrade to undo"):
         upgrade.undo(root)
 
@@ -293,6 +311,26 @@ def test_a_tell_that_lands_while_undo_takes_its_leases_makes_undo_refuse_and_cha
         assert store.record("told-in-the-undo") is not None
 
 
+def test_nothing_opens_the_workspace_while_undo_runs_and_undo_still_ends_exact(tmp_path: Path,
+                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    before = _held(root)
+    upgrade.upgrade(root)
+    real, said = upgrade._factoid_back, []
+
+    def opened_meanwhile(*args: object) -> None:  # a command, and an MCP client's session, as Factoid's files go back
+        for command in (["status"], ["mcp"]):
+            said.append(CliRunner().invoke(main, [*command, "--workspace", str(root)], prog_name="cerebro"))
+        real(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(upgrade, "_factoid_back", opened_meanwhile)
+    upgrade.undo(root)
+    assert [(r.exit_code, r.output) for r in said] == [
+        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 2
+    assert _held(root) == before
+
+
 def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
@@ -329,6 +367,21 @@ def test_a_layout_step_runs_only_in_the_upgrade_and_undo_gives_the_old_build_its
     monkeypatch.setattr(store_module, "SCHEMA_VERSION", 5)  # the build before, which opens it as it was
     monkeypatch.setattr(store_module, "LAYOUT_STEPS", {})
     _opens(root).close()
+
+
+def test_an_upgrade_a_full_disk_stops_says_what_to_do_in_one_line(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+
+    def full(self: SQLiteStore, label: str) -> str:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(SQLiteStore, "backup", full)
+    said = CliRunner().invoke(main, ["upgrade", "--workspace", str(root)], prog_name="cerebro")
+    assert said.exit_code == 1 and said.output == ("Error: the upgrade stopped part way (No space left on device): free "
+                                                   "some disk or fix the folder's permissions, then run cerebro upgrade "
+                                                   "again\n")
 
 
 def test_undo_whose_copy_fails_partway_leaves_no_torn_file_and_says_to_run_it_again(
@@ -423,7 +476,7 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
         for path, sha in files.items():
             (root / path).write_text(history["texts"][sha])
     guide = root / "AGENTS.md"
-    guide.write_bytes(guide.read_bytes().replace(b"\n", b"\r\n") + b"\r\n\r\n")
+    guide.write_bytes(b"\xef\xbb\xbf" + guide.read_bytes().replace(b"\n", b"\r\n") + b"\r\n\r\n")
     changed = ("agents/calls/curator.md", "agents/digests/index.md", "agents/knowledge/article.md")  # by 0.1.10
     for path in changed:
         (root / path).write_text((root / path).read_text() + "Mine.\n")

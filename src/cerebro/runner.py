@@ -153,7 +153,7 @@ from .records import (
 )
 from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
-from .store import Store, own_key, update_state
+from .store import OPEN_WAIT, Store, StoreBusy, StoreUnwritable, own_key, update_state
 from .window import Span, inside, utc_text
 
 if TYPE_CHECKING:
@@ -384,6 +384,75 @@ def run_forever(workspace: Cerebro, *, interval: float, stop: Callable[[], bool]
                 break
             _lease(workspace, SERVING, token)  # type: ignore[arg-type]
     return passes
+
+
+READERS = "lease:#readers"  # each process that holds the workspace open to answer from it, such as cerebro mcp
+
+
+class Reader:
+    """This process among `READERS`, holding the workspace open to answer from it, as cerebro mcp and serve do, so
+    cerebro upgrade and its undo, on this machine or another that shares the store, refuse meanwhile: they would change
+    what it has open. `ready` is asked before each call it answers."""
+
+    def __init__(self, workspace: Cerebro):
+        self.workspace, self.token, self.until = workspace, uuid.uuid4().hex, ""
+
+    def hold(self, keep: bool = True, wait: float = OPEN_WAIT) -> None:
+        """Take or renew the lease for `LEASE` seconds, or with `keep` false let it go, waiting at most `wait` seconds
+        for another process's write. A store this user cannot write holds it for good: no upgrade runs on it."""
+        now, token = self.workspace.clock(), self.token
+        until = stamp(now + timedelta(seconds=LEASE))
+        try:
+            with self.workspace.store.brief_wait(wait):
+                update_state(self.workspace.store, READERS, lambda held: {
+                    key: value for key, value in (held or {}).items() if key != token and value["until"] > stamp(now)}
+                    | ({token: _held_by(self.workspace, token, now + timedelta(seconds=LEASE))} if keep else {}))
+            self.until = until if keep else ""
+        except StoreUnwritable:
+            self.until = "9999" if keep else ""
+
+    def ready(self) -> None:
+        """Make sure the lease holds before a call is answered: taken now, with a short wait, where it did not. Raises
+        `StoreBusy` while another process's write keeps it from being taken, so the call is refused, never answered
+        unheld, unless this process holds the workspace's upgrade lock."""
+        if self.until > stamp(self.workspace.clock()):
+            return
+        if getattr(self.workspace, "_upgrade_held", None) is None:
+            self.hold()
+            return
+        with contextlib.suppress(StoreBusy):  # no upgrade on this machine runs beside its hold on the upgrade lock: the
+            self.hold(wait=0)  # lease, for one on another machine sharing the store, is taken once the store is free
+
+
+@contextlib.contextmanager
+def held_open(workspace: Cerebro) -> Iterator[Reader]:
+    """Hold this process among `READERS` while the block runs, as `Reader` says: taken at once with a short wait, then
+    renewed every `RENEW` seconds. One that ends without letting go lapses after `LEASE` seconds, or at once once its
+    holder file is free, as a lease does."""
+    reader, done = Reader(workspace), threading.Event()
+
+    def keep() -> None:
+        while not done.wait(RENEW if reader.until else 1.0):  # one not taken yet is tried each second
+            try:
+                reader.hold()
+            except StoreBusy:
+                pass
+            except Exception:
+                logging.getLogger(__name__).error("renewing a reader's lease failed", exc_info=workspace.safe_error())
+
+    with contextlib.suppress(StoreBusy):  # the first call takes it, or is refused
+        reader.ready()
+    keeper = threading.Thread(target=keep, name="cerebro-held-open", daemon=True)
+    keeper.start()
+    workspace.reader = reader
+    try:
+        yield reader
+    finally:
+        workspace.reader = None
+        done.set()
+        keeper.join()
+        with contextlib.suppress(StoreBusy):
+            reader.hold(keep=False)
 
 
 # -- what is due, and what waits ---------------------------------------------------------------------------------------------------

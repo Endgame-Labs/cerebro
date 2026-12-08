@@ -415,6 +415,12 @@ class DatabaseConnector(Connector):
     lists_nothing = "a database source lists no records: an agent reads it with a sql evidence line"
 
     @classmethod
+    def login_secrets(cls, login: str) -> list[str]:
+        from .postgres import _passwords_in  # it imports this module
+
+        return _passwords_in(login)
+
+    @classmethod
     def build(cls, source: SourceFile, root: Path, app: Any) -> DatabaseConnector:
         """Every value it gives masked, and never one that names the workspace's own files. A source with an auth line
         is handed its login, which a SQLite file refuses and a Postgres database reads, and once it is read each

@@ -32,9 +32,9 @@ from typing import Any
 from .clock import system_clock
 from .errors import CerebroError
 from .facts import STATE as FACTOID
-from .private import make_file, make_folder, write_file
+from .private import UPGRADE_LOCK, held_from_upgrade, make_file, make_folder, owner_only, write_file
 from .project import load, read_settings
-from .runner import LEASE, SERVING, _gone, _held_by, _Reader
+from .runner import LEASE, READERS, SERVING, _gone, _held_by, _Reader
 from .scaffold import TEMPLATES, _bundled_files, _rewrite, templates
 from .store import RELEASE, Store, behind_line, open_store, release
 
@@ -81,9 +81,9 @@ def fingerprint(path: Path) -> str | None:
 
 
 def _even(text: str) -> str:
-    """The fingerprint a template file is told by, its line endings and trailing blanks evened out, so an untouched
-    file an editor saved again is never taken as one a person changed."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    """The fingerprint a template file is told by, its byte order mark, line endings and trailing blanks evened out,
+    so an untouched file an editor saved again is never taken as one a person changed."""
+    lines = text.removeprefix("\ufeff").replace("\r\n", "\n").split("\n")
     return hashlib.sha256("\n".join(line.rstrip() for line in lines).rstrip().encode("utf-8")).hexdigest()
 
 
@@ -101,6 +101,9 @@ def _refuse_held(root: Path, store: Store) -> None:
         held = store.state(key)
         if held and datetime.fromisoformat(held["until"]) > now and not _gone(SimpleNamespace(root=root), held):
             raise UpgradeError(RUNNING)
+    for held in (store.state(READERS) or {}).values():  # a process that holds it open, such as cerebro mcp
+        if datetime.fromisoformat(held["until"]) > now and not _gone(SimpleNamespace(root=root), held):
+            raise UpgradeError(RUNNING)
 
 
 @contextmanager
@@ -109,7 +112,7 @@ def _alone(root: Path) -> Iterator[None]:
     covers yet, to its end. Refused while another holds it. Where the system has no such lock, the leases alone hold
     the workspace."""
     make_folder(root / ".cerebro")
-    fd = os.open(root / ".cerebro" / "upgrade.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(root / UPGRADE_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             import fcntl
@@ -287,8 +290,9 @@ def _factoid_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
     that fails leaves every file as it was."""
     staged: list[Path] = []
     try:
-        for name in manifest["factoid"]:
-            staged.append(_staged(folder / "factoid" / name, root / FACTOID / name))
+        with owner_only():  # as Factoid made them, the owner's alone
+            for name in manifest["factoid"]:
+                staged.append(_staged(folder / "factoid" / name, root / FACTOID / name))
     except BaseException:
         for partial in staged:
             partial.unlink(missing_ok=True)
@@ -321,6 +325,20 @@ def _waiting(root: Path) -> list[str]:
 def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = datetime.now) -> list[str]:
     """Upgrade the workspace at `root`, or with `dry_run` say what that would do, file by file, and change nothing. An
     upgrade a kill stopped part way is finished from its own backup. Gives the lines it says."""
+    try:
+        return _upgraded(root, dry_run, now)
+    except (OSError, sqlite3.Error) as error:
+        raise _stopped("dry run" if dry_run else "upgrade", "cerebro upgrade" + " --dry-run" * dry_run, error) from None
+
+
+def _stopped(what: str, command: str, error: OSError | sqlite3.Error) -> UpgradeError:
+    """What a full disk, or a folder Cerebro may not write, that stopped an upgrade, its undo or its dry run says.
+    What an upgrade changed by then, the next one finishes from its backup."""
+    return UpgradeError(f"the {what} stopped part way ({getattr(error, 'strerror', None) or error}): free some disk or "
+                        f"fix the folder's permissions, then run {command} again")
+
+
+def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[str]:
     store, alone = open_store(root, read_settings(root)), ExitStack()
     said: list[str] = []
 
@@ -355,7 +373,14 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
         return folder, plan, _backup(root, folder, store, plan, manifest)
 
     try:
-        alone.enter_context(_alone(root))
+        if not dry_run:
+            alone.enter_context(_alone(root))
+        else:  # it changes nothing, so it runs on a folder Cerebro may not write, but not beside an upgrade
+            try:
+                if (held := held_from_upgrade(root)) is not None:
+                    os.close(held)
+            except BlockingIOError as error:
+                raise UpgradeError(str(error)) from None
         _refuse_held(root, store)
         resumed = (last := _latest(root)) is not None and not _manifest(last).get("done", True)
         if (held := backed_up()) is None:
@@ -372,7 +397,8 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
             for change in plan.files:
                 _write(root / change.path, change.text)
             for path, text in plan.copies.items():
-                _write(root / path, text)
+                make_folder((root / path).parent)
+                write_file(root / path, text)
             store.set_state(RELEASE, _ours())
             _kept(folder, {**manifest, "done": True})
         finally:
@@ -430,8 +456,11 @@ def undo(root: Path) -> list[str]:
     """Put the workspace at `root` back as its latest upgrade found it, from that upgrade's backup, and remove the
     backup and the copies it left to merge. Refused, with nothing changed, while another upgrade or undo runs, a file
     the upgrade wrote has changed since, or something came into the store since, which undo would lose."""
-    with _alone(root):
-        return _undone(root)
+    try:
+        with _alone(root):
+            return _undone(root)
+    except (OSError, sqlite3.Error) as error:
+        raise _stopped("undo", "cerebro upgrade --undo", error) from None
 
 
 def _undone(root: Path) -> list[str]:
@@ -467,12 +496,8 @@ def _undone(root: Path) -> list[str]:
 
         try:
             store.restore(manifest["store"], unchanged_then_put_back)
-        except BaseException as error:
+        except BaseException:
             _give_back(root, store, token)
-            if isinstance(error, OSError | sqlite3.Error):
-                raise UpgradeError(f"the undo stopped part way ({getattr(error, 'strerror', None) or error}): free "
-                                   "some disk or fix the folder's permissions, then run cerebro upgrade --undo "
-                                   "again") from None
             raise
     finally:
         store.close()
