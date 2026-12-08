@@ -391,9 +391,10 @@ def _backup(root: Path, folder: Path, store: Store, plan: Plan, manifest: dict[s
         for stopped in (root / BACKUPS).glob("*/"):  # a kill stopped its backup before the upgrade changed anything
             if not (stopped / "manifest.json").is_file():
                 shutil.rmtree(stopped)
-        make_folder(folder)
         cursor = store.cursor()  # before the backup, so a write that lands while it copies shows to undo
-        manifest = {"from": plan.since, "to": _ours(), "done": False, "store": store.backup(folder.name),
+        reference = store.backup(folder.name)  # first, so a store that cannot back itself up leaves no folder
+        make_folder(folder)
+        manifest = {"from": plan.since, "to": _ours(), "done": False, "store": reference,
                     "factoid": [], "files": {}, "cursor": cursor}
         for name in FACTOID_FILES:  # copied as files: no process writes them while no lease is held
             if (root / FACTOID / name).is_file():
