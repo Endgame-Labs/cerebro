@@ -143,7 +143,7 @@ OAUTH = {"server": "https://wiki.example/mcp", "token_endpoint": "https://wiki.e
 LOGINS = [
     pytest.param("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\n", "warehouse-dsn",
                  f"postgresql://reader:{KEY}@db.example:5432/team", [KEY], id="url"),
-    pytest.param("kind: gmail\n", "notes", f"you@example.com:{SPACED}", [KEY, SPACED], id="gmail"),
+    pytest.param("kind: gmail\n", "notes", f"you@example.com:{KEY}", [KEY, SPACED], id="gmail"),
     pytest.param("kind: gong\n", "gong", f"AK0123456789:{KEY}", [KEY], id="gong"),
     pytest.param("kind: mcp\nurl: https://wiki.example/mcp\nauth: oauth\nbinding: contract\n"
                  "capabilities: [fetch_by_id]\n", "notes-login", json.dumps({**OAUTH, "access_token": KEY}), [KEY],
