@@ -18,7 +18,7 @@ from cerebro.store import SCHEMA_VERSION
 WRITER = Caller("things/writer", "agent")
 AT = "2026-11-19T09:00:00Z"
 # The protected names each layout version of the store indexes a field by. A change to them raises SCHEMA_VERSION,
-# with a step in store.LAYOUT_STEPS, and adds the new version's names here.
+# with its steps in SQLiteStore.migrate_layout, and adds the new version's names here.
 PROTECTED_AT = {5: ["aliases", "compiled_at", "id", "identity", "keys", "status", "title"]}
 
 

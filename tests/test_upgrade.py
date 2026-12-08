@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -172,12 +173,20 @@ def test_an_upgrade_a_kill_stopped_is_finished_or_undone_from_its_first_backup(t
         written.append(path)
         real(path, text)
 
+    def stopped(source: Path, target: Path) -> None:
+        raise KeyboardInterrupt  # as a kill part way through the backup, before anything changed
+
+    copy = upgrade._copy
+    monkeypatch.setattr(upgrade, "_copy", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        upgrade.upgrade(root, now=lambda: datetime(2026, 1, 1))
+    monkeypatch.setattr(upgrade, "_copy", copy)
     monkeypatch.setattr(upgrade, "_rewrite", killed)
     with pytest.raises(KeyboardInterrupt):
         upgrade.upgrade(root)
     monkeypatch.setattr(upgrade, "_rewrite", real)
     upgrade.undo(root)
-    assert _held(root) == before
+    assert _held(root) == before and not any((root / upgrade.BACKUPS).iterdir())
     with pytest.raises(KeyboardInterrupt):
         monkeypatch.setattr(upgrade, "_rewrite", killed)
         written.clear()
@@ -186,6 +195,26 @@ def test_an_upgrade_a_kill_stopped_is_finished_or_undone_from_its_first_backup(t
     assert upgrade.upgrade(root, dry_run=True)[0].startswith("stopped   the upgrade backed up in .cerebro/backups/")
     upgrade.upgrade(root)
     assert len(list((root / upgrade.BACKUPS).iterdir())) == 1
+    upgrade.undo(root)
+    assert _held(root) == before
+
+
+def test_a_second_upgrade_beside_a_running_one_refuses_and_undo_of_the_first_gives_back_the_first_state(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    before, real, beside = _held(root), upgrade._rewrite, []
+
+    def writing(path: Path, text: str) -> None:
+        if not beside:
+            with pytest.raises(UpgradeError, match="a cerebro process, such as serve, is running on this workspace"):
+                upgrade.upgrade(root)
+            beside.append(True)
+        real(path, text)
+
+    monkeypatch.setattr(upgrade, "_rewrite", writing)
+    upgrade.upgrade(root)
+    assert beside and len(list((root / upgrade.BACKUPS).iterdir())) == 1
     upgrade.undo(root)
     assert _held(root) == before
 

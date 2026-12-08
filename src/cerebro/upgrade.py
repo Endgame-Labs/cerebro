@@ -18,9 +18,10 @@ import difflib
 import hashlib
 import json
 import shutil
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,7 +31,7 @@ from .errors import CerebroError
 from .facts import STATE as FACTOID
 from .private import make_file, make_folder, write_file
 from .project import load, read_settings
-from .runner import SERVING, _gone, _Reader
+from .runner import LEASE, SERVING, _gone, _held_by, _Reader
 from .scaffold import TEMPLATES, _bundled_files, _rewrite, templates
 from .store import RELEASE, Store, behind_line, open_store, release
 
@@ -82,17 +83,40 @@ def _even(text: str) -> str:
     return hashlib.sha256("\n".join(line.rstrip() for line in lines).rstrip().encode("utf-8")).hexdigest()
 
 
-def _refuse_running(root: Path, store: Store) -> None:
-    """Refuse while a process uses the workspace: serve, which holds its lease from its start, or a pass, which holds
-    the lease of the sources or of an agent it runs, on this machine or another that shares the store."""
+def _leases(root: Path) -> list[str]:
+    """The keys of the leases a process using the workspace holds: serve's from its start, and a pass's on the sources
+    and on each agent it runs, on this machine or another that shares the store."""
+    agents = [p.relative_to(root / "agents").with_suffix("").as_posix() for p in (root / "agents").rglob("*.md")]
+    return [f"lease:{id}" for id in [SERVING.id, _Reader().id, *agents]]
+
+
+def _refuse_held(root: Path, store: Store) -> None:
+    """Refuse while another process holds a lease on the workspace."""
     now = system_clock()
-    ids = [SERVING.id, _Reader().id] + [p.relative_to(root / "agents").with_suffix("").as_posix()
-                                         for p in (root / "agents").rglob("*.md")]
-    for id in ids:
-        held = store.state(f"lease:{id}")
+    for key in _leases(root):
+        held = store.state(key)
         if held and datetime.fromisoformat(held["until"]) > now and not _gone(SimpleNamespace(root=root), held):
             raise UpgradeError("a cerebro process, such as serve, is running on this workspace: stop it, then try "
                                "again")
+
+
+def _take(root: Path, store: Store, check: Callable[[], None] = lambda: None) -> str:
+    """In one write: refuse while another process holds a lease on the workspace, or `check` refuses, and take every
+    lease, so no serve, pass or other upgrade starts on it until `_give_back`. Gives the token they are held by."""
+    token, until = uuid.uuid4().hex, system_clock() + timedelta(seconds=LEASE)
+    with store.exclusive():
+        _refuse_held(root, store)
+        check()
+        for key in _leases(root):
+            store.set_state(key, _held_by(SimpleNamespace(root=root), token, until))
+    return token
+
+
+def _give_back(root: Path, store: Store, token: str) -> None:
+    with store.exclusive():
+        for key in _leases(root):
+            if (store.state(key) or {}).get("by") == token:
+                store.set_state(key, None)
 
 
 def _ours() -> str:
@@ -239,8 +263,11 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
     """Upgrade the workspace at `root`, or with `dry_run` say what that would do, file by file, and change nothing. An
     upgrade a kill stopped part way is finished from its own backup. Gives the lines it says."""
     store = open_store(root, read_settings(root))
-    try:
-        _refuse_running(root, store)
+    said: list[str] = []
+
+    def backed_up() -> tuple[Path, Plan, dict[str, Any]] | None:
+        """The backup, plan and manifest of the upgrade: None, with what to say in `said`, for one that changes
+        nothing."""
         if (line := behind_line(store, _ours())) and not store.migrate_layout(dry_run=True):
             raise UpgradeError(line)
         folder = _latest(root)
@@ -248,28 +275,47 @@ def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = 
         if manifest.get("done", True):
             folder, manifest = None, {}
         elif dry_run:
-            return [(f"stopped   the upgrade backed up in {folder.relative_to(root)}/ stopped part way: cerebro "
-                     "upgrade finishes it, and cerebro upgrade --undo puts it back")]
+            said.append(f"stopped   the upgrade backed up in {folder.relative_to(root)}/ stopped part way: cerebro "
+                        "upgrade finishes it, and cerebro upgrade --undo puts it back")
+            return None
         else:
             _put_back(root, folder, manifest, "finished")
         plan = _planned(root, store)
         if not (plan.layout or plan.files or plan.copies or plan.record):
             waiting = _waiting(root)
-            return [f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade",
-                    *([f"merge     still to merge: {', '.join(waiting)}. Once merged, delete {UPGRADE}/{_ours()}/"]
-                      if waiting else [])]
+            said.append(f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade")
+            said.extend([f"merge     still to merge: {', '.join(waiting)}. Once merged, delete {UPGRADE}/{_ours()}/"]
+                        if waiting else [])
+            return None
         folder = folder or root / BACKUPS / f"{plan.since}-{now():%Y%m%d-%H%M%S}"
         if dry_run:
-            return [f"backup    {folder.relative_to(root)}/", *_detail(plan, _notices(root, plan)),
-                    "dry run   nothing was changed: run cerebro upgrade to make these changes"]
-        manifest = _backup(root, folder, store, plan, manifest)
-        store.migrate_layout()
-        for change in plan.files:
-            _write(root / change.path, change.text)
-        for path, text in plan.copies.items():
-            _write(root / path, text)
-        store.set_state(RELEASE, _ours())
-        _kept(folder, {**manifest, "done": True, "cursor": store.cursor()})
+            said.extend([f"backup    {folder.relative_to(root)}/", *_detail(plan, _notices(root, plan)),
+                         "dry run   nothing was changed: run cerebro upgrade to make these changes"])
+            return None
+        return folder, plan, _backup(root, folder, store, plan, manifest)
+
+    try:
+        _refuse_held(root, store)
+        resumed = (last := _latest(root)) is not None and not _manifest(last).get("done", True)
+        if (held := backed_up()) is None:
+            return said
+        folder, plan, manifest = held
+        try:
+            token = _take(root, store)  # a backup is never made under a write, which SQLite's backup would wait on
+        except UpgradeError:
+            if not resumed:
+                shutil.rmtree(folder)  # another process began in the meantime, and this upgrade changed nothing
+            raise
+        try:
+            store.migrate_layout()
+            for change in plan.files:
+                _write(root / change.path, change.text)
+            for path, text in plan.copies.items():
+                _write(root / path, text)
+            store.set_state(RELEASE, _ours())
+            _kept(folder, {**manifest, "done": True})
+        finally:
+            _give_back(root, store, token)
     finally:
         store.close()
     return [f"backup    {folder.relative_to(root)}/", *_summary(plan, _notices(root, plan)),
@@ -280,6 +326,9 @@ def _backup(root: Path, folder: Path, store: Store, plan: Plan, manifest: dict[s
     """Back up what the upgrade changes, before any of it changes, and give the manifest, kept as not done. An
     upgrade finished from its own backup keeps that backup, and adds only the files it did not hold."""
     if not manifest:
+        for stopped in (root / BACKUPS).glob("*/"):  # a kill stopped its backup before the upgrade changed anything
+            if not (stopped / "manifest.json").is_file():
+                shutil.rmtree(stopped)
         make_folder(folder)
         manifest = {"from": plan.since, "to": _ours(), "done": False, "store": store.backup(folder.name),
                     "factoid": [], "files": {}}
@@ -323,14 +372,24 @@ def undo(root: Path) -> list[str]:
         raise UpgradeError(f"there is no upgrade to undo: {BACKUPS}/ holds no backup")
     manifest = _manifest(folder)
     store = open_store(root, read_settings(root))
-    try:
-        _refuse_running(root, store)
-        if store.cursor() != manifest["cursor"]:
+
+    def unchanged() -> None:
+        """Refuse a store that holds what came in since the upgrade backed it up, but its leases and release, which
+        the upgrade wrote itself."""
+        if [(kind, key) for kind, key in store.changed_since(manifest["cursor"])[0]
+                if not (kind == "state" and (key.startswith("lease:") or key == RELEASE))]:
             raise UpgradeError("the store holds what came in since the upgrade, such as a pass's records or what "
                                f"someone told it, which undo would lose, so nothing was undone. The backup stays in "
                                f"{folder.relative_to(root)}/")
-        _put_back(root, folder, manifest, "undone")
-        store.restore(manifest["store"])
+
+    try:
+        token = _take(root, store, unchanged)
+        try:
+            _put_back(root, folder, manifest, "undone")
+        except BaseException:
+            _give_back(root, store, token)
+            raise
+        store.restore(manifest["store"])  # as the store was before the upgrade took its leases
     finally:
         store.close()
     for name in ("store.db", "index.db"):
