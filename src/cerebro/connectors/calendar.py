@@ -151,6 +151,11 @@ class CalendarConnector(Connector):
         return "calendar" if source.name == "calendar" else "calendar_" + re.sub(r"[-.]", "_", source.name)
 
     @classmethod
+    def login_secrets(cls, login: str) -> list[str]:
+        """The secret address as it is kept and as `build` asks it, over https."""
+        return [login, "https://" + login[len("webcal://"):] if login.startswith("webcal://") else login]
+
+    @classmethod
     def needs(cls, source: SourceFile, item: str) -> Need | None:
         return Need("address", item, "the calendar's secret address")
 

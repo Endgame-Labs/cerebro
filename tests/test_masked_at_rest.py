@@ -138,16 +138,23 @@ SPACED = " ".join(KEY[n:n + 4] for n in range(0, len(KEY), 4))  # as Google show
 OAUTH = {"server": "https://wiki.example/mcp", "token_endpoint": "https://wiki.example/token", "client_id": "cerebro"}
 
 
-# a login of each shape, kept before its source reads it: each part the source reads as secret, and never an address
-@pytest.mark.parametrize(("file", "name", "login"), [
-    ("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\n", "warehouse-dsn",
-     f"postgresql://reader:{KEY}@db.example:5432/team"),
-    ("kind: gmail\n", "notes", f"you@example.com:{SPACED}"),
-    ("kind: gong\n", "gong", f"AK0123456789:{KEY}"),
-    ("kind: mcp\nurl: https://wiki.example/mcp\nauth: oauth\nbinding: contract\ncapabilities: [fetch_by_id]\n",
-     "notes-login", json.dumps({**OAUTH, "access_token": KEY}))], ids=["url", "gmail", "gong", "oauth"])
+# a login of each shape, kept for the source sources/notes.yaml, and each part of it that source reads as secret,
+# never an address
+LOGINS = [
+    pytest.param("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\n", "warehouse-dsn",
+                 f"postgresql://reader:{KEY}@db.example:5432/team", [KEY], id="url"),
+    pytest.param("kind: gmail\n", "notes", f"you@example.com:{SPACED}", [KEY, SPACED], id="gmail"),
+    pytest.param("kind: gong\n", "gong", f"AK0123456789:{KEY}", [KEY], id="gong"),
+    pytest.param("kind: mcp\nurl: https://wiki.example/mcp\nauth: oauth\nbinding: contract\n"
+                 "capabilities: [fetch_by_id]\n", "notes-login", json.dumps({**OAUTH, "access_token": KEY}), [KEY],
+                 id="oauth"),
+    pytest.param("kind: calendar\n", "calendar_notes", f"webcal://calendar.example/ical/private-{KEY}/basic.ics",
+                 [f"https://calendar.example/ical/private-{KEY}/basic.ics"], id="calendar")]
+
+
+@pytest.mark.parametrize(("file", "name", "login", "secret"), LOGINS)
 def test_each_secret_part_of_a_login_never_read_is_masked_in_a_told_record(
-        tmp_path: Path, file: str, name: str, login: str) -> None:
+        tmp_path: Path, file: str, name: str, login: str, secret: list[str]) -> None:
     root = lay_out_workspace(tmp_path / "ws")
     (root / "sources").mkdir()
     (root / "sources" / "notes.yaml").write_text(file)
@@ -155,7 +162,7 @@ def test_each_secret_part_of_a_login_never_read_is_masked_in_a_told_record(
                  agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
         assert "notes" in workspace.connectors
         told = [workspace.tell(YOU, f"The mailbox you@example.com opens with {said} until Friday.", as_="fact")
-                for said in ([KEY, SPACED] if "gmail" in file else [KEY])]
+                for said in secret]
         bodies = {workspace.store.record(each.record).body for each in told}  # type: ignore[union-attr]
     assert bodies == {"The mailbox you@example.com opens with [secret] until Friday."}
 
