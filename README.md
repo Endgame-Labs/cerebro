@@ -58,7 +58,7 @@ Stop `cerebro serve` and any MCP client that runs Cerebro. Update Cerebro, upgra
 
 ```sh
 uv tool upgrade cerebro-core
-cerebro upgrade --dry-run --workspace ~/wikis/team-wiki    # each file it would change, and the release's change
+cerebro upgrade --dry-run --workspace ~/wikis/team-wiki    # each file it would change, and the release's diff for each file you changed
 cerebro upgrade --workspace ~/wikis/team-wiki              # back up under .cerebro/backups/, then change it
 cerebro upgrade --undo --workspace ~/wikis/team-wiki       # put the last upgrade back
 ```
