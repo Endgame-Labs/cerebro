@@ -17,6 +17,7 @@ the workspace holds. Two rules hold in all of them:
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import html
 import os
@@ -43,7 +44,7 @@ from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
 from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line, tls
 from .connectors import CONNECTORS
-from .connectors.mcp_oauth import LiveToken, is_login
+from .connectors.mcp_oauth import LiveToken, Login, SignInError, is_login
 from .connectors.mcp_source import McpSource
 from .connectors.mcp_source_client import Credentials, McpClient, reach
 from .curate import (
@@ -417,7 +418,8 @@ class Cerebro:
         own_id = self.settings.get("id")
         self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
         self.mask = environment_mask()
-        self.every = EveryValue(self.secrets) if self.secrets is not None else None  # this workspace's alone
+        self._logins: dict[str, Callable[[str], list[str]]] = {}  # each source's login name, and how its kind reads it
+        self.every = EveryValue(self.secrets, self._login_secrets) if self.secrets is not None else None
         try:
             self.ours: Ours = read_ours(self.root)
         except WorkspaceError as error:  # reads go on: `status`, a pass and a compile name the fault
@@ -432,6 +434,10 @@ class Cerebro:
         self._mcp: dict[str, McpClient] = {}
         self._mcp_lock = threading.Lock()
         sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
+        self._logins.update({name: CONNECTORS[s.kind].login_secrets for s in sources.files
+                             if s.kind in CONNECTORS and (name := login_name(s))})
+        if self.every is not None:
+            self.every.refresh()  # read again with each source's own parse
         self.connectors = self._masked_connectors(sources, connectors)
         self._own_run = agent_run is None
         self.agent_run = self._agent_run(agent_run)
@@ -614,6 +620,15 @@ class Cerebro:
             return self.mask
         every = self.every()
         return lambda text: self.mask(every(text))
+
+    def _login_secrets(self, name: str, value: str) -> list[str]:
+        """What of the value kept under `name` to mask, as the source that keeps it reads it, before it does: a
+        browser sign-in's tokens, else its kind's `login_secrets`, else the value whole."""
+        if is_login(value):
+            with contextlib.suppress(SignInError):
+                return [value, *Login.from_json(value, name).secrets()]
+        read = self._logins.get(name)
+        return read(value) if read is not None else [value]
 
     def mask_quoted(self, text: str) -> str:
         """A provider's reply that a failed model call quotes, masked of the values `mask_every` masks, whole and in
