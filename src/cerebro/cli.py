@@ -812,8 +812,10 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
     if drawn:  # set apart from the summaries above it
         click.echo("", err=True)
     if walk.left:  # what init wrote stays, and the walk is not done
-        from .output import accent_commands
+        from .output import Mark, accent_commands
 
+        for line in checks:
+            click.echo(f"{printer.mark(Mark.WARNING)} Check: {accent_commands(printer.key, line)}", err=True)
         click.echo(accent_commands(printer.key, "Setup stopped. Run cerebro init again to finish."), err=True)
     else:
         click.echo(printer.last_line(), err=True)

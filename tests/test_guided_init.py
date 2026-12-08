@@ -969,6 +969,11 @@ def test_escape_on_model_provider_keeps_the_new_workspace_and_says_setup_stopped
         assert "Done" not in strip_escapes(got.output)
         assert got.output.rstrip("\n").splitlines()[-1] == \
             f"Setup stopped. Run {printer.key('cerebro init')} again to finish."
+    root = scaffold.init(tmp_path / "again", timezone="UTC", environ={}).root
+    drawing.answers = ["", None]  # run again: no email, then Escape on Model provider
+    again = CliRunner().invoke(cli.main, ["init", str(root)])
+    assert strip_escapes(again.output).splitlines()[-2:] == ["! Check: profile.md has no name: fill it in",
+                                                             "Setup stopped. Run cerebro init again to finish."]
 
 
 @pytest.mark.untrusted

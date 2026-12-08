@@ -241,6 +241,28 @@ def test_what_each_curator_set_aside_is_kept_by_collection_and_reason_with_no_ad
         assert set_aside(workspace) == {"things": [(1, "cold pitch"), (1, "machine-sent invite")]}
 
 
+def test_a_curator_run_by_hand_in_the_first_run_replaces_what_it_set_aside(tmp_path: Path) -> None:
+    from cerebro.first_run import by_hand, set_aside
+
+    said = ["cold pitch", "older calls"]
+
+    class Says(Script):
+        def run(self, agent, evidence, tools, budget):  # type: ignore[no-untyped-def]
+            done = super().run(agent, evidence, tools, budget)
+            if agent.id == "things/curator":
+                done.transcript.append(left_out((said.pop(0), 1)))
+            return done
+
+    script = Says({"things/curator": [by_record("T1"), by_record("T2")], "parts/curator": []})
+    with open_it(lay_out_workspace(tmp_path), script) as workspace:
+        run(workspace, choose=None, say=lambda line: None)
+        assert set_aside(workspace) == {"things": [(1, "cold pitch")]}
+        agent = workspace.agent("things/curator")
+        with by_hand(workspace, agent) as count, workspace.hold(agent):
+            count(workspace.curate(agent).run)
+        assert set_aside(workspace) == {"things": [(1, "older calls")]}
+
+
 def test_status_shows_what_the_curators_set_aside_counts_aligned_reasons_wrapped_under_themselves_and_clean(
         capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     import os
