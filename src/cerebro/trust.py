@@ -23,6 +23,7 @@ variable.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -282,11 +283,21 @@ def trusted(root: Path) -> bool:
     name another store is not trusted, decided before anything is opened, so a store class a swapped workspace names
     is never imported."""
     real = Path(root).resolve()
-    store = store_of(real)
+    store = _pinned_store(real)
     pinned = _calls(real)
     ids = {entry["id"] for entry in _read(trusted_path()) if entry["path"] == str(real)
            and entry["store"] == store and entry.get("providers", "") == pinned}
     return bool(ids) and workspace_id(real) in ids
+
+
+def _pinned_store(root: Path) -> dict[str, Any]:
+    """The store as the trust record pins it: SQLite's file, or for another class a fingerprint of its block, so a
+    password in the block is never kept."""
+    store = store_of(root)
+    if store["class"] == "sqlite":
+        return store
+    block = json.dumps(store, sort_keys=True).encode()
+    return {"class": store["class"], "fingerprint": hashlib.sha256(block).hexdigest()}
 
 
 def _calls(root: Path) -> str:
@@ -360,7 +371,7 @@ def trust(root: Path) -> Path:
     pinned = _calls(real)
     with _held(path):
         kept = [entry for entry in _read(path) if entry["path"] != str(real)] + [
-            {"path": str(real), "id": str(id), "store": store_of(real), **({"providers": pinned} if pinned else {})}]
+            {"path": str(real), "id": str(id), "store": _pinned_store(real), **({"providers": pinned} if pinned else {})}]
         _write(path, kept)
     return real
 
@@ -369,8 +380,9 @@ def refusal(root: Path) -> str:
     """The one line an untrusted workspace is refused with, wherever it is loaded: one trusted before whose `providers:`
     block changed since is told so."""
     real = Path(root).resolve()
-    moved = any(entry["path"] == str(real) and entry["store"] == store_of(real) and entry.get("providers", "") !=
-                _calls(real) for entry in _read(trusted_path()))
+    store = _pinned_store(real)
+    moved = any(entry["path"] == str(real) and entry["store"] == store and entry.get("providers", "") != _calls(real)
+                for entry in _read(trusted_path()))
     said = ("is a workspace you trusted, but where its model calls go or what they carry has changed since" if moved
             else "is not a workspace you trust")
     return (f"{root} {said}, so cerebro runs nothing of it: cerebro status --workspace {shell_path(root)} lists what "

@@ -125,3 +125,21 @@ def test_the_trust_preview_masks_a_password_in_a_store_address(tmp_path: Path) -
                                         "  dsn: postgresql://ann:hun@ter2@db.example/cerebro\n")
     [line] = [line for line in trusting.allows(root) if line.startswith("store ")]
     assert "ter2" not in line and "postgresql://ann:[secret]@db.example/cerebro" in line, line
+
+
+def test_trusting_a_store_whose_block_holds_a_password_keeps_no_trace_of_it_and_a_changed_block_is_not_trusted(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "held_store_zz.py").write_text(
+        "from cerebro.fakes import MemoryStore\n\nclass Store(MemoryStore):\n    held = None\n\n"
+        "    @classmethod\n    def from_settings(cls, root, dsn):\n        cls.held = cls.held or cls()\n"
+        "        return cls.held\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    (root / "settings.yaml").write_text("store:\n  class: held_store_zz:Store\n"
+                                        "  dsn: postgresql://ann:hunter2@db.example/cerebro\n")
+    trusting.trust(root)
+    assert "hunter2" not in trusting.trusted_path().read_text()
+    assert trusting.trusted(root)
+    (root / "settings.yaml").write_text("store:\n  class: held_store_zz:Store\n"
+                                        "  dsn: postgresql://ann:hunter3@db.example/cerebro\n")
+    assert not trusting.trusted(root)
