@@ -197,8 +197,7 @@ def _retired(root: Path, taken: set[str]) -> list[Change]:
 def _said(plan: Plan, folder: Path) -> list[str]:
     lines = [f"backup    {folder}/"]
     if plan.guessed:
-        lines.append("from      the store records no release, so each file you changed is set beside the past "
-                     "release's text nearest to it, the older one on a tie")
+        lines.append("from      no release recorded: each file you changed is compared with its closest past template")
     lines += [f"store     {line}" for line in plan.layout]
     lines += [f"data      {line}" for _, line, _ in plan.data]
     lines += [change.line for change in plan.files] + plan.listed

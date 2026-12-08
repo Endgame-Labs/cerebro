@@ -598,8 +598,7 @@ def behind_line(store: Store, ours: str) -> str:
     """Why this Cerebro, of release `ours`, does not run on `store`, or "" when it does: its layout is older, or its
     data is a later Cerebro's."""
     if store.layout_steps():
-        return (f"the store ({type(store).__name__}) was made by an older Cerebro, and this one cannot run on it as "
-                "it is: run cerebro upgrade, which backs it up first")
+        return "this workspace was made by an older Cerebro: run cerebro upgrade, which backs it up first"
     held, mine = release(store.data_version()), release(ours)
     if held is not None and mine is not None and held > mine:
         return (f"the store holds the data of Cerebro {store.data_version()}, newer than this one, {ours}: install "
@@ -699,7 +698,7 @@ create table cerebro_version (version text not null);
 # Each layout version an older Cerebro made that this one brings forward, with the line `cerebro upgrade` says of
 # its step to the next version and the step's SQL. A store of a version with no step here is refused.
 LAYOUT_STEPS = {
-    5: ("add the table that records which Cerebro's data the store holds",
+    5: ("record this release in the store",
         "create table cerebro_version (version text not null)"),
 }
 

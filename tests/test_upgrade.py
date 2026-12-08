@@ -189,7 +189,7 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     said = upgrade.upgrade(root, dry_run=True)
     assert _held(root) == before and not (root / upgrade.BACKUPS).exists()
     lines = upgrade.upgrade(root)
-    assert lines[1:-2] == said[1:-1] and lines[1].startswith("from      the store records no release, so each file you changed")
+    assert lines[1:-2] == said[1:-1] and lines[1].startswith("from      no release recorded: each file you changed")
     _opens(root)
     assert _counts(root) == counts and load(root).notices == [] and tighten([root / ".cerebro"], root) == []
     template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
