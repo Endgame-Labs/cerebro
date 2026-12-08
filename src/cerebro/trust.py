@@ -253,7 +253,7 @@ def workspace_id(root: Path, make: bool = False) -> str | None:
     """The id of the workspace at `root`, kept in its store, never in a file a clone carries: made here when `make` is
     True and the store holds none, with the release of this Cerebro as the one whose data the store holds. None when
     the store holds none, and then no store is made."""
-    from .store import open_store, store_exists
+    from .store import RELEASE, open_store, store_exists
 
     root = Path(root).resolve()
     settings = _settings(root)
@@ -270,7 +270,7 @@ def workspace_id(root: Path, make: bool = False) -> str | None:
 
                     found = secrets.token_hex(16)
                     store.set_state(ID_KEY, found)
-                    store.record_version(__version__)
+                    store.set_state(RELEASE, __version__)
         return found if isinstance(found, str) else None
     finally:
         store.close()

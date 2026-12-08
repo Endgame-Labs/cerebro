@@ -1,11 +1,15 @@
-"""`cerebro upgrade`: bring a workspace an older Cerebro made forward to this one, after a backup that undoes it.
+"""`cerebro upgrade`: bring a workspace's template files forward to this release, after a backup that undoes it.
 
-An upgrade takes the store's own layout steps, then Cerebro's data steps, then rewrites the workspace's files, and
-records this Cerebro's release in the store. Before it changes anything it backs up, under
-`.cerebro/backups/<from>-<time>/`, the store through its `backup`, Factoid's store and index, each file it writes,
-and a manifest of each file's fingerprint before and after it and of the store's place in its history. An upgrade
-stopped part way is finished by the next from that same backup. `--undo` puts back the latest backup, but only while
-every file it wrote is as it left it and nothing came into the store since.
+An upgrade takes the store's own layout steps, if it has any, then replaces each template file the person never
+changed with this release's, and records this release in the store. A file they changed that the release changed too
+is left as it is, with the release's copies beside it for their coding agent to merge. What loading still says of a
+file, such as a key this release no longer reads, is listed for them to act on.
+
+Before it changes anything it backs up, under `.cerebro/backups/<from>-<time>/`, the store through its `backup`,
+Factoid's store and index, each file it writes, and a manifest of each file's fingerprint before and after it and
+of the store's place in its history. An upgrade stopped part way is finished by the next from that same backup.
+`--undo` puts back the latest backup, but only while every file it wrote is as it left it and nothing came into the
+store since.
 """
 
 from __future__ import annotations
@@ -13,33 +17,37 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-from .agent import retired_dropped
+from .clock import system_clock
 from .errors import CerebroError
 from .facts import STATE as FACTOID
 from .private import make_file, make_folder, write_file
-from .project import read_settings, retired_settings_dropped
-from .runner import _free
+from .project import load, read_settings
+from .runner import LEASE, SERVING, _gone, _held_by, _Reader
 from .scaffold import TEMPLATES, _bundled_files, _rewrite, templates
-from .store import Store, behind_line, open_store, release
+from .store import RELEASE, Store, behind_line, open_store, release
 
 __all__ = ["UpgradeError", "undo", "upgrade"]
 
 BACKUPS = Path(".cerebro") / "backups"
 UPGRADE = Path(".cerebro") / "upgrade"  # this release's copies of the files a person changed, to merge
-FACTOID_FILES = ("store.db", "index.db")  # Factoid's own data: its calls.db is a cache, and goes as it is
+FACTOID_FILES = ("store.db", "store.db-wal", "index.db", "index.db-wal")  # its calls.db is a cache, and goes as it is
 
-# Cerebro's data steps, each with the release that made it, the line an upgrade says of it, and the step, written
-# against the store's ordinary calls so it runs on any store. A store with no release recorded takes every one, so a
-# step leaves data already in its shape as it is.
-DATA_STEPS: list[tuple[str, str, Callable[[Store], None]]] = []
+
+RUNNING = "a cerebro process, such as serve, is running on this workspace: stop it, then try again"
+SAID = {"replaced": "unchanged by you", "added": "new in this release",
+        "removed": "gone from this release, and unchanged by you"}  # why each change was made
 
 
 class UpgradeError(CerebroError, ValueError):
@@ -48,25 +56,24 @@ class UpgradeError(CerebroError, ValueError):
 
 @dataclass
 class Change:
-    """One file of the workspace an upgrade writes: its text, or None to remove it, and the line it says."""
+    """One file of the workspace an upgrade writes: its text, or None to remove it, and how it is said."""
 
     path: str
     text: str | None
-    line: str
+    how: str  # replaced, added or removed
 
 
 @dataclass
 class Plan:
-    """What an upgrade does, each part with the lines it says."""
+    """What an upgrade does."""
 
-    since: str  # the release the workspace was made by, as the store records it or its files say
+    since: str  # the release the store records, or older
     layout: list[str] = field(default_factory=list)
-    data: list[tuple[str, str, Callable[[Store], None]]] = field(default_factory=list)
     files: list[Change] = field(default_factory=list)
     copies: dict[str, str] = field(default_factory=dict)  # by path, this release's copies for a merge: never undone
-    listed: list[str] = field(default_factory=list)  # what is left for the person, said and not done
+    merge: list[str] = field(default_factory=list)  # the files a person changed that this release changed too
+    detail: list[str] = field(default_factory=list)  # a dry run's lines for each of those, with the release's diff
     record: bool = False
-    guessed: bool = False  # whether the store records no release, so each changed file has the nearest past base
 
 
 def fingerprint(path: Path) -> str | None:
@@ -80,10 +87,60 @@ def _even(text: str) -> str:
     return hashlib.sha256("\n".join(line.rstrip() for line in lines).rstrip().encode("utf-8")).hexdigest()
 
 
-def _refuse_running(root: Path) -> None:
-    """Refuse while another process holds the workspace, as serve does from its start and a pass while it runs."""
-    if any(not _free(lock) for lock in (root / ".cerebro" / "holders").glob("*.lock")):
-        raise UpgradeError("a cerebro process, such as serve, is running on this workspace: stop it, then try again")
+def _leases(root: Path) -> list[str]:
+    """The keys of the leases a process using the workspace holds: serve's from its start, and a pass's on the sources
+    and on each agent it runs, on this machine or another that shares the store."""
+    agents = [p.relative_to(root / "agents").with_suffix("").as_posix() for p in (root / "agents").rglob("*.md")]
+    return [f"lease:{id}" for id in [SERVING.id, _Reader().id, *agents]]
+
+
+def _refuse_held(root: Path, store: Store) -> None:
+    """Refuse while another process holds a lease on the workspace."""
+    now = system_clock()
+    for key in _leases(root):
+        held = store.state(key)
+        if held and datetime.fromisoformat(held["until"]) > now and not _gone(SimpleNamespace(root=root), held):
+            raise UpgradeError(RUNNING)
+
+
+@contextmanager
+def _alone(root: Path) -> Iterator[None]:
+    """Hold the lock one upgrade or undo on this machine holds from its start, before its backup, which no lease
+    covers yet, to its end. Refused while another holds it. Where the system has no such lock, the leases alone hold
+    the workspace."""
+    make_folder(root / ".cerebro")
+    fd = os.open(root / ".cerebro" / "upgrade.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:
+            pass
+        except OSError:
+            raise UpgradeError(RUNNING) from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def _take(root: Path, store: Store, check: Callable[[], None] = lambda: None) -> str:
+    """In one write: refuse while another process holds a lease on the workspace, or `check` refuses, and take every
+    lease, so no serve, pass or other upgrade starts on it until `_give_back`. Gives the token they are held by."""
+    token, until = uuid.uuid4().hex, system_clock() + timedelta(seconds=LEASE)
+    with store.exclusive():
+        _refuse_held(root, store)
+        check()
+        for key in _leases(root):
+            store.set_state(key, _held_by(SimpleNamespace(root=root), token, until))
+    return token
+
+
+def _give_back(root: Path, store: Store, token: str) -> None:
+    with store.exclusive():
+        for key in _leases(root):
+            if (store.state(key) or {}).get("by") == token:
+                store.set_state(key, None)
 
 
 def _ours() -> str:
@@ -93,12 +150,9 @@ def _ours() -> str:
 
 
 def _planned(root: Path, store: Store) -> Plan:
-    held = store.data_version()
-    plan = Plan(since=held or "older", layout=store.layout_steps())
+    held = store.state(RELEASE)
+    plan = Plan(since=held or "older", layout=store.migrate_layout(dry_run=True), record=held != _ours())
     _templates(root, held, plan)
-    plan.data = [step for step in DATA_STEPS if held is None or (release(step[0]) or ()) > (release(held) or ())]
-    plan.record = held != _ours()
-    plan.files += _retired(root, {change.path for change in plan.files})
     return plan
 
 
@@ -111,15 +165,14 @@ def _template_texts() -> dict[str, dict[str, str]]:
 
 
 def _templates(root: Path, held: str | None, plan: Plan) -> None:
-    """Add to `plan` the changes that bring each template file a person never changed to this release's, and the
-    lines and copies for each file a person changed that this release changed too. A changed file is set beside the
-    text it came from: the one the release the store records laid down, else the past text nearest to it, the older
-    on a tie, so a change this release made is listed rather than missed."""
+    """Add to `plan` the changes that bring each template file a person never changed to this release's, and each
+    file a person changed that this release changed too, with its copies. A changed file is set beside the text it
+    came from: the one the release the store records laid down, else the past text closest to it, the older on a
+    tie, so a change this release made is listed rather than missed."""
     history = json.loads((TEMPLATES / "history.json").read_text(encoding="utf-8"))
     texts, releases, new = history["texts"], history["releases"], _template_texts()
-    order = sorted(releases, key=lambda name: release(name) or ())
     past: dict[str, list[tuple[str, str]]] = {}  # each path's text in each release, the oldest first
-    for name in order:
+    for name in sorted(releases, key=lambda name: release(name) or ()):
         for files in releases[name].values():
             for path, sha in files.items():
                 past.setdefault(path, []).append((name, texts[sha]))
@@ -132,7 +185,6 @@ def _templates(root: Path, held: str | None, plan: Plan) -> None:
     have = {path: (root / path).read_text(encoding="utf-8") if (root / path).is_file() else None for path in known}
     used = [name for name in new if name == "base" or any(have[path] is not None and _even(have[path]) in known[path]
                                                          for path in new[name])]
-    plan.guessed = held is None
     for name in used:
         for path in sorted(set(new[name]) | {p for kept in releases.values() for p in kept.get(name, {})}):
             mine, after = have[path], new[name].get(path)
@@ -140,68 +192,60 @@ def _templates(root: Path, held: str | None, plan: Plan) -> None:
                 continue
             if mine is None or _even(mine) in known[path]:
                 if mine is not None or (after is not None and not past.get(path)):  # else a file the person removed
-                    said = "added, new in this release" if mine is None else \
-                        "removed, as this release has no such file" if after is None else "replaced with this release's"
-                    plan.files.append(Change(path, after, f"template  {path}: {said}, since you had not changed it"))
+                    how = "added" if mine is None else "removed" if after is None else "replaced"
+                    plan.files.append(Change(path, after, how))
                 continue
-            base, before = min(past.get(path, []), key=lambda kept: _apart(kept[1], mine), default=(None, None))
+            base, before = max(past.get(path, []), default=(None, None), key=lambda kept: difflib.SequenceMatcher(
+                None, kept[1].splitlines(), mine.splitlines(), autojunk=False).ratio())
             if after != before:
                 old = {p: texts[sha] for p, sha in releases[base].get(name, {}).items()} if base else {}
-                plan.listed += _edited(path, base or "none", before, after, old, new[name], plan.copies)
-    if plan.listed:
-        plan.listed.append("merge     your coding agent can merge each new copy into your file and keep your changes: "
-                           "AGENTS.md says how")
-
-
-def _apart(text: str, other: str) -> int:
-    """How many lines differ between two texts, their line endings and trailing blanks evened out."""
-    lines = [[line.rstrip() for line in t.replace("\r\n", "\n").rstrip().split("\n")] for t in (text, other)]
-    return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in
-               difflib.SequenceMatcher(None, *lines, autojunk=False).get_opcodes() if tag != "equal")
+                _edited(path, base or "none", before, after, old, new[name], plan)
 
 
 def _edited(path: str, since: str, before: str | None, after: str | None, old: dict[str, str], new: dict[str, str],
-            copies: dict[str, str]) -> list[str]:
-    """The lines for a file a person changed that this release changed too, and a copy of it as the release before
-    had it and as this one has it, with every file of its agent's folder, for the person's coding agent to merge."""
+            plan: Plan) -> None:
+    """Add to `plan` a file a person changed that this release changed too: a dry run's lines for it, and a copy of it
+    as the release before had it and as this one has it, with every file of its agent's folder."""
     folder = "/".join(path.split("/")[:2]) + "/" if path.startswith("agents/") else path
     into = UPGRADE / _ours()
     for side, files in (("base", old), ("new", new)):
-        copies.update({f"{into}/{side}/{each}": text for each, text in files.items()
-                       if each == path or each.startswith(folder)})
+        plan.copies.update({f"{into}/{side}/{each}": text for each, text in files.items()
+                            if each == path or each.startswith(folder)})
     diff = difflib.unified_diff((before or "").splitlines(), (after or "").splitlines(), f"{since}/{path}",
                                 f"{_ours()}/{path}", lineterm="")
     new_copy = f"{into}/new/{path}" if after is not None else "none: this release removed it"
     old_copy = f"{into}/base/{path}" if before is not None else "none: the release before had no such file"
     said = f"edited    {path}: you changed it, and so did this release, so it is left as you had it. The release's change:"
-    return [said, *(f"            {line}" for line in diff), f"          new copy  {new_copy}",
-            f"          old copy  {old_copy}"]
+    plan.merge.append(path)
+    plan.detail += [said, *(f"            {line}" for line in diff), f"          new copy  {new_copy}",
+                    f"          old copy  {old_copy}"]
 
 
-def _retired(root: Path, taken: set[str]) -> list[Change]:
-    """A change for each file, but those in `taken`, that still says a key this Cerebro no longer reads."""
-    files: list[tuple[str, Callable[[str], tuple[str, list[str]]]]] = [("settings.yaml", retired_settings_dropped)]
-    files += [(path.relative_to(root).as_posix(), retired_dropped) for path in sorted((root / "agents").rglob("*.md"))]
-    out = []
-    for rel, drop in files:
-        if rel in taken or not (root / rel).is_file():
-            continue
-        before = (root / rel).read_text(encoding="utf-8", newline="")
-        after, keys = drop(before)
-        if after != before:
-            out.append(Change(rel, after, f"keys      {rel}: deleted {', '.join(keys)}, which this Cerebro no longer "
-                                          "reads"))
-    return out
+def _notices(root: Path, plan: Plan) -> list[str]:
+    """What loading says of the workspace's files once the upgrade has written them, as `cerebro status` says it."""
+    written = tuple(f"{change.path}:" for change in plan.files)
+    return [line for line in load(root).notices if not line.startswith(written)]
 
 
-def _said(plan: Plan, folder: Path) -> list[str]:
-    lines = [f"backup    {folder}/"]
-    if plan.guessed:
-        lines.append("from      no release recorded: each file you changed is compared with its closest past template")
-    lines += [f"store     {line}" for line in plan.layout]
-    lines += [f"data      {line}" for _, line, _ in plan.data]
-    lines += [change.line for change in plan.files] + plan.listed
+def _summary(plan: Plan, notices: list[str]) -> list[str]:
+    """What an upgrade says it did, a line for each kind of change."""
+    lines = [f"store     {line}" for line in plan.layout]
+    for how, said in SAID.items():
+        if paths := [change.path for change in plan.files if change.how == how]:
+            lines.append(f"changed   {', '.join(paths)}: {how}, {said}")
+    if files := list(dict.fromkeys(line.split(":", 1)[0] for line in notices)):
+        lines.append(f"notices   {', '.join(files)}: cerebro status says what to change in each")
+    if plan.merge:
+        lines.append(f"merge     {', '.join(plan.merge)}: ask your coding agent to merge {UPGRADE}/{_ours()}/new/ "
+                     "into them, as AGENTS.md says")
     return lines
+
+
+def _detail(plan: Plan, notices: list[str]) -> list[str]:
+    """What a dry run says the upgrade would do, file by file."""
+    lines = [f"store     {line}" for line in plan.layout]
+    lines += [f"{change.how:10}{change.path}: {SAID[change.how]}" for change in plan.files]
+    return lines + plan.detail + [f"notice    {line}" for line in notices]
 
 
 def _latest(root: Path) -> Path | None:
@@ -215,89 +259,162 @@ def _manifest(folder: Path) -> dict[str, Any]:
 
 
 def _kept(folder: Path, manifest: dict[str, Any]) -> None:
-    write_file(folder / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+    """Write the manifest by a partial file renamed into place, so a kill leaves the one before or this one, whole."""
+    write_file(folder / "manifest.json.partial", json.dumps(manifest, indent=2) + "\n")
+    os.replace(folder / "manifest.json.partial", folder / "manifest.json")
 
 
-def _put_back(root: Path, folder: Path, manifest: dict[str, Any], what: str) -> None:
-    """Put each file the upgrade of `manifest` wrote back as the backup in `folder` holds it. Refused, with nothing
-    changed, while one is neither as the upgrade found it nor as it left it."""
+def _refuse_changed(root: Path, manifest: dict[str, Any], what: str) -> None:
+    """Refuse while a file the upgrade of `manifest` wrote is neither as the upgrade found it nor as it left it."""
     for rel, kept in manifest["files"].items():
         if fingerprint(root / rel) not in (kept["before"], kept["after"]):
             raise UpgradeError(f"{rel} changed since the upgrade, so nothing was {what}: put it back as the upgrade "
                                "left it, or move your copy aside, then try again")
+
+
+def _put_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
+    """Put each file the upgrade of `manifest` wrote back as the backup in `folder` holds it."""
     for rel, kept in manifest["files"].items():
         if kept["before"] is None:
             (root / rel).unlink(missing_ok=True)
         elif fingerprint(root / rel) != kept["before"]:
             make_folder((root / rel).parent)
-            shutil.copyfile(folder / "files" / rel, root / rel)
+            os.replace(_staged(folder / "files" / rel, root / rel), root / rel)
+
+
+def _factoid_back(root: Path, folder: Path, manifest: dict[str, Any]) -> None:
+    """Put Factoid's files back as the backup in `folder` holds them: each copied beside its place first, so a copy
+    that fails leaves every file as it was."""
+    staged: list[Path] = []
+    try:
+        for name in manifest["factoid"]:
+            staged.append(_staged(folder / "factoid" / name, root / FACTOID / name))
+    except BaseException:
+        for partial in staged:
+            partial.unlink(missing_ok=True)
+        raise
+    for name in ("store.db", "index.db"):
+        for extra in ("-wal", "-shm"):
+            (root / FACTOID / (name + extra)).unlink(missing_ok=True)
+    for name, partial in zip(manifest["factoid"], staged, strict=True):
+        os.replace(partial, root / FACTOID / name)
+
+
+def _staged(source: Path, target: Path) -> Path:
+    """A copy of `source` beside `target`, to rename into its place, or none when the copy fails."""
+    partial = target.with_name(f".{target.name}.partial")
+    try:
+        shutil.copyfile(source, partial)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    return partial
+
+
+def _waiting(root: Path) -> list[str]:
+    """The files the latest upgrade left to merge, while its copies are there."""
+    folder = _latest(root)
+    manifest = _manifest(folder) if folder is not None else {}
+    return list(manifest.get("merge", [])) if (root / UPGRADE / str(manifest.get("to"))).is_dir() else []
 
 
 def upgrade(root: Path, *, dry_run: bool = False, now: Callable[[], datetime] = datetime.now) -> list[str]:
-    """Upgrade the workspace at `root`, or with `dry_run` say what that would do and change nothing. An upgrade a
-    kill stopped part way is finished from its own backup. Gives the lines it says."""
-    _refuse_running(root)
-    store = open_store(root, read_settings(root))
-    try:
-        if (line := behind_line(store, _ours())) and not store.layout_steps():
+    """Upgrade the workspace at `root`, or with `dry_run` say what that would do, file by file, and change nothing. An
+    upgrade a kill stopped part way is finished from its own backup. Gives the lines it says."""
+    store, alone = open_store(root, read_settings(root)), ExitStack()
+    said: list[str] = []
+
+    def backed_up() -> tuple[Path, Plan, dict[str, Any]] | None:
+        """The backup, plan and manifest of the upgrade: None, with what to say in `said`, for one that changes
+        nothing."""
+        if (line := behind_line(store, _ours())) and not store.migrate_layout(dry_run=True):
             raise UpgradeError(line)
         folder = _latest(root)
         manifest = _manifest(folder) if folder is not None else {}
         if manifest.get("done", True):
             folder, manifest = None, {}
         elif dry_run:
-            return [(f"stopped   the upgrade backed up in {folder.relative_to(root)}/ stopped part way: cerebro "
-                     "upgrade finishes it, and cerebro upgrade --undo puts it back")]
+            said.append(f"stopped   the upgrade backed up in {folder.relative_to(root)}/ stopped part way: cerebro "
+                        "upgrade finishes it, and cerebro upgrade --undo puts it back")
+            return None
         else:
-            _put_back(root, folder, manifest, "finished")
+            _refuse_changed(root, manifest, "finished")
+            _put_back(root, folder, manifest)
         plan = _planned(root, store)
-        if not (plan.layout or plan.data or plan.files or plan.copies or plan.record):
-            return [f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade", *plan.listed]
-        if type(store).backup is Store.backup or type(store).restore is Store.restore:
-            raise UpgradeError(f"the store ({type(store).__name__}) has no backup and restore, so cerebro upgrade "
-                               "changes nothing: give its class both, as the Store contract asks")
+        if not (plan.layout or plan.files or plan.copies or plan.record):
+            waiting = _waiting(root)
+            said.append(f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade")
+            said.extend([f"merge     still to merge: {', '.join(waiting)}. Once merged, delete {UPGRADE}/{_ours()}/"]
+                        if waiting else [])
+            return None
         folder = folder or root / BACKUPS / f"{plan.since}-{now():%Y%m%d-%H%M%S}"
-        done = f"upgraded  from {plan.since} to {_ours()}" if release(plan.since) and plan.since != _ours() \
-            else f"upgraded  to {_ours()}"
-        lines = _said(plan, folder.relative_to(root))
         if dry_run:
-            return [*lines, "dry run   nothing was changed: run cerebro upgrade to make these changes"]
-        manifest = _backup(root, folder, store, plan, manifest)
-        store.migrate_layout()
-        for _, _, step in plan.data:
-            step(store)
-        for change in plan.files:
-            _write(root / change.path, change.text)
-        for path, text in plan.copies.items():
-            _write(root / path, text)
-        store.record_version(_ours())
-        _kept(folder, {**manifest, "done": True, "cursor": store.cursor()})
+            said.extend([f"backup    {folder.relative_to(root)}/", *_detail(plan, _notices(root, plan)),
+                         "dry run   nothing was changed: run cerebro upgrade to make these changes"])
+            return None
+        return folder, plan, _backup(root, folder, store, plan, manifest)
+
+    try:
+        alone.enter_context(_alone(root))
+        _refuse_held(root, store)
+        resumed = (last := _latest(root)) is not None and not _manifest(last).get("done", True)
+        if (held := backed_up()) is None:
+            return said
+        folder, plan, manifest = held
+        try:
+            token = _take(root, store)  # a backup is never made under a write, which SQLite's backup would wait on
+        except UpgradeError:
+            if not resumed:
+                shutil.rmtree(folder)  # another process began in the meantime, and this upgrade changed nothing
+            raise
+        try:
+            store.migrate_layout()
+            for change in plan.files:
+                _write(root / change.path, change.text)
+            for path, text in plan.copies.items():
+                _write(root / path, text)
+            store.set_state(RELEASE, _ours())
+            _kept(folder, {**manifest, "done": True})
+        finally:
+            _give_back(root, store, token)
     finally:
         store.close()
-    return [*lines, done, "undo      cerebro upgrade --undo puts it all back as it was"]
+        alone.close()
+    return [f"backup    {folder.relative_to(root)}/", *_summary(plan, _notices(root, plan)),
+            f"upgraded  to {_ours()}. cerebro upgrade --undo puts it back"]
 
 
 def _backup(root: Path, folder: Path, store: Store, plan: Plan, manifest: dict[str, Any]) -> dict[str, Any]:
     """Back up what the upgrade changes, before any of it changes, and give the manifest, kept as not done. An
     upgrade finished from its own backup keeps that backup, and adds only the files it did not hold."""
     if not manifest:
+        for stopped in (root / BACKUPS).glob("*/"):  # a kill stopped its backup before the upgrade changed anything
+            if not (stopped / "manifest.json").is_file():
+                shutil.rmtree(stopped)
         make_folder(folder)
-        store.backup(folder / "store")
-        for name in FACTOID_FILES:
+        cursor = store.cursor()  # before the backup, so a write that lands while it copies shows to undo
+        manifest = {"from": plan.since, "to": _ours(), "done": False, "store": store.backup(folder.name),
+                    "factoid": [], "files": {}, "cursor": cursor}
+        for name in FACTOID_FILES:  # copied as files: no process writes them while no lease is held
             if (root / FACTOID / name).is_file():
-                _copy_db(root / FACTOID / name, folder / "factoid" / name)
-        manifest = {"from": plan.since, "to": _ours(), "done": False, "cursor": store.cursor(),
-                    "factoid": [n for n in FACTOID_FILES if (root / FACTOID / n).is_file()], "files": {}}
+                _copy(root / FACTOID / name, folder / "factoid" / name)
+                manifest["factoid"].append(name)
+    manifest["merge"] = plan.merge
     for change in plan.files:
         if change.path not in manifest["files"] and (root / change.path).is_file():
-            make_folder((folder / "files" / change.path).parent)
-            make_file(folder / "files" / change.path)
-            shutil.copyfile(root / change.path, folder / "files" / change.path)
+            _copy(root / change.path, folder / "files" / change.path)
         after = None if change.text is None else hashlib.sha256(change.text.encode("utf-8")).hexdigest()
         manifest["files"][change.path] = {"before": manifest["files"].get(change.path, {}).get(
             "before", fingerprint(root / change.path)), "after": after}
     _kept(folder, manifest)
     return manifest
+
+
+def _copy(source: Path, target: Path) -> None:
+    """Copy a file into a backup, the owner's alone."""
+    make_folder(target.parent)
+    make_file(target)
+    shutil.copyfile(source, target)
 
 
 def _write(path: Path, text: str | None) -> None:
@@ -308,45 +425,63 @@ def _write(path: Path, text: str | None) -> None:
         _rewrite(path, text)
 
 
-def _copy_db(source: Path, target: Path) -> None:
-    """Copy a SQLite file by SQLite's backup, which is whole even while another process writes it."""
-    make_folder(target.parent)
-    make_file(target)
-    src, dst = sqlite3.connect(f"{source.resolve().as_uri()}?mode=ro", uri=True), sqlite3.connect(target)
-    try:
-        src.backup(dst)
-    finally:
-        src.close()
-        dst.close()
-
-
 def undo(root: Path) -> list[str]:
     """Put the workspace at `root` back as its latest upgrade found it, from that upgrade's backup, and remove the
-    backup and the copies it left to merge. Refused, with nothing changed, while a file the upgrade wrote has
-    changed since, or something came into the store since, which undo would lose."""
-    _refuse_running(root)
+    backup and the copies it left to merge. Refused, with nothing changed, while another upgrade or undo runs, a file
+    the upgrade wrote has changed since, or something came into the store since, which undo would lose."""
+    with _alone(root):
+        return _undone(root)
+
+
+def _undone(root: Path) -> list[str]:
     folder = _latest(root)
     if folder is None:
         raise UpgradeError(f"there is no upgrade to undo: {BACKUPS}/ holds no backup")
     manifest = _manifest(folder)
     store = open_store(root, read_settings(root))
-    try:
-        if store.cursor() != manifest["cursor"]:
+
+    def unchanged() -> None:
+        """Refuse a store that holds what came in since the upgrade backed it up, but its leases and release, which
+        the upgrade wrote itself."""
+        if [(kind, key) for kind, key in store.changed_since(manifest["cursor"])[0]
+                if not (kind == "state" and (key.startswith("lease:") or key == RELEASE))]:
             raise UpgradeError("the store holds what came in since the upgrade, such as a pass's records or what "
                                f"someone told it, which undo would lose, so nothing was undone. The backup stays in "
                                f"{folder.relative_to(root)}/")
-        _put_back(root, folder, manifest, "undone")
-        store.restore(folder / "store")
+
+    try:
+        _refuse_changed(root, manifest, "undone")
+        token = _take(root, store, unchanged)  # no pass starts from here on
+
+        def unchanged_then_put_back() -> None:
+            """Inside the restore's write, so nothing lands, and under the leases, so no pass reads: the check, then
+            Factoid's files and the workspace's, before the restore itself lets the leases go, as the backup holds
+            none."""
+            unchanged()
+            _factoid_back(root, folder, manifest)
+            _put_back(root, folder, manifest)
+
+        try:
+            store.restore(manifest["store"], unchanged_then_put_back)
+        except BaseException as error:
+            _give_back(root, store, token)
+            if isinstance(error, OSError | sqlite3.Error):
+                raise UpgradeError(f"the undo stopped part way ({getattr(error, 'strerror', None) or error}): free "
+                                   "some disk or fix the folder's permissions, then run cerebro upgrade --undo "
+                                   "again") from None
+            raise
     finally:
         store.close()
-    for name in FACTOID_FILES:
-        if name in manifest["factoid"]:
-            _copy_db(folder / "factoid" / name, root / FACTOID / name)
     shutil.rmtree(folder)
     shutil.rmtree(root / UPGRADE / manifest["to"], ignore_errors=True)
-    said = [(f"undone    the upgrade from {manifest['from']} to {manifest['to']}: the store, the facts and "
-             f"{len(manifest['files'])} files are as they were")]
-    if release(manifest["from"]) is not None and manifest["from"] != manifest["to"]:
+    since = f" from {manifest['from']}" if release(manifest["from"]) is not None else ""
+    files = len(manifest["files"])
+    said = [(f"undone    the upgrade{since} to {manifest['to']}: the store, the facts and {files} "
+             f"file{'s' * (files != 1)} are as they were")]
+    if not since:
+        said.append("next      this workspace needs the Cerebro that made it: install that release again, or run "
+                    "cerebro upgrade once more")
+    elif manifest["from"] != manifest["to"]:
         said.append(f"next      this workspace needs Cerebro {manifest['from']} again: install it, or run cerebro "
                     "upgrade once more")
     return said

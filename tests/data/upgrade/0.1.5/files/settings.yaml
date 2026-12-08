@@ -1,5 +1,5 @@
 # The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is.
-id: ws-3c1f48   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one folder
+id: ws-fa58d1   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one folder
 models:
   extraction: { provider: fireworks, model: glm-5p3-flash, effort: low }
   decision: { provider: typesafe, model: jev-1.13.0 }

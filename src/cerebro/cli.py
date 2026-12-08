@@ -1113,11 +1113,13 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
 @click.option("--undo", is_flag=True, help="Put the workspace back as the last upgrade found it, from its backup.")
 @_refusing
 def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
-    """Bring a workspace an older Cerebro made forward to this one, after installing a new release.
+    """Bring a workspace's agent files forward to this release, after installing it.
 
-    It backs up first, under .cerebro/backups/, then moves the store forward, rewrites keys this release no longer
-    reads, and replaces each template file you never changed. A template file you changed is left as it is and
-    listed, with the release's new copy beside it to merge. Stop serve first."""
+    It backs up first, under .cerebro/backups/, then replaces each template file you never changed. A template file
+    you changed that the release changed too is left as it is: the release's new copy goes under
+    .cerebro/upgrade/<release>/new/ for your coding agent to merge. It lists what loading your files still says, such
+    as a key this release no longer reads. Stop serve first. With --dry-run, it shows each file and the release's
+    change, and changes nothing."""
     from . import upgrade
 
     if dry_run and undo:
@@ -4223,10 +4225,8 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     left. A second signal ends the process by that signal, and the next start takes over the leases it held."""
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
-    from .runner import _holder
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback
 
-    _holder(workspace)  # held while serve runs, so cerebro upgrade waits for it to stop
     given, at = _where_served(workspace.settings, host, port)
     host = given or "127.0.0.1"
     live = workspace.may_serve(host)  # refuses another address than loopback with no live token, before any bind
