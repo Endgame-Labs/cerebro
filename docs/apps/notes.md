@@ -7,7 +7,7 @@ Give your agents a working memory. With the Notes app, each agent session leaves
 Get the `apps/notes` folder of your Cerebro version from GitHub into your workspace. From the workspace folder:
 
 ```sh
-v=$(cerebro version | cut -d' ' -f2)
+v=$(cerebro version | head -1 | cut -d' ' -f2)
 curl -fsSL "https://github.com/Endgame-Labs/cerebro/archive/refs/tags/v$v.tar.gz" \
   | tar -xz --strip-components=1 "cerebro-$v/apps/notes"
 ```
