@@ -29,7 +29,7 @@ URL = "https://api.github.com/repos/Endgame-Labs/cerebro/releases/latest"
 PAGE = "https://github.com/Endgame-Labs/cerebro/releases/latest"
 DAY = 24 * 60 * 60
 TIMEOUT = 2.0
-VERSION = re.compile(r"\d+(\.\d+)*")  # a release's version: dotted numbers alone
+VERSION = re.compile(r"[0-9]{1,6}(\.[0-9]{1,6}){1,3}")  # a release's version: N.N, N.N.N or N.N.N.N, in ASCII
 
 
 def off() -> bool:
@@ -54,11 +54,12 @@ def fetch() -> str:
 
 def known() -> dict[str, Any]:
     """What the last check kept: when one was `tried`, and when one `checked` and the `version` it found. A cache that
-    does not read, by hand or by a write cut short, is none."""
+    does not read, by hand, by a write cut short or by an older build that kept a version that is none, is none."""
     with contextlib.suppress(Exception):
         kept = json.loads(cache().read_text())
         times, version = (kept["tried"], kept.get("checked", 0)), kept.get("version", "")
-        if all(isinstance(t, int | float) and 0 <= t <= time.time() for t in times) and isinstance(version, str):
+        if all(isinstance(t, int | float) and 0 <= t <= time.time() for t in times) and isinstance(version, str) \
+                and (version == "" or VERSION.fullmatch(version)):
             return kept
     return {}
 
@@ -103,7 +104,7 @@ def notice() -> str:
 
 
 def _newer(found: Any, have: str) -> bool:
-    """Whether release `found` comes after `have`, each dotted numbers. A `dev` tree is never behind."""
+    """Whether release `found` comes after `have`, each a version. A `dev` tree is never behind."""
     if not all(isinstance(v, str) and VERSION.fullmatch(v) for v in (found, have)):
         return False
     return tuple(map(int, found.split("."))) > tuple(map(int, have.split(".")))

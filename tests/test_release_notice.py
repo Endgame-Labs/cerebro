@@ -90,10 +90,12 @@ def test_a_check_keeps_its_answer_within_its_cap_and_one_that_fails_or_hangs_say
 def test_a_cache_that_does_not_read_counts_as_none(checking: list[str]) -> None:
     latest.cache().parent.mkdir(parents=True, exist_ok=True)
     for text in ('{"tried": NaN, "checked": NaN, "version": "0.1.10"}', '{"tried": 1, "checked": 1e300, "version": "0.1.10"}',
-                 '{"tried": "nan", "version": "0.1.10"}', "[1]", "{"):
+                 '{"tried": "nan", "version": "0.1.10"}', "[1]", "{",
+                 '{"tried": 1, "checked": 1, "version": "0.1.10 see https://example.com"}',
+                 '{"tried": 1, "checked": 1, "version": "%s"}' % ("9" * 5000)):
         latest.cache().write_text(text)
         shown = CliRunner().invoke(main, ["version"])
-        assert shown.exit_code == 0 and "latest" not in shown.output and latest.stale(), text
+        assert shown.exit_code == 0 and "latest" not in shown.output and latest.stale() and not latest.notice(), text
 
 
 def test_the_variable_turns_the_check_and_the_notice_off(
@@ -109,9 +111,10 @@ def test_the_variable_turns_the_check_and_the_notice_off(
 
 def test_a_release_tag_that_is_no_version_is_never_kept_or_printed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(latest.OFF)  # the real fetch, on a stand-in for GitHub's reply
-    for tag in ("v0.2.0 see https://example.com/x", "v0.2.0\x1b]8;;https://example.com\x07here\x1b]8;;\x07"):
+    for tag in ("v0.2.0 see https://example.com/x", "v0.2.0\x1b]8;;https://example.com\x07here\x1b]8;;\x07",
+                "v\u0660.\u0662.\u0660", "v" + "9" * 5000):
         monkeypatch.setattr(httpx, "get", lambda *a, tag=tag, **k: httpx.Response(
             200, json={"tag_name": tag}, request=httpx.Request("GET", latest.URL)))
         latest.check()
         shown = CliRunner().invoke(main, ["version"]).output
-        assert "example.com" not in json.dumps(latest.known()) and "example.com" not in shown, tag
+        assert "version" not in latest.known() and "latest" not in shown, tag
