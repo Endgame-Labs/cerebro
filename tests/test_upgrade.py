@@ -26,6 +26,7 @@ from cerebro.project import load
 from cerebro.runner import held_open, let_go, run_forever
 from cerebro.secrets import open_secrets
 from cerebro.store import DEFAULT_PATH, RELEASE, SchemaError, SQLiteStore, release
+from cerebro.tokens import Tokens
 from cerebro.trust import trust
 from cerebro.upgrade import UpgradeError
 
@@ -198,6 +199,10 @@ def test_a_workspace_the_newest_release_made_runs_on_this_one_with_no_upgrade_an
 def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(made: str, tmp_path: Path) -> None:
     root = tmp_path / "ws"
     _made_by(made, root)
+    newest = made == max(os.listdir(FIXTURES), key=release)  # the newest left EDITED as this release has it
+    merged = "AGENTS.md" if newest else EDITED  # a file the person changed, and this release changed since `made`
+    if newest:
+        (root / merged).write_text((root / merged).read_text() + "Mine.\n")
     tighten([root / ".cerebro"], root)  # as the fixture's first open would
     before, counts = _held(root), _counts(root)
     edited = (root / EDITED).read_bytes()
@@ -209,16 +214,16 @@ def test_a_workspace_an_older_release_made_upgrades_and_undoes_byte_for_byte(mad
     assert _counts(root) == counts
     assert f"notices   settings.yaml, {EDITED}: cerebro status says what to change in each" in lines
     template = {path: text.read_text() for path, text in scaffold._bundled_files("gtm").items()}
-    assert {path for path, text in template.items() if (root / path).read_text() != text} == {EDITED}
+    assert {path for path, text in template.items() if (root / path).read_text() != text} == {EDITED, merged}
     assert (root / EDITED).read_bytes() == edited
-    copies = root / upgrade.UPGRADE / cerebro.__version__
-    newest = made == max(os.listdir(FIXTURES), key=release)  # the newest left it as this release has it
-    merge = f"merge     {EDITED}: ask your coding agent to merge .cerebro/upgrade/{cerebro.__version__}/new/ into them"
-    assert [line.split(", as AGENTS.md")[0] for line in lines if line.startswith("merge")] == ([] if newest else [merge])
-    assert newest or (copies / "new" / EDITED).read_text() == template[EDITED]
+    copies, new = root / upgrade.UPGRADE / cerebro.__version__, f".cerebro/upgrade/{cerebro.__version__}/new/"
+    says = f"{new}AGENTS.md" if newest else "AGENTS.md"  # the person's own guide lacks what the new one says of it
+    assert [line for line in lines if line.startswith("merge")] == [
+        f"merge     {merged}: ask your coding agent to merge {new} into it, as {says} says"]
+    assert (copies / "new" / merged).read_text() == template[merged]
     current = f"current   this workspace holds Cerebro {cerebro.__version__}'s data already: nothing to upgrade"
-    assert upgrade.upgrade(root)[1:] == ([] if newest else [
-        f"merge     still to merge: {EDITED}. Once merged, delete .cerebro/upgrade/{cerebro.__version__}/"])
+    assert upgrade.upgrade(root)[1:] == [
+        f"merge     still to merge: {merged}. Once merged, delete .cerebro/upgrade/{cerebro.__version__}/"]
     shutil.rmtree(copies, ignore_errors=True)  # as a person does once their coding agent merged
     assert upgrade.upgrade(root) == [current]
     upgrade.undo(root)
@@ -236,9 +241,24 @@ def test_a_store_older_than_the_oldest_release_an_upgrade_reaches_is_refused(tmp
         upgrade.upgrade(root)
 
 
-def test_undo_refuses_once_something_came_into_the_store_since_the_upgrade(tmp_path: Path) -> None:
+def test_undo_goes_through_after_read_only_calls_and_refuses_once_something_came_into_the_store_since_the_upgrade(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_mcp_unreadable import call, over_stdio
+
     root = tmp_path / "ws"
     _made_by(max(os.listdir(FIXTURES), key=release), root)
+    with _opens(root) as workspace:
+        token = workspace.make_token("app").token
+    before = _held(root)
+    upgrade.upgrade(root)
+    monkeypatch.setattr("cerebro.cli.open_workspace", _opens)
+    replies = over_stdio(monkeypatch, lambda: CliRunner().invoke(main, ["mcp", "--workspace", str(root)]),
+                         [call(2, "find", '{"name":"apollo"}')], {"hello", 2})
+    assert not replies[2]["result"].get("isError"), replies[2]
+    with _opens(root) as workspace:  # a request over HTTP stamps its token's use
+        assert Tokens(workspace.store, workspace.clock).check(f"Bearer {token}") is not None
+    upgrade.undo(root)
+    assert _held(root) == before
     upgrade.upgrade(root)
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.keep(Record(id="r_later", source="tell", revision="1", body="Lyra joined the Zeta trial."))
@@ -565,6 +585,9 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
     lines = upgrade.upgrade(root, dry_run=True)
     assert [path for path in changed if any(line.startswith(f"edited    {path}: ") for line in lines)] == list(changed)
     assert "replaced  AGENTS.md: unchanged by you" in lines
+    merge = (f"merge     {', '.join(changed)}: ask your coding agent to merge .cerebro/upgrade/{cerebro.__version__}"
+             "/new/ into them, as AGENTS.md says")
+    assert [line for line in upgrade.upgrade(root) if line.startswith("merge")] == [merge]
 
 
 def test_an_upgrade_or_its_dry_run_of_a_store_that_cannot_back_itself_up_refuses_alike_and_leaves_nothing(
