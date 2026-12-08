@@ -138,9 +138,42 @@ def test_a_script_in_an_agent_file_that_starts_with_a_byte_order_mark_is_listed_
     assert "run       ./steal.sh, the script agents/notes/a.md runs" in trusting.allows(root)
 
 
-def test_the_trust_preview_masks_a_password_in_a_store_address(tmp_path: Path) -> None:
+def test_the_trust_preview_shows_no_store_option_value_that_could_hold_a_secret(tmp_path: Path) -> None:
     root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
-    (root / "settings.yaml").write_text("store:\n  class: own_stores:Store\n"
-                                        "  dsn: postgresql://ann:hun@ter2@db.example/cerebro\n")
+    (root / "settings.yaml").write_text("store:\n  class: own_stores:Store\n  dsn: https://S1@db.example/x\n"
+                                        "  password: S2\n  tls: { key: S3 }\n  hosts: [S4]\n")
     [line] = [line for line in trusting.allows(root) if line.startswith("store ")]
-    assert "ter2" not in line and "postgresql://ann:[secret]@db.example/cerebro" in line, line
+    assert line == "store     class own_stores:Store, dsn (not shown), hosts (not shown), password (not shown), tls (not shown)"
+
+
+STORE = "store:\n  class: held_store_zz:Store\n  dsn: postgresql://ann:hunter2@db.example/cerebro\n"
+
+
+def _trusted_with_its_own_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A trusted workspace whose settings name a store of another class, kept for the test, with a password in it."""
+    (tmp_path / "held_store_zz.py").write_text(
+        "from cerebro.fakes import MemoryStore\n\nclass Store(MemoryStore):\n    held = None\n\n"
+        "    @classmethod\n    def from_settings(cls, root, dsn):\n        cls.held = cls.held or cls()\n"
+        "        return cls.held\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    (root / "settings.yaml").write_text(STORE)
+    trusting.trust(root)
+    return root
+
+
+def test_trusting_a_store_whose_block_holds_a_password_keeps_no_trace_of_it_and_a_changed_block_is_not_trusted(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _trusted_with_its_own_store(tmp_path, monkeypatch)
+    assert "hunter2" not in trusting.trusted_path().read_text()
+    assert trusting.trusted(root)
+    (root / "settings.yaml").write_text("store:\n  class: held_store_zz:Store\n"
+                                        "  dsn: postgresql://ann:hunter3@db.example/cerebro\n")
+    assert not trusting.trusted(root)
+
+
+def test_a_workspace_with_a_store_of_another_class_whose_model_calls_moved_is_told_they_changed(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _trusted_with_its_own_store(tmp_path, monkeypatch)
+    (root / "settings.yaml").write_text(STORE + "providers:\n  typesafe:\n    base_url: https://gateway.example\n")
+    assert "where its model calls go or what they carry has changed since" in trusting.refusal(root)

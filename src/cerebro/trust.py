@@ -23,6 +23,7 @@ variable.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -33,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import CerebroError
-from .secrets import MARK, secrets_dir
+from .secrets import secrets_dir
 from .shown import LINE_CAP, shell_path, shown, shown_path
 
 __all__ = [
@@ -59,7 +60,6 @@ FILE = "trusted.json"
 KINDS = "facts"
 CAP = 200  # characters of one value from a workspace's files in a listing
 ID_KEY = "workspace-id"  # the state key of the workspace's own id in its store
-PASSWORD = re.compile(r"(://[^/@\s:]*:).*@")  # the password of an address's user part, to its last @
 
 
 class TrustError(CerebroError):
@@ -157,7 +157,6 @@ def allows(root: Path) -> list[str]:
     """What trusting the workspace at `root` would allow, each a line: what would run, each source and where it points,
     and how many agent files would be read as instructions to a model. Read as text: nothing is imported or run."""
     from .agent import read_yaml
-    from .store import scrubbed
 
     root = Path(root)
     lines = [f"run       {item}" for item in code(root)]
@@ -171,12 +170,11 @@ def allows(root: Path) -> list[str]:
         lines.append(f"read      sources/{shown(path.name, CAP)}: kind {shown(data.get('kind', 'unknown'), 40)}, "
                      f"{_where(data)}")
     store = store_of(root)
-    rest = {k: v for k, v in store.items() if k != "class"}
     block = _settings(root).get("store")
     given = isinstance(block, dict) and bool(block.get("path"))
-    rest = scrubbed(rest, lambda text: PASSWORD.sub(rf"\g<1>{MARK}@", text))
+    options = ", ".join(f"{name} (not shown)" for name in sorted(store) if name != "class")  # any value can be a secret
     where = ((shown(store["path"], LINE_CAP) if given else shown_path(store["path"])) if store["class"] == "sqlite" else
-             shown(json.dumps(rest, sort_keys=True), CAP) if rest else "")
+             shown(options, CAP))
     lines.append(f"store     class {shown(store['class'], CAP)}" + (f", {where}" if where else ""))
     from .gateway import route_lines
 
@@ -282,11 +280,21 @@ def trusted(root: Path) -> bool:
     name another store is not trusted, decided before anything is opened, so a store class a swapped workspace names
     is never imported."""
     real = Path(root).resolve()
-    store = store_of(real)
+    store = _pinned_store(real)
     pinned = _calls(real)
     ids = {entry["id"] for entry in _read(trusted_path()) if entry["path"] == str(real)
            and entry["store"] == store and entry.get("providers", "") == pinned}
     return bool(ids) and workspace_id(real) in ids
+
+
+def _pinned_store(root: Path) -> dict[str, Any]:
+    """The store as the trust record pins it: SQLite's file, or for another class a fingerprint of its block, so a
+    password in the block is never kept."""
+    store = store_of(root)
+    if store["class"] == "sqlite":
+        return store
+    block = json.dumps(store, sort_keys=True).encode()
+    return {"class": store["class"], "fingerprint": hashlib.sha256(block).hexdigest()}
 
 
 def _calls(root: Path) -> str:
@@ -360,7 +368,7 @@ def trust(root: Path) -> Path:
     pinned = _calls(real)
     with _held(path):
         kept = [entry for entry in _read(path) if entry["path"] != str(real)] + [
-            {"path": str(real), "id": str(id), "store": store_of(real), **({"providers": pinned} if pinned else {})}]
+            {"path": str(real), "id": str(id), "store": _pinned_store(real), **({"providers": pinned} if pinned else {})}]
         _write(path, kept)
     return real
 
@@ -369,8 +377,9 @@ def refusal(root: Path) -> str:
     """The one line an untrusted workspace is refused with, wherever it is loaded: one trusted before whose `providers:`
     block changed since is told so."""
     real = Path(root).resolve()
-    moved = any(entry["path"] == str(real) and entry["store"] == store_of(real) and entry.get("providers", "") !=
-                _calls(real) for entry in _read(trusted_path()))
+    store = _pinned_store(real)
+    moved = any(entry["path"] == str(real) and entry["store"] == store and entry.get("providers", "") != _calls(real)
+                for entry in _read(trusted_path()))
     said = ("is a workspace you trusted, but where its model calls go or what they carry has changed since" if moved
             else "is not a workspace you trust")
     return (f"{root} {said}, so cerebro runs nothing of it: cerebro status --workspace {shell_path(root)} lists what "
