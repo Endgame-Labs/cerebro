@@ -974,9 +974,10 @@ class StoreLookup(Lookup):
         zone = self.zone
         if source in LOGS:
             rows = self.store.latest(source) if source in BY_ID else self.store.rows(source)
+            if source == "agent-runs":  # a run's later rows restate it whole with what it gained: its latest is the run
+                rows = sorted({row.data.get("run") or row.seq: row for row in rows}.values(),
+                              key=lambda row: str(row.data.get("ended_at") or ""))
             every = [row.data | {"seq": row.seq} for row in reversed(rows)]
-            if source == "agent-runs":
-                every.sort(key=lambda row: str(row.get("ended_at") or ""), reverse=True)
             if source == REQUESTS:  # the log keeps a retracted tell's words, and a query of it no longer gives them
                 taken = retracted_records(self.store)
                 for row in every:
