@@ -26,6 +26,7 @@ from cerebro.project import load
 from cerebro.runner import held_open, let_go, run_forever
 from cerebro.secrets import open_secrets
 from cerebro.store import DEFAULT_PATH, RELEASE, SchemaError, SQLiteStore, release
+from cerebro.tokens import Tokens
 from cerebro.trust import trust
 from cerebro.upgrade import UpgradeError
 
@@ -236,9 +237,24 @@ def test_a_store_older_than_the_oldest_release_an_upgrade_reaches_is_refused(tmp
         upgrade.upgrade(root)
 
 
-def test_undo_refuses_once_something_came_into_the_store_since_the_upgrade(tmp_path: Path) -> None:
+def test_undo_goes_through_after_read_only_calls_and_refuses_once_something_came_into_the_store_since_the_upgrade(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_mcp_unreadable import call, over_stdio
+
     root = tmp_path / "ws"
     _made_by(max(os.listdir(FIXTURES), key=release), root)
+    with _opens(root) as workspace:
+        token = workspace.make_token("app").token
+    before = _held(root)
+    upgrade.upgrade(root)
+    monkeypatch.setattr("cerebro.cli.open_workspace", _opens)
+    replies = over_stdio(monkeypatch, lambda: CliRunner().invoke(main, ["mcp", "--workspace", str(root)]),
+                         [call(2, "find", '{"name":"apollo"}')], {"hello", 2})
+    assert not replies[2]["result"].get("isError"), replies[2]
+    with _opens(root) as workspace:  # a request over HTTP stamps its token's use
+        assert Tokens(workspace.store, workspace.clock).check(f"Bearer {token}") is not None
+    upgrade.undo(root)
+    assert _held(root) == before
     upgrade.upgrade(root)
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.keep(Record(id="r_later", source="tell", revision="1", body="Lyra joined the Zeta trial."))

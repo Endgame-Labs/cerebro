@@ -32,11 +32,13 @@ from typing import Any
 from .clock import system_clock
 from .errors import CerebroError
 from .facts import STATE as FACTOID
+from .lookup import REQUESTS
 from .private import UPGRADE_LOCK, held_from_upgrade, make_file, make_folder, owner_only, write_file
 from .project import load, read_settings
 from .runner import LEASE, READERS, SERVING, _gone, _held_by, _Reader
 from .scaffold import TEMPLATES, _bundled_files, _rewrite, templates
 from .store import RELEASE, Store, behind_line, open_store, release
+from .tokens import USED
 
 __all__ = ["UpgradeError", "undo", "upgrade"]
 
@@ -472,12 +474,16 @@ def _undone(root: Path, settings: dict[str, Any]) -> list[str]:
         raise UpgradeError(f"there is no upgrade to undo: {BACKUPS}/ holds no backup")
     manifest = _manifest(folder)
     store = open_store(root, settings)
+    from .mcp import STORE_MARK  # here, not under the store's lock, and for an undo alone: it is slow to import
+
+    read = {("log", REQUESTS), ("state", STORE_MARK)}
 
     def unchanged() -> None:
         """Refuse a store that holds what came in since the upgrade backed it up, but its leases and release, which
-        the upgrade wrote itself."""
-        if [(kind, key) for kind, key in store.changed_since(manifest["cursor"])[0]
-                if not (kind == "state" and (key.startswith("lease:") or key == RELEASE))]:
+        the upgrade wrote itself, and what a read-only caller leaves: the request log, the MCP server's mark of the
+        store, and when a token was last used."""
+        if [(kind, key) for kind, key in store.changed_since(manifest["cursor"])[0] if (kind, key) not in read
+                and not (kind == "state" and (key.startswith(("lease:", USED)) or key == RELEASE))]:
             raise UpgradeError("the store holds what came in since the upgrade, such as a pass's records or what "
                                f"someone told it, which undo would lose, so nothing was undone. The backup stays in "
                                f"{folder.relative_to(root)}/")
