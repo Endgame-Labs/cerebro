@@ -1652,7 +1652,8 @@ class PydanticRun(AgentRun):
             except UnexpectedModelBehavior as error:
                 # A request that errored leaves its own message last, where a reply the loop gave up on is last.
                 gave_up = bool(messages) and isinstance(messages[-1], ModelResponse) and not isinstance(
-                    error, ContentFilterError) and (not asked.offered or not _calls(messages[-1]))
+                    error, ContentFilterError) and (not asked.offered or not _calls(messages[-1])
+                                                    or messages[-1].finish_reason == "length")
                 if gave_up:  # the library's words go to the debug log, never the note
                     takes.ended(result, self._mask(), error=_cut(str(error), 200, self._mask()))
                 else:  # an error on a request, a refusal, or a call the loop refused until it gave up

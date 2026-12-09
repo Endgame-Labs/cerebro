@@ -6,7 +6,7 @@ Forms: `H` text under the listed headings, cited; `U` text under no heading; `X`
 list; `S` `done`; `R` "I could not find anything new about this in the evidence."; `A` a remark grounding would keep
 ("The evidence holds nothing new about this article."); `P` a line on the way ("Let me check the records first.");
 `E` an empty reply; `C` a reply cut for length, its text under Summary; `CU` cut, under no heading; `CE` cut and
-empty; `T` a tool call; `RT` an unknown tool beside text; `HI` a hand-in that cites; `HG` a hand-in that cites nothing,
+empty; `CH` a hand-in cut; `T` a tool call; `RT` an unknown tool beside text; `HI` a hand-in that cites; `HG` a hand-in that cites nothing,
 under no heading, of which the stand-in editor has something to say; `HGH` one that cites nothing, under Summary; `N`
 nothing to write; an error by its name, `Refused` one that refuses the key. The last
 form repeats on every turn after. Limits: `calls` one tool call, spent by the first `T`; `room@1` the opening alone
@@ -78,7 +78,8 @@ def _parts(form: str, agent: Agent) -> tuple[list[Any], str]:
         return [TextPart(text[form])], "stop"
     cited = U if agent.role == "subagent" else "## Summary\n\n" + U
     given = {"E": ([], "stop"), "C": ([TextPart(CUT)], "length"), "CU": ([TextPart("I will admit Thi")], "length"),
-             "CE": ([], "length"), "T": ([ToolCallPart("lookup", {"id": "memo-1"})], "stop"),
+             "CE": ([], "length"), "CH": ([ToolCallPart(hand_in(agent), '{"text": "## Summary\\n\\nThe re')], "length"),
+             "T": ([ToolCallPart("lookup", {"id": "memo-1"})], "stop"),
              "RT": ([TextPart("Let me look."), ToolCallPart("no_such_tool", {})], "stop"),
              "HI": ([ToolCallPart(hand_in(agent), {"text": cited})], "stop"),
              "HG": ([ToolCallPart(hand_in(agent), {"text": HG})], "stop"),
@@ -144,6 +145,7 @@ ROWS = [
     Row("writer", "C", "budget@2", "failed", None, CUT_NOTHING),
     Row("writer", "HI", "none", "done", "## Summary\n\n" + U),
     Row("writer", "HG", "none", "done", HG),
+    Row("writer", "U,HG,CH", "none", "done", HG, CUT_LATER),
     Row("writer", "N", "none", WROTE_NOTHING, None),
     Row("writer", "RT", "none", "failed", None),
     Row("writer", "T,H", "none", "done", ART),
