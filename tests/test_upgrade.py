@@ -66,7 +66,7 @@ def test_an_upgrade_refuses_while_serve_or_an_mcp_session_holds_the_workspace_or
 
 
 @pytest.mark.untrusted
-def test_the_upgrade_command_and_its_undo_refuse_a_folder_its_owner_has_not_trusted_alike_and_write_nothing_in_it(
+def test_upgrade_and_its_undo_refuse_a_folder_its_owner_has_not_trusted_alike_and_nothing_writes_in_it_or_through_it(
         tmp_path: Path) -> None:
     root = tmp_path / "ws"
     root.mkdir()
@@ -76,6 +76,14 @@ def test_the_upgrade_command_and_its_undo_refuse_a_folder_its_owner_has_not_trus
     assert said[0].exit_code == 1 and "is not a workspace you trust" in said[0].output, said[0].output
     assert (said[1].exit_code, said[1].output) == (1, said[0].output)
     assert os.listdir(root) == ["settings.yaml"]
+    made = scaffold.init(tmp_path / "made", environ={}).root  # its id claimed once it keeps a secret
+    open_secrets(str(load(made).settings["id"]), root=made).set("crm", "v")
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    shutil.copy(made / "settings.yaml", root / "settings.yaml")  # a copy, which trust refuses for the claimed id
+    (root / ".cerebro").symlink_to(victim)
+    assert CliRunner().invoke(main, ["trust", str(root)], prog_name="cerebro").exit_code == 1
+    assert os.listdir(victim) == []
 
 
 def test_a_link_put_where_the_upgrade_lock_goes_is_never_followed(tmp_path: Path) -> None:

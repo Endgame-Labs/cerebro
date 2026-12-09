@@ -1103,12 +1103,12 @@ def trust_command(folder: Path | None, root: Path | None, new_id: bool) -> None:
     target = (folder or root or Path.cwd()).resolve()
     if not (target / "settings.yaml").is_file():
         raise _Whole(f"{target} is not a workspace (no settings.yaml in it): name the workspace's folder")
-    _held_from_upgrade(target)  # before the trust check opens the store
     try:
         known = trusting.trusted(target)
     except CerebroError:
         known = True  # a record names the store, which does not open: the file's check names the line, if it can
-    if known:
+    if known:  # an upgrade runs only in a trusted folder, and nothing is written in another
+        _held_from_upgrade(target)
         _checked_workspace(target, trust=False)  # before trusting opens the store the file names, as every command does
     if new_id:
         old, fresh = scaffold.new_id(target)
