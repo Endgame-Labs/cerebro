@@ -65,8 +65,17 @@ def test_a_workspace_opens_the_store_by_name_with_its_connection_string_from_the
 def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_told_in_a_line_that_shows_no_password(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = workspace(tmp_path / "wiki", monkeypatch, None)
-    with pytest.raises(StoreError, match="keeps no store, the login the store reads: .* cerebro secrets set store"):
+    with pytest.raises(StoreError) as refused:
         open_store(tmp_path / "wiki", settings)
+    assert str(refused.value) == ("no login is kept for the store: take store: out of settings.yaml and run cerebro "
+                                  "trust, run cerebro secrets set store, then put store: back and run cerebro trust "
+                                  "again")
+    (tmp_path / "wiki" / "settings.yaml").write_text("store:\n  class: postgres\n")
+    with pytest.raises(StoreError) as refused:
+        open_store(tmp_path / "wiki", {"store": {"class": "postgres"}})
+    assert str(refused.value) == ("settings.yaml has no id, and the store finds its login by it: add a line such as "
+                                  "id: team-wiki")
+    (tmp_path / "wiki" / "settings.yaml").write_text("id: wiki-1\nstore:\n  class: postgres\n")
     for wrong in ("postgresql://cerebro:hunter2-k3y@127.0.0.1:1/wiki", "postgres//cerebro:hunter2-k3y@127.0.0.1/wiki",
                   "host=127.0.0.1 port=1 password=hunter2-k3y tailX-of-it"):  # a password with a space, unquoted
         open_secrets("wiki-1", root=tmp_path / "wiki").set("store", wrong)

@@ -662,12 +662,12 @@ def login(root: Path) -> tuple[str, str]:
 
     workspace = settings_id(root)
     if not workspace:
-        raise StoreError("settings.yaml has no id, which opens the secrets store the store reads its login from: add a "
-                         "line such as id: notes-wiki")
+        raise StoreError("settings.yaml has no id, and the store finds its login by it: add a line such as id: "
+                         "team-wiki")
     try:
         return workspace, open_secrets(workspace, root=root).get(LOGIN)
     except SecretNotFound:
-        raise StoreError(f"the secrets store keeps no {LOGIN}, the login the store reads: to keep it, {MEND}") from None
+        raise StoreError(f"no login is kept for the store: {MEND}") from None
 
 
 def login_parts(login: str) -> list[str]:
