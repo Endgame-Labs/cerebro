@@ -69,7 +69,7 @@ def refused(error: psycopg.Error, dsn: str) -> StoreError:
     if re.search(r'database ".*" does not exist', said):
         return StoreError("the database in the connection string doesn't exist on the PostgreSQL server")
     unread = isinstance(error, psycopg.ProgrammingError) and error.sqlstate is None
-    return StoreError("the connection string does not read as one PostgreSQL takes" if unread else
+    return StoreError("that isn't a PostgreSQL connection string: it starts with postgresql://" if unread else
                       f"the PostgreSQL database does not open ({error_line(Exception(said), dsn)})")
 
 

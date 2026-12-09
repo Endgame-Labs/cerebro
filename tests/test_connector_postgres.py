@@ -478,7 +478,8 @@ def test_the_connection_string_and_its_password_never_reach_an_error_line_a_noti
                (f"host=db.example password={PASSWORD} dbname=sales", PASSWORD),
                ("postgresql://reader@db.example/sales?password=query-hunter-two", "query-hunter-two"),
                ("postgresql://reader@db.example/sales?sslmode=require&password=query%20hunter", "query hunter"),
-               ("host=db.example password='hunter\\'s two\\\\deep' dbname=sales", "hunter's two\\deep")]
+               ("host=db.example password='hunter\\'s two\\\\deep' dbname=sales", "hunter's two\\deep"),
+               ("postgresql://reader:hunter/two?#x@db.example/sales", "hunter/two?#x")]  # cut short by a URL parse
     leaks = [secret for pair in kept_as for secret in pair] + [encoded, "db.example"]
     lines: list[str] = []
     for dsn, password in kept_as:

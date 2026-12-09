@@ -165,7 +165,7 @@ Nothing half-written is kept: each write lands whole or not at all. Try the call
 A command that opens the workspace stops with this line:
 
 ```text
-Error: no PostgreSQL server answers at the host and port in the connection string
+Error: no PostgreSQL server answers at the host and port in the connection string: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki
 ```
 
 Start the server, such as with `docker start cerebro-db`, then run the command again. If the server is up, the host or port in the string is wrong: save the right string as below.
@@ -175,7 +175,7 @@ Start the server, such as with `docker start cerebro-db`, then run the command a
 A command that opens the workspace stops with this line:
 
 ```text
-Error: PostgreSQL refused the user name or password in the connection string
+Error: PostgreSQL refused the user name or password in the connection string: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki
 ```
 
 Save the right string with one command, and the next command uses it:
