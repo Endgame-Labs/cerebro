@@ -6,6 +6,7 @@ No test runs claude or any client: Claude Code's add goes through a stand-in run
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -18,6 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import click
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -71,8 +73,9 @@ class Proofs:
 
 
 def said(text: str, root: Path) -> str:
-    """Init's output with what changes from run to run in its place: the folder and the repository."""
-    text = text.replace(str(root), "<root>")
+    """Init's output with what changes from run to run in its place: the folder, the config folder and the
+    repository."""
+    text = re.sub(r'(XDG_CONFIG_HOME(=|": "))[^\s"]+', r"\1<config>", text.replace(str(root), "<root>"))
     return re.sub(r"made inside the git repository at [^:]+:", "made inside the git repository at <repository>:",
                   text)
 
@@ -100,6 +103,7 @@ NOTICE = re.compile(r"^notice    made inside the git repository at <repository>:
 def test_off_a_terminal_init_prints_exactly_what_its_recording_holds(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, args: list[str]) -> None:
     monkeypatch.setattr("cerebro.clock.local_zone", lambda *a, **k: "Europe/Berlin")
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")  # carried into the client's entry, as on a terminal
     root = in_a_repository(tmp_path)
     got = CliRunner().invoke(cli.main, ["init", str(root), *args])
     assert f"exit {got.exit_code}\n" + said(got.output, root) == recording(name)
@@ -110,6 +114,7 @@ def test_off_a_terminal_and_outside_any_repository_init_prints_the_same_with_no_
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("cerebro.clock.local_zone", lambda *a, **k: "Europe/Berlin")
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))  # the search for a repository stops at the temp folder
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
     root = (tmp_path / "wiki").resolve()
     got = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "20"])
     recorded = recording("budget-only")
@@ -312,9 +317,11 @@ class Claude:
             return (0, f"{argv[3]}:\n  Args: mcp --workspace {self.elsewhere}") if self.elsewhere else (1, "not found")
         if self.code:
             return self.code, "stand-in refusal"
-        name, rest = argv[5], list(argv[7:])
+        name, cut = argv[5], argv.index("--")
+        rest, env = list(argv[cut + 1:]), dict(word.split("=", 1) for word in argv[6:cut] if word != "-e")
         data = json.loads(self.path.read_text()) if self.path.exists() else {}
-        data.setdefault("mcpServers", {})[name] = {"type": "stdio", "command": rest[0], "args": rest[1:]}
+        data.setdefault("mcpServers", {})[name] = {"type": "stdio", "command": rest[0], "args": rest[1:],
+                                                   **({"env": env} if env else {})}
         self.path.write_text(json.dumps(data))
         return 0, ""
 
@@ -344,6 +351,17 @@ def test_after_a_failed_add_claude_mcp_get_is_asked_before_it_counts_as_failed(t
     assert [argv[2] for argv in claude.ran] == ["add", "get"]
     with pytest.raises(ClientError, match="claude mcp add did not add it"):
         mcp_clients.write(client, ENTRY, Claude(client.path, code=1, elsewhere="/srv/another/wiki"))
+
+
+def test_each_clients_entry_starts_cerebro_with_the_config_folder_and_secrets_store_init_ran_with(
+        tmp_path: Path) -> None:
+    carried = {"XDG_CONFIG_HOME": "/srv/stand-in/config", "CEREBRO_SECRETS_STORE": "file"}
+    made = scaffold.mcp_entry(tmp_path / "wiki", ENTRY.command, {**carried, "FIREWORKS_API_KEY": "fw-stand-in"})
+    entry = Entry(made["name"], made["command"], tuple(made["args"]), tuple(made["env"].items()))
+    for client in mcp_clients.clients(tmp_path, "darwin", {}):
+        for _ in range(2):  # added, then set again in place
+            mcp_clients.write(client, entry, Claude(client.path))
+        assert mcp_clients.found(client, entry.name)["env"] == carried, client.app
 
 
 def test_a_name_another_workspace_holds_is_shown_as_such_and_replaced_only_on_the_persons_say(tmp_path: Path) -> None:
@@ -462,6 +480,8 @@ class Script:
         self.menus.append((list(menu.head), [(r.title, r.state, r.reason) for r in menu.rows]))
         self.opened.append((menu, cursor))
         answer = self._next()
+        if answer is KeyboardInterrupt:  # Ctrl-C at this menu
+            raise KeyboardInterrupt
         return cursor if answer is ENTER else len(menu.rows) if answer is DONE else answer
 
     def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
@@ -527,7 +547,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     with Cerebro(root) as workspace:
         assert workspace.secrets is not None and workspace.secrets.get("fireworks") == "stand-in-fireworks-key"
     assert not any("stand-in-" in line for line in screen.said)  # never shown
-    assert mcp_clients.found(desktop(home), scaffold.mcp_entry(root, "x")["name"]) == {
+    assert mcp_clients.found(desktop(home), scaffold.mcp_entry(root, "x", {})["name"]) == {
         "command": "/opt/stand-in/bin/cerebro", "args": ["mcp", "--workspace", str(root)]}
     assert screen.read_lines and screen.read_lines[0][0] == "1. Run this command in a terminal"
     assert ran == ["lobby", "first run of 7 days"]
@@ -643,6 +663,31 @@ class Drawn(Script):
 
     def muted(self, line: str) -> None:
         self.held.append((None, line))
+
+
+@pytest.mark.parametrize("end", [DONE, KeyboardInterrupt], ids=["done", "ctrl-c"])
+def test_the_walk_keeps_its_workspace_open_across_picks_and_escapes_and_closes_it_however_it_ends(
+        tmp_path: Path, end: object) -> None:
+    from cerebro.app import Cerebro
+
+    root, home = new(tmp_path), tmp_path / "home"
+    opened: list[Any] = []
+
+    class Counted(Cerebro):
+        def close(self) -> None:
+            super().close()
+            self.closed = True
+
+    def open_workspace(folder: Path) -> Counted:
+        opened.append(Counted(folder))
+        return opened[-1]
+
+    w, _, _ = walk(root, home, ["", "", ENTER, 0, 1, 0, None, ENTER, DONE, DONE, end])  # a pick, then Escape back
+    w.open_workspace = open_workspace
+    with pytest.raises(click.exceptions.Exit) if end is KeyboardInterrupt else contextlib.nullcontext():
+        w.all()
+    assert all(getattr(o, "closed", False) for o in opened)
+    assert len(opened) == (1 if end is KeyboardInterrupt else 2)  # picks open none; connect's lobby may add a source
 
 
 def test_escape_on_a_step_goes_back_to_the_one_before_keeping_what_was_done_and_its_summary_is_said_once(
@@ -1172,12 +1217,12 @@ def test_an_international_domain_is_taken_only_in_its_ascii_form() -> None:
 
 @pytest.mark.parametrize(("folder", "name"), [("-foo", "cerebro-foo"), ("a--b", "cerebro-a-b"), ("my wiki!", "cerebro-my-wiki")])
 def test_an_entrys_name_folds_every_run_of_hyphens(tmp_path: Path, folder: str, name: str) -> None:
-    assert scaffold.mcp_entry(tmp_path / folder, "cerebro")["name"] == name
+    assert scaffold.mcp_entry(tmp_path / folder, "cerebro", {})["name"] == name
 
 
 @pytest.mark.parametrize(("folder", "name"), [("cerebro-wiki", "cerebro-wiki"), ("cerebro", "cerebro"), ("cerebrowiki", "cerebro-cerebrowiki")])
 def test_an_entrys_name_does_not_repeat_the_prefix(tmp_path: Path, folder: str, name: str) -> None:
-    assert scaffold.mcp_entry(tmp_path / folder, "cerebro")["name"] == name
+    assert scaffold.mcp_entry(tmp_path / folder, "cerebro", {})["name"] == name
 
 
 def test_a_budget_that_does_not_do_is_asked_again_as_it_is_typed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

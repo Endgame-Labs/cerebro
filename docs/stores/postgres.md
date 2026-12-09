@@ -6,6 +6,7 @@ Keep a workspace in one Postgres database instead of SQLite files: its articles,
 
 - [Install](#install)
 - [Run Postgres](#run-postgres)
+  - [Speed on a hosted database](#speed-on-a-hosted-database)
 - [Start a new workspace on Postgres](#start-a-new-workspace-on-postgres)
 - [Set the connection string](#set-the-connection-string)
 - [Connection poolers](#connection-poolers)
@@ -67,6 +68,10 @@ $ sudo -u postgres psql -d team_wiki -c "create extension vector schema public"
 ### Other systems
 
 On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` instead. On a server you already run, create the role and the database the same way, and have a superuser run `create extension vector schema public` in the database.
+
+### Speed on a hosted database
+
+Cerebro is slower on a hosted database than on one beside it, as each command makes many small calls to the server. Expect several seconds per command and about a second per MCP call, more the farther the database is from you. Pick the region nearest you.
 
 ### Neon
 
@@ -218,14 +223,14 @@ A server restart or a network fault cuts off the call under way. Over MCP you se
 Error executing tool query: lost the connection to the PostgreSQL database (terminating connection due to administrator command): try again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
 ```
 
-Nothing half-written is kept: each write lands whole or not at all. Try the call again, and Cerebro connects anew. `cerebro serve` says `failed    the pass: lost the connection to the PostgreSQL database (...): the next pass tries again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting`, and the next pass does. A line that starts `a facts call failed` means the same for a call to the facts, and you try it again the same way.
+Nothing half-written is kept: each write lands whole or not at all. Try the call again, and Cerebro connects anew. `cerebro serve` says `failed    the pass: lost the connection to the PostgreSQL database (...): the next pass tries again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting`, and the next pass does. A line that starts `a facts call failed` or `a facts search failed` means the same for a call to the facts, and you try it again the same way.
 
 ### The server is down
 
 A command that opens the workspace stops with this line:
 
 ```text
-Error: no PostgreSQL server answers at the host and port in the connection string: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki
+Error: no PostgreSQL server answers at the host and port in the connection string
 ```
 
 Start the server, such as with `docker start cerebro-db`, then run the command again. If the server is up, the host or port in the string is wrong: save the right string as below.

@@ -11,7 +11,7 @@ import pytest
 from test_first_run import Script, carried, every_curator_weighs, review_rest  # noqa: F401  (a fixture)
 from test_first_run_structure import by_record, lay_out_workspace, open_it
 
-from cerebro.first_run import LocalApproval, run
+from cerebro.first_run import Choices, LocalApproval, run
 
 
 def listed(workspace: Any, collection: str) -> Any:
@@ -195,6 +195,17 @@ def test_a_declined_list_ends_the_first_run_and_each_curator_still_proposes(tmp_
         run(workspace, choose=review_rest(workspace), say=lambda line: None)  # declined whole
         assert workspace.store.state(KEY)["status"] == "done"
         assert proposing(workspace.store, "things/curator") and proposing(workspace.store, "parts/curator")
+
+
+def test_a_list_declined_whole_through_review_ends_the_first_run_as_its_approval_lands(tmp_path: Path) -> None:
+    script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
+    with open_it(lay_out_workspace(tmp_path), script) as workspace:
+        run(workspace, choose=None, say=lambda line: None)  # the list waits
+        approval = LocalApproval(workspace)
+        approval.apply(review_rest(workspace)(approval.pile()))  # every row rejected in review, nothing approved
+        asked = len(script.ran)
+        assert run(workspace, choose=Choices.starter, say=lambda line: None) is None
+        assert len(script.ran) == asked  # no new first run asks the curators again
 
 
 def test_on_a_pseudo_terminal_approve_leaves_no_line_of_the_list_on_the_screen() -> None:

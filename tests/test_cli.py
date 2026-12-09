@@ -354,7 +354,7 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
     assert lines[0] == f"workspace {workspace.resolve()}"
     assert any(line.startswith("key       FIREWORKS_API_KEY is not set: keep the key in the workspace's secrets store with "
                                "cerebro secrets set fireworks") for line in lines)
-    assert "cerebro-team-workspace -- " in made.output and f"mcp --workspace {workspace.resolve()}" in made.output
+    assert "add --scope user cerebro-team-workspace " in made.output and f"mcp --workspace {workspace.resolve()}" in made.output
     if template is None:
         commands = ["cerebro agents new <collection>/<name>", "cerebro init --template gtm", "cerebro connect <name>"]
         assert all(line.startswith("next      ") for line in lines[-3:])
