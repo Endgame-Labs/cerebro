@@ -1,7 +1,7 @@
 """The guided `init`: at a terminal that draws, with no flag, `cerebro init` walks a person through setting a
 workspace up: who they are and their team or organization, asked before the workspace
 is laid down, then the models, the model keys, the sources, the MCP clients and the first run. Run again on a
-workspace, it shows what is set, asks only for a work email profile.md lacks, and offers the rest.
+workspace, it shows what is set, asks for the name and work email profile.md lacks, and offers the rest.
 
 Each step is a few questions and one write. Nothing is written until a step's answer is whole, and each file is
 written whole, so Escape, an empty answer or input that ends leaves the step as it was, and a later `init` or
@@ -777,24 +777,31 @@ class Walk:
         return True
 
     def you(self) -> None:
-        """Run again, who you are: a name profile.md lacks is left for you to
-        fill in, and only a missing work email is asked, written alone, by `--email`'s own check."""
+        """Run again, who you are: the name and the work email profile.md lacks are asked, as a new workspace asks
+        them, and each answer is written alone, by its flag's own check."""
         path = self.root / "profile.md"
         identity = _front(path).get("identity") or {}
         name = str(identity.get("name") or "") if isinstance(identity, dict) else ""
         emails = list(_identity_list(path, "email")) if path.is_file() else []
         drawn = self._drawn()  # where the walk draws, the workspace's summary says it: no line of its own
         say = (lambda line: None) if drawn else self.screen.say
-        if not name:
+        if name and emails:
+            say(f"you       {shown(name, CAP)} <{shown(emails[0], CAP)}>, in profile.md")
+            return
+        typed = None
+        if not name and self._asking():
+            typed = ask(self.screen, "Your name", lambda v: scaffold.check_text("name", v))
+        email = ask(self.screen, "Your work email", scaffold.check_email) if not emails and self._asking() else None
+        if drawn:
+            self.screen.erase()  # type: ignore[attr-defined]
+        typed = scaffold.check_text("name", typed or "")
+        if typed and self._write("you", lambda: scaffold.set_identity(path, "name", typed, body=PROFILE_BODY)):
+            say(f"you       {shown(typed, CAP)}, added to profile.md")
+        elif not name:
             say("you       profile.md name field is empty")
             self.checks.append("profile.md `name` field is empty")  # each check's code between backticks
         if emails:
-            if name:
-                say(f"you       {shown(name, CAP)} <{shown(emails[0], CAP)}>, in profile.md")
             return
-        email = ask(self.screen, "Your work email", scaffold.check_email) if self._asking() else None
-        if drawn:
-            self.screen.erase()  # type: ignore[attr-defined]
         if not email:
             say("you       profile.md has no email")
             return

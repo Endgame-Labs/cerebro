@@ -8,6 +8,7 @@
 # Cerebro
 
 [![Website](https://img.shields.io/badge/website-open.endgame.io%2Fcerebro-2563eb.svg)](https://open.endgame.io/cerebro)
+[![PyPI](https://img.shields.io/pypi/v/cerebro-core.svg)](https://pypi.org/project/cerebro-core/)
 [![test](https://img.shields.io/github/actions/workflow/status/Endgame-Labs/cerebro/python.yml?branch=main&label=test&logo=github)](https://github.com/Endgame-Labs/cerebro/actions/workflows/python.yml)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/Endgame-Labs/cerebro/blob/main/LICENSE)
