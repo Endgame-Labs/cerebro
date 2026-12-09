@@ -1523,6 +1523,14 @@ def test_the_refusal_of_a_store_that_defines_a_method_cerebro_masks_through_says
     assert len(lines) == 2 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
+def test_the_lines_init_says_while_a_stores_login_waits_say_no_section_brain_or_page() -> None:
+    from cerebro.cli import FIRST_WAITS, STORE_LOGIN
+
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    lines = [line.format("PostgreSQL", "postgres", "/home/you/wikis/team-wiki") for line in (STORE_LOGIN, FIRST_WAITS)]
+    assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
 def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: Path) -> None:
     from types import SimpleNamespace
 

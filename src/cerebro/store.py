@@ -78,7 +78,7 @@ from .window import utc_text
 __all__ = [
     "CONTRACT", "OPEN_WAIT", "Article", "Compilation", "DurableIndex", "Hit", "Identity", "LogRow", "Property",
     "Record", "SQLiteStore", "SchemaError", "Store", "StoreBusy", "StoreError", "StoreUnwritable", "Where", "busy_line",
-    "comparable", "compares", "compilation_from", "error_line", "identity_from", "login", "mend", "order_key", "property_from",
+    "comparable", "compares", "compilation_from", "error_line", "identity_from", "login", "order_key", "property_from",
     "record_from", "stands", "utc_text",
 ]
 
@@ -315,6 +315,7 @@ class Store:
     # The `CONTRACT` a class a package gives by name keeps, checked as it loads, with the releases of Cerebro its
     # package requires.
     contract: int | None = None
+    title = ""  # the name a person reads for the store, such as PostgreSQL: its name in settings.yaml when it gives none
 
     def __init_subclass__(cls, **options: Any) -> None:
         """Refuse a store that defines one of `CHECKED` itself, which would keep what Cerebro never masked."""
@@ -736,14 +737,16 @@ def login(root: Path, name: str) -> tuple[str, str]:
                          "team-wiki")
     try:
         return workspace, open_secrets(workspace, root=root).get(name)
-    except SecretNotFound:
-        raise StoreError(f"no login is kept for the store: {mend(name)}") from None
+    except SecretNotFound as missing:
+        raise StoreError(f"no login is kept for the store: run cerebro secrets set {name}") from missing
 
 
-def mend(name: str) -> str:
-    """How a person keeps a store's login under `name`, since a workspace opens its store before any command runs."""
-    return (f"take store: out of settings.yaml and run cerebro trust, run cerebro secrets set {name}, then put store: "
-            "back and run cerebro trust again")
+def login_unset(error: BaseException) -> bool:
+    """Whether `error` is a store's refusal to open for want of the login `login` reads, as a new workspace's store
+    gives until its login is set."""
+    from .secrets import SecretNotFound
+
+    return isinstance(error, StoreError) and isinstance(error.__cause__, SecretNotFound)
 
 
 def login_parts(login: str) -> list[str]:

@@ -42,7 +42,6 @@ from cerebro.store import (
     error_line,
     identity_from,
     login,
-    mend,
     property_from,
     record_from,
     stands,
@@ -63,7 +62,7 @@ def refused(error: psycopg.Error, dsn: str) -> StoreError:
     unread = isinstance(error, psycopg.ProgrammingError) and error.sqlstate is None
     said = "it does not read as one" if unread else error_line(error, dsn)
     return StoreError(f"the store's database does not open ({said}): check that the server is up, or keep the right "
-                      f"connection string: {mend(LOGIN)}")
+                      f"connection string with cerebro secrets set {LOGIN}")
 
 
 def connected(dsn: str) -> psycopg.Connection[Any]:
@@ -78,6 +77,7 @@ class PostgresStore(Store):
     per store, shared by its threads under a lock."""
 
     contract = 2
+    title = "PostgreSQL"
 
     def __init__(self, dsn: str, workspace: str):
         self.dsn, self.workspace = dsn, workspace

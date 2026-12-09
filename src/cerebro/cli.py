@@ -739,7 +739,7 @@ def _flagged(ctx: click.Context) -> bool:
 
     return ctx.meta.get(PLAIN, False) or ctx.meta.get(WORKSPACE) is not None or any(
         ctx.get_parameter_source(p.name) is ParameterSource.COMMANDLINE
-        for p in ctx.command.params if p.name and p.name != "folder")
+        for p in ctx.command.params if p.name and p.name not in ("folder", "store"))
 
 
 def _answered(ctx: click.Context) -> bool:
@@ -748,7 +748,7 @@ def _answered(ctx: click.Context) -> bool:
     from click.core import ParameterSource
 
     return any(ctx.get_parameter_source(p.name) is ParameterSource.COMMANDLINE
-               for p in ctx.command.params if p.name and p.name not in ("folder", "root", "plain"))
+               for p in ctx.command.params if p.name and p.name not in ("folder", "root", "plain", "store"))
 
 
 DAILY_USD = scaffold.DAILY_USD  # each job's daily cap init writes when no answer gives one
@@ -763,7 +763,7 @@ def _run_tool(argv: Sequence[str]) -> tuple[int, str]:
     return done.returncode, (done.stdout or "") + (done.stderr or "")
 
 
-def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None:
+def _guided_init(folder: Path | None, printer: Any, asking: bool = True, store: str | None = None) -> None:
     """init at a terminal that draws, with no option: a new workspace from a blank start or a template, then the
     walk; a workspace already there, the walk alone, which shows what is set and offers the rest. Not `asking`, on a
     workspace there off a terminal or under --plain, the walk shows what is set and asks nothing."""
@@ -794,7 +794,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         done = scaffold.init(target, template=template, extraction_usd=extraction_usd,
                              compilation_usd=compilation_usd, timezone=timezone or local,
                              environ=os.environ, command=_own_command(), name=you.name,
-                             email=you.email, org=you.org, domains=you.domains)
+                             email=you.email, org=you.org, domains=you.domains, store=store)
         if drawn and not done.held:  # the summary takes the questions' place, each gone once answered
             screen.erase()
             _created(printer, done)
@@ -831,10 +831,20 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
     apart = getattr(screen, "alt", None) if drawn else None  # the walk's one screen apart, the lobby's too
+    waits = _store_waits(target)
     walk = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
                        first_run=first, home=_client_home(), command=_own_command(), environ=_client_environ(),
-                       run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new, checks=checks)
-    _, then = walk.all()
+                       run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new,
+                       waits=FIRST_WAITS.format(*waits) if waits else "", checks=checks)
+    from .app import BEFORE_LOGIN
+
+    if waits:
+        BEFORE_LOGIN.add(target)
+        ctx.meta[ACCENT] = True  # the first run's line names its commands in the accent, as the upgrade notice does
+    try:
+        _, then = walk.all()
+    finally:
+        BEFORE_LOGIN.discard(target)
     if ran:  # the first run ended the command with its own last line
         return
     for line in checks:  # what still waits, as the command's last line says it
@@ -852,6 +862,28 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
         click.echo(accent_commands(printer.key, "Setup stopped. Run cerebro init again to finish."), err=True)
     else:
         click.echo(printer.last_line(), err=True)
+
+
+STORE_LOGIN = ("store     add a {} connection string to secrets: run cerebro secrets set {} --workspace {} and provide "
+               "the connection string when prompted")
+FIRST_WAITS = ("next      first run requires a {} connection string added to secrets: run cerebro secrets set {} "
+               "--workspace {} and provide the connection string when prompted, then run cerebro serve --once")
+
+
+def _store_waits(root: Path) -> tuple[str, str, str] | None:
+    """While the workspace at `root` has a store that cannot open for want of its login: the name a person reads for
+    the store, the name its login is kept under, which is the store's own, and the folder as a shell word. Else None."""
+    from .store import _named, login_unset, store_exists
+
+    settings = {"store": trusting.store_of(root)}
+    try:
+        store_exists(root, settings)
+    except CerebroError as error:
+        if not login_unset(error):
+            raise
+        name = settings["store"]["class"]
+        return _named(root, settings)[0].title or name, name, shell_path(Path(root).resolve())
+    return None
 
 
 def _public_mail(email: str, org: str, domains: Sequence[str]) -> str:
@@ -991,12 +1023,15 @@ def _init_summary(done: Any, timezone: str | None) -> None:
                    "a Claude or ChatGPT plan, as claude-code or codex, through the claude or codex program, with no "
                    "key. The default is fireworks.")
 @click.option("--plain", is_flag=True, help="Ask on plain lines, one question at a time: no walk is drawn. With any "
-              "other option but --workspace, nothing is asked.")
+              "other option but --workspace and --store, nothing is asked.")
+@click.option("--store", default=None, metavar="NAME", help="Keep the workspace in an installed store, by the name "
+              "settings.yaml's store.class takes, such as postgres. The default is SQLite. Its login is set after, with "
+              "cerebro secrets set NAME.")
 @_refusing
 def init(folder: Path | None, root: Path | None, template: str | None, extraction_usd: float | None,
          compilation_usd: float | None, no_cap: bool, timezone: str | None, domains: tuple[str, ...],
          your_name: str = "", email: str = "", org: str = "", preview_days: str | None = None,
-         provider: str = "fireworks", plain: bool = False) -> None:
+         provider: str = "fireworks", plain: bool = False, store: str | None = None) -> None:
     """Create a workspace in FOLDER, or the current folder: settings, a local/ folder and the files source over it, an
     AGENTS.md for any agent working there, and a .gitignore. It is blank,
     with no agent, unless --template names one. It stores no key, and writes no client's config.
@@ -1004,9 +1039,13 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     At a terminal that draws, with no option given, it walks you through the rest, and run again on a workspace it
     shows what is set and offers what is not: who you are, the workspace's own domains, the models and their keys,
     the sources, the MCP clients, each written only where you say so, and the first run."""
+    if store is not None:  # refused as settings.yaml would be, before anything is asked or written
+        from .store import _named
+
+        _named(Path.cwd(), {"store": {"class": store}})
     # an option, --plain among them, means plain lines: no printer is built, so nothing is sent to the terminal
     if not _flagged(click.get_current_context()) and (printer := _drawing(False)) is not None:
-        _guided_init(folder, printer)
+        _guided_init(folder, printer, store=store)
         return
     if folder is not None and root is not None and folder.resolve() != root.resolve():
         raise _Whole(f"init was given two folders, {folder} and --workspace {root}: give one")
@@ -1051,7 +1090,8 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     caps = [None if no_cap else DAILY_USD if usd is None else usd for usd in (extraction_usd, compilation_usd)]
     done = scaffold.init(target, template=template, extraction_usd=caps[0], compilation_usd=caps[1],
                          timezone=timezone, domains=domains, environ=os.environ,
-                         command=_own_command(), name=your_name, email=email, org=org, provider=provider)
+                         command=_own_command(), name=your_name, email=email, org=org, provider=provider,
+                         store=store)
     if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
         from . import first_run
 
@@ -1083,6 +1123,9 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         _echo(f"next      put notes as .md files in local/, then cerebro serve --once{where}", cap=None)
     _echo(f"next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name>"
                f"{where}", cap=None)
+    if (waits := _store_waits(done.root)) is not None:
+        click.get_current_context().meta[ACCENT] = True  # its command in the accent, as the upgrade notice's
+        _echo(STORE_LOGIN.format(*waits), cap=None)
 
 
 @main.command("trust")
@@ -2434,6 +2477,22 @@ def _keys_alone(ctx: click.Context, root: Path, plain: bool) -> None:
         click.echo(printer.last_line(), err=True)
 
 
+def _trusted_secrets(root: Path | None) -> Any:
+    """The secrets store of the trusted workspace at `root`, or the current folder, opened by the id its settings give,
+    which must be this folder's own, without opening the workspace or its store."""
+    from .secrets import open_secrets
+
+    target = (root or Path.cwd()).resolve()
+    if not (target / "settings.yaml").is_file():
+        raise _Whole(f"{target} {NOT_A_WORKSPACE}: name the workspace's folder")
+    if not trusting.recorded(target):
+        raise trusting.UntrustedWorkspace(trusting.refusal(target))
+    if not (workspace_id := trusting.settings_id(target)):
+        raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "
+                                   "notes-wiki to settings.yaml, then run this again")
+    return open_secrets(workspace_id, root=target)
+
+
 @secrets.command("set", cls=type("_Set", (_Unechoed,), {"takes": "one name"}))
 @click.argument("name")
 @_secrets_workspace
@@ -2453,33 +2512,30 @@ def secrets_set(name: str, root: Path | None) -> None:
         raise click.ClickException(f"{name} runs on your {PROVIDERS[name].plan} plan, through the "
                                    f"{PROVIDERS[name].program} program, and takes no key, so nothing was stored: "
                                    f"{PROVIDERS[name].login}")
-    with open_workspace(root) as workspace:
-        if workspace.secrets is None:
-            raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "
-                                       "notes-wiki to settings.yaml, then run this again")
-        if _asking():
-            from .guided import held_terminal
+    kept = _trusted_secrets(root)  # the workspace's store is never opened: its own login may be what is set here
+    if _asking():
+        from .guided import held_terminal
 
-            with held_terminal():  # the modes come back on a signal, and Ctrl-\ and Ctrl-Z are keys
-                line = click.prompt(f"Value of {name}", hide_input=True)
-            limit = _typed_limit()
-            if limit is not None and len(line.encode()) >= limit:  # the terminal may have cut it: nothing is kept
-                raise click.ClickException(f"the value of {name} fills the prompt's {limit} characters and may be "
-                                           "cut, so nothing was stored: pipe it in instead")
-            value, escaped = typed(line)
-            if escaped:  # Escape at the hidden prompt: cancelled, the old key kept; an arrow in a key is left out
-                raise click.ClickException(f"no value for {name}: cancelled at the prompt, nothing stored")
-            value = value.strip()  # as a piped value and the lobby's key are
-        else:
-            value = sys.stdin.read().strip()
-        if not value:
-            refused = click.ClickException(f"no value was given for {name}: type it at the prompt, or pipe it in")
-            refused.exit_code = 2  # a usage error
-            raise refused
-        if control(value):
-            raise click.ClickException(f"the value for {name} holds a control character: nothing stored, so type "
-                                       "or paste the key alone")
-        workspace.secrets.set(name, value)
+        with held_terminal():  # the modes come back on a signal, and Ctrl-\ and Ctrl-Z are keys
+            line = click.prompt(f"Value of {name}", hide_input=True)
+        limit = _typed_limit()
+        if limit is not None and len(line.encode()) >= limit:  # the terminal may have cut it: nothing is kept
+            raise click.ClickException(f"the value of {name} fills the prompt's {limit} characters and may be "
+                                       "cut, so nothing was stored: pipe it in instead")
+        value, escaped = typed(line)
+        if escaped:  # Escape at the hidden prompt: cancelled, the old key kept; an arrow in a key is left out
+            raise click.ClickException(f"no value for {name}: cancelled at the prompt, nothing stored")
+        value = value.strip()  # as a piped value and the lobby's key are
+    else:
+        value = sys.stdin.read().strip()
+    if not value:
+        refused = click.ClickException(f"no value was given for {name}: type it at the prompt, or pipe it in")
+        refused.exit_code = 2  # a usage error
+        raise refused
+    if control(value):
+        raise click.ClickException(f"the value for {name} holds a control character: nothing stored, so type "
+                                   "or paste the key alone")
+    kept.set(name, value)
     _echo(f"kept     {name} in the workspace's secrets store")
 
 

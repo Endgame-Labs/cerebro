@@ -55,6 +55,22 @@ $ sudo -u postgres psql -d team_wiki -c "create extension vector"
 
 On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` instead. On a server you already run, create the role and the database the same way, and have a superuser run `create extension vector` in the database.
 
+## Start a new workspace on Postgres
+
+Name the store when you create the workspace:
+
+```text
+$ cerebro init ~/wikis/team-wiki --store postgres
+```
+
+At a terminal, init walks you through models, keys and sources as usual. Init never asks for the connection string, so the first run waits for it. The walk ends with:
+
+```text
+next      first run requires a PostgreSQL connection string added to secrets: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki and provide the connection string when prompted, then run cerebro serve --once
+```
+
+With other options too, such as `--timezone`, init asks nothing and ends with the `store` line instead. Then set the connection string, as below. The first command that opens the workspace after that creates its tables.
+
 ## Set the connection string
 
 Each way above gives this connection string:
@@ -63,9 +79,7 @@ Each way above gives this connection string:
 postgresql://cerebro:a-long-password@localhost:5432/team_wiki
 ```
 
-Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`, before `settings.yaml` names the store. Cerebro opens the store before it runs any command on the workspace, so it needs the string first.
-
-`secrets set` asks for the value at a hidden prompt:
+Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`. `secrets set` asks for the value at a hidden prompt:
 
 ```text
 $ cerebro secrets set postgres --workspace ~/wikis/team-wiki
@@ -75,9 +89,9 @@ kept     postgres in the workspace's secrets store
 
 Off a terminal, it reads the value from standard input instead.
 
-## Name the store
+## Move a workspace you already have
 
-Set the store in the workspace's `settings.yaml`:
+Save the connection string first, as above. Then set the store in the workspace's `settings.yaml`:
 
 ```yaml
 store:
@@ -104,11 +118,7 @@ Cerebro creates its tables in the schema `cerebro`, and Factoid creates its own 
 
 ## Change the connection string
 
-Run `cerebro secrets set postgres` again while the old string still connects. Once the old one fails, Cerebro can't open the workspace to change it. Then:
-
-1. Take `store:` out of `settings.yaml` and run `cerebro trust`.
-2. Run `cerebro secrets set postgres` with the new string.
-3. Put `store:` back and run `cerebro trust` again.
+Run `cerebro secrets set postgres` again with the new string. It works even when the old string no longer connects.
 
 ## Delete the old SQLite files
 

@@ -124,15 +124,18 @@ from .store import (
     DEFAULT_PATH,
     RELEASE,
     SchemaError,
+    SQLiteStore,
     Store,
     behind_line,
     login_parts,
+    login_unset,
     open_store,
     release,
     scrubbed,
 )
 from .subscription import SIGN_IN, unready
 from .tokens import Tokens
+from .trust import adopt
 from .workspace import Workspace
 
 __all__ = ["KINDS", "Cerebro", "Masked", "MissingModelKey", "PassResult", "TokenIsLogin"]
@@ -424,6 +427,8 @@ def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, v
     return read(value) if read is not None else [value]
 
 
+BEFORE_LOGIN: set[Path] = set()  # each workspace init's walk runs on in this process while its store waits for its login
+
 class Cerebro:
     """One workspace, loaded from its folder. It loads only when `trusted` is True or its owner trusts it, as `trust`
     says: an untrusted folder is refused in one line, before anything of it is read or run."""
@@ -601,12 +606,19 @@ class Cerebro:
                 raise WorkspaceError(str(error)) from None
             try:
                 self.notices += tighten(self._private_paths(), self.root)
-                store = open_store(self.root, self.settings)
-                from . import __version__
+                try:
+                    store = open_store(self.root, self.settings)
+                except CerebroError as error:  # init's walk, before the store's login is set: nothing it writes is kept
+                    if not (login_unset(error) and self.root in BEFORE_LOGIN):
+                        raise
+                    store = SQLiteStore()
+                else:
+                    from . import __version__
 
-                if line := behind_line(store, __version__):
-                    store.close()
-                    raise SchemaError(line)
+                    if line := behind_line(store, __version__):
+                        store.close()
+                        raise SchemaError(line)
+                    adopt(self.root, store)
             except BaseException:
                 self._let_upgrade_go()
                 raise

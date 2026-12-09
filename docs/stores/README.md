@@ -91,6 +91,8 @@ class CustomStore(SQLiteStore):
 
 Then `settings.yaml` can set `class: custom`. Cerebro checks the contract and the releases as it loads the class, and refuses a store built for another Cerebro with what to install. For a name no installed package gives, it lists the names that are installed, so you can check the spelling.
 
+A person can then start a workspace on it with `cerebro init <folder> --store custom`. Set `title` on the class, such as `title = "PostgreSQL"`, for the name init's lines show. Without one, they show the store's name. If your store reads a login with `login(root, "custom")`, init ends by saying to set it with `cerebro secrets set custom`.
+
 ## What a store must do
 
 Subclass `cerebro.store.Store` and implement every method below. For each method's signature and docstring, and the fields of the data it takes, run `help(cerebro.store.Store)` and `help(cerebro.store.Identity)` and so on.
@@ -129,7 +131,6 @@ Import only from `cerebro.store`. Its `__all__` is the store contract, numbered 
 | `login(root, name)` | Return the workspace's id and the login its secrets hold under `name`, your store's own name, such as a connection string |
 | `error_line(error, login)` | Return an error's message on one line, with each part of the login masked |
 | `busy_line(path)` | Return the line to raise `StoreBusy` with |
-| `mend(name)` | Tell a person how to set the login kept under `name`, in an error that says it's missing or wrong |
 | `OPEN_WAIT` | Bound how long an open that must write waits for another writer. It's `brief_wait`'s default |
 
 ## Defaults you can override

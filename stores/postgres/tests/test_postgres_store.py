@@ -67,9 +67,7 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
     settings = workspace(tmp_path / "wiki", monkeypatch, None)
     with pytest.raises(StoreError) as refused:
         open_store(tmp_path / "wiki", settings)
-    assert str(refused.value) == ("no login is kept for the store: take store: out of settings.yaml and run cerebro "
-                                  "trust, run cerebro secrets set postgres, then put store: back and run cerebro trust "
-                                  "again")
+    assert str(refused.value) == "no login is kept for the store: run cerebro secrets set postgres"
     (tmp_path / "wiki" / "settings.yaml").write_text("store:\n  class: postgres\n")
     with pytest.raises(StoreError) as refused:
         open_store(tmp_path / "wiki", {"store": {"class": "postgres"}})
@@ -79,7 +77,7 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
     for wrong in ("postgresql://cerebro:hunter2-k3y@127.0.0.1:1/wiki", "postgres//cerebro:hunter2-k3y@127.0.0.1/wiki",
                   "host=127.0.0.1 port=1 password=hunter2-k3y tailX-of-it"):  # a password with a space, unquoted
         open_secrets("wiki-1", root=tmp_path / "wiki").set("postgres", wrong)
-        with pytest.raises(StoreError, match="does not open .* cerebro secrets set postgres, then put") as refused:
+        with pytest.raises(StoreError, match="does not open .* connection string with cerebro secrets set postgres$") as refused:
             open_store(tmp_path / "wiki", settings)
         said = str(refused.value)
         assert "hunter2" not in said and "tailX" not in said and "\n" not in said

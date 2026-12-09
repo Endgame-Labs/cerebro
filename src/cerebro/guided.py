@@ -728,6 +728,7 @@ class Walk:
     prove: Callable[[key_lobby.KeyRow, str], None] | None = None  # a key's proof call; the app's own when None
     mark: Callable[[Any], str] | None = None  # a mark as the menu's stream draws it
     new: bool = False
+    waits: str = ""  # the line the first run waits with while the workspace's store waits for its login
     checks: list[str] = field(default_factory=list)
     next: str = ""
     left: bool = field(default=False, init=False)  # Escape on the first step left the walk
@@ -1206,6 +1207,9 @@ class Walk:
         every model key set and something to read. Otherwise the walk says why it waits. It starts with no question:
         what to build is chosen after discovery. Once an article is written the first run has run, and the walk says
         nothing of it."""
+        if self.waits:
+            self.screen.say(self.waits)
+            return
         if not self._first_run_waits():
             self.next = "cerebro serve"
             return
