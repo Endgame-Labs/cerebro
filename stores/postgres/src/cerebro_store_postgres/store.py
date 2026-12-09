@@ -14,7 +14,7 @@ import math
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -37,22 +37,15 @@ from cerebro.store import (
     StoreError,
     Where,
     busy_line,
-    check_id,
-    check_value,
-    check_where,
     comparable,
     compares,
     compilation_from,
     error_line,
-    footnoted,
     identity_from,
     login,
-    made_unique,
     property_from,
     record_from,
-    scrubbed,
     stands,
-    utc,
     utc_text,
 )
 
@@ -83,7 +76,7 @@ class PostgresStore(Store):
     """The store of the workspace whose settings give it the id `workspace`, in one Postgres database. One connection
     per store, shared by its threads under a lock."""
 
-    contract = 1
+    contract = 2
 
     def __init__(self, dsn: str, workspace: str):
         self.dsn, self.workspace = dsn, workspace
@@ -241,9 +234,7 @@ class PostgresStore(Store):
     def _names(identity: Identity) -> list[str]:
         return sorted({identity.title.casefold(), *(alias.casefold() for alias in identity.aliases)})
 
-    def create(self, identity: Identity) -> None:
-        check_id(identity.id)
-        identity = self.titled(identity)
+    def _create(self, identity: Identity) -> None:
         with self._tx() as db:
             if db.execute("select 1 from articles where id = %s", (identity.id,)).fetchone():
                 raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
@@ -253,8 +244,7 @@ class PostgresStore(Store):
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
-    def set_identity(self, identity: Identity) -> None:
-        identity = self.titled(identity)
+    def _set_identity(self, identity: Identity) -> None:
         with self._tx() as db:
             collection = self._collection(db, identity.id)
             if collection != identity.collection:
@@ -272,8 +262,7 @@ class PostgresStore(Store):
         if rows:
             db.cursor().executemany("insert into keys values (%s, %s, %s)", rows)
 
-    def write_compilation(self, compilation: Compilation) -> list[str]:
-        compilation, changed, noted, quoted, _ = self.landed(compilation)
+    def _write_compilation(self, compilation: Compilation) -> None:
         with self._tx() as db:
             self._collection(db, compilation.article)
             db.execute(
@@ -281,7 +270,6 @@ class PostgresStore(Store):
                 "where article_id = %s), %s) on conflict (article_id, heading) do update set body = excluded.body",
                 (compilation.article, compilation.heading, compilation.article, json.dumps(asdict(compilation))))
             self._changed(db, "article", compilation.article)
-        return [*changed, *footnoted(quoted), *noted]
 
     def delete_compilation(self, article: str, heading: str) -> None:
         with self._tx() as db:
@@ -289,10 +277,8 @@ class PostgresStore(Store):
                           (article, heading)).rowcount:
                 self._changed(db, "article", article)
 
-    def set_field(self, article: str, name: str, prop: Property) -> None:
-        check_value(article, name, prop.value)
-        name, prop = self.valued(name, prop)
-        body = {"value": prop.value, "by": asdict(prop.by), "at": utc(prop.at, article, name), "cites": prop.cites}
+    def _set_field(self, article: str, name: str, prop: Property) -> None:
+        body = {"value": prop.value, "by": asdict(prop.by), "at": prop.at, "cites": prop.cites}
         with self._tx() as db:
             collection = self._collection(db, article)
             db.execute("insert into properties values (%s, %s, %s) on conflict (article_id, field) do update set "
@@ -352,11 +338,10 @@ class PostgresStore(Store):
             params += [collection, where.field, values[0] if len(values) == 1 else values]
         return f" and a.id in ({' union '.join(lookups)})", params
 
-    def query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
-              descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
-        check_where(where or [])
+    def _query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
+               descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
         sql, params = "select a.id from articles a", []
-        if order_by is not None:  # a list orders by its least item, a number before any text, as `order_key` says
+        if order_by is not None:  # a list orders by its least item, a number before any text
             sql += (" left join (select article_id, min(num) as n, min(txt) as t from property_values"
                     " where collection = %s and field = %s group by article_id) o on o.article_id = a.id")
             params += [collection, order_by]
@@ -397,17 +382,12 @@ class PostgresStore(Store):
         return [identity_from(json.loads(body)) for _, body in rows]
 
     # -- first-party records
-    def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
-        self.masked(record)
+    def _keep(self, record: Record) -> None:
         with self._tx() as db:
-            if unique:
-                made_unique(record, unique, [(body or {}).get("fields") or {} for (body,) in db.execute(
-                    "select body from records where source = %s and id != %s", (record.source, record.id))])
             seq = self._changed(db, "record", record.id)
             db.execute("insert into records values (%s, %s, %s, %s) on conflict (id) do update set source = "
                        "excluded.source, seq = excluded.seq, body = excluded.body",
                        (record.id, record.source, seq, json.dumps(asdict(record), default=str)))
-        return record
 
     def record(self, id: str) -> Record | None:
         row = self._all("select body from records where id = %s", (id,))
@@ -418,9 +398,8 @@ class PostgresStore(Store):
                 self._all("select body from records where source = %s order by seq", (source,))]
 
     # -- records a source listed and a pass has not read yet
-    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
-        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(self.masked(replace(record, body=None))),
-                                                                     default=str)) for record in records]
+    def _keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(record), default=str)) for record in records]
         with self._tx() as db:
             if drop:
                 db.execute("delete from unread where source = %s and id = any(%s)", (source, list(drop)))
@@ -436,9 +415,7 @@ class PostgresStore(Store):
             last = page[-1][:2]
 
     # -- logs and state
-    def append(self, log: str, data: dict[str, Any]) -> LogRow:
-        check_value(f"log {log}", "row", data)
-        data = scrubbed(data, self.scrubbing())
+    def _append(self, log: str, data: dict[str, Any]) -> LogRow:
         with self._tx() as db:
             seq = db.execute("insert into logs (log, body) values (%s, %s) returning seq",
                              (log, json.dumps(data))).fetchone()[0]
@@ -489,8 +466,7 @@ class PostgresStore(Store):
     def states_ending(self, suffix: str) -> list[str]:
         return [row[0] for row in self._all("select key from state where right(key, %s) = %s", (len(suffix), suffix))]
 
-    def set_state(self, key: str, value: Any) -> None:
-        check_value(f"state {key}", "value", value)
+    def _set_state(self, key: str, value: Any) -> None:
         with self._tx() as db:
             db.execute("insert into state values (%s, %s) on conflict (key) do update set value = excluded.value",
                        (key, json.dumps(value)))

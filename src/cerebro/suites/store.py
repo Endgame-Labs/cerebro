@@ -212,13 +212,6 @@ def test_logs_append_and_read_back_with_filters_and_from_a_point(store: Store) -
     assert store.rows("proposals", limit=1)[0].seq == first.seq
 
 
-def test_a_log_row_is_written_through_the_stores_scrub(store: Store) -> None:
-    store.scrub = lambda text: text.replace("sk-123456", "[secret]")
-    row = store.append("mcp-requests", {"args": {"text": "key sk-123456"}, "lines": ["sk-123456"], "n": 1})
-    assert row.data == store.rows("mcp-requests")[0].data == {"args": {"text": "key [secret]"}, "lines": ["[secret]"],
-                                                              "n": 1}
-
-
 def test_state_keeps_a_value_by_key_and_gives_the_keys_that_end_alike(store: Store) -> None:
     assert store.state("cursor:notes") is None
     store.set_state("cursor:notes", "7")

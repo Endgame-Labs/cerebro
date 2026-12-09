@@ -138,9 +138,9 @@ NOT_KNOWN = {UNSEARCHED: "its evidence searches facts by meaning, which asks a m
              UNRANKED: "its search is re-ranked by the decision model, which a dry run does not ask, so it cannot tell",
              UNTOLD: "its evidence tells or takes back a fact, which a dry run does not do, so it cannot tell",
              UNRUN: "its evidence runs a script, which a dry run does not run, so it cannot tell"}
-WRITES = ("create", "set_identity", "write_compilation", "delete_compilation", "set_field", "drop_field", "keep", "append",
-          "set_state", "keep_drops", "keep_unread")
-READS = ("article", "query", "named", "keyed", "collections", "record", "records", "unread", "rows", "latest",
+WRITES = ("_create", "_set_identity", "_write_compilation", "delete_compilation", "_set_field", "drop_field", "_keep",
+          "_append", "_set_state", "keep_drops", "_keep_unread")
+READS = ("article", "_query", "named", "keyed", "collections", "record", "records", "unread", "rows", "latest",
          "total", "drops", "cursor", "changed_since",
          "linking_to")
 _GONE = object()
@@ -159,16 +159,12 @@ class _Overlay(Store):
             return None if self.values[key] is _GONE else self.values[key]
         return self.inner.state(key)
 
-    def set_state(self, key: str, value: Any) -> None:
+    def _set_state(self, key: str, value: Any) -> None:
         self.values[key] = _GONE if value is None else copy.deepcopy(value)
 
-    def append(self, log: str, data: dict[str, Any]) -> LogRow:
+    def _append(self, log: str, data: dict[str, Any]) -> LogRow:
         self.dropped += 1
         return LogRow(log, 0, data)
-
-    def keep(self, record: Any, *, unique: Any = ()) -> Any:
-        self.dropped += 1
-        return record
 
     @contextlib.contextmanager
     def exclusive(self) -> Iterator[None]:

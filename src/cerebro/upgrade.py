@@ -225,13 +225,6 @@ def _lay_out(root: Path, plan: Plan) -> None:
     write_file(into / "AGENTS.md", GUIDE.format(release=_ours(), files="\n".join(files)))
 
 
-def waiting(root: Path) -> list[str]:
-    """A line for each release whose offered agent definitions wait to be brought in."""
-    return [f"{guide.parent.name}'s new agent definitions are waiting: point your coding agent at "
-            f"{UPGRADE.as_posix()}/{guide.parent.name}/AGENTS.md for instructions on how to bring them in"
-            for guide in sorted((root / UPGRADE).glob("*/AGENTS.md"))]
-
-
 def _summary(plan: Plan, notices: list[str]) -> list[str]:
     """What an upgrade says it did: its layout steps, what loading the workspace's files says, and its end."""
     lines = [f"store     {line}" for line in plan.layout]
@@ -246,7 +239,8 @@ def _announced(plan: Plan) -> list[str]:
     in, or none."""
     n = len(plan.offered)
     return [(f"notice    {_ours()} has {n} new agent definition{'s' * (n != 1)}: point your coding agent at "
-            f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring them in")] if n else []
+            f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring {'them' if n != 1 else 'it'} "
+            "in")] if n else []
 
 
 def _detail(plan: Plan, notices: list[str]) -> list[str]:
@@ -335,13 +329,12 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
         plan = _planned(root, store)
         if not (stopped or plan.layout or plan.record):  # no backup: only the definitions it offers are laid out
             said.append(f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade")
-            if not plan.offered or (root / UPGRADE / _ours() / "AGENTS.md").is_file():
-                said.extend(f"notice    {line}" for line in waiting(root))
-            elif dry_run:
-                said.extend([*_detail(plan, []), DRY_RUN])
-            else:
+            if plan.offered and not (root / UPGRADE / _ours() / "AGENTS.md").is_file():
+                if dry_run:
+                    said.extend([*_detail(plan, []), DRY_RUN])
+                    return None
                 _lay_out(root, plan)
-                said.extend(_announced(plan))
+            said.extend(_announced(plan))
             return None
         folder = last if stopped else root / BACKUPS / f"{plan.since}-{now():%Y%m%d-%H%M%S}"
         if type(store).backup is Store.backup or type(store).restore is Store.restore:  # revert needs both

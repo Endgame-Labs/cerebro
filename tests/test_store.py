@@ -253,6 +253,13 @@ class OlderShelfStore(ShelfStore):
     contract = CONTRACT - 1
 
 
+class OwnAppendStore(MemoryStore):
+    """A store made for an older Cerebro, which keeps a log row itself, where Cerebro masks it first."""
+
+    def append(self, log: str, data: dict[str, object]) -> LogRow:
+        return self._append(log, data)
+
+
 def installed(folder: Path, package: str, cerebro: str, stores: dict[str, str]) -> None:
     """A package beside Cerebro in `folder` that requires `cerebro`, as it names cerebro-core, and gives `stores`."""
     made = folder / f"{package}-0.1.0.dist-info"
@@ -298,6 +305,7 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
     ({"class": "cerebro.store:SQLiteStore:x"}, "is not a Store class"),
     ({"class": "cerebro.store.NoSuchStore"}, "store.class cerebro.store.NoSuchStore is not a Store class"),
     ({"class": "cerebro.fakes.MemoryStore", "shards": 2}, "does not suit the .*MemoryStore store .*shards"),
+    ({"class": f"{__name__}:OwnAppendStore"}, "is made for an older Cerebro: it writes append, where .* _append instead$"),
 ])
 def test_store_settings_no_store_can_open_are_refused_with_one_line(tmp_path: Path, block: object, says: str) -> None:
     with pytest.raises(StoreSettingsError, match=says) as refused:
@@ -379,13 +387,13 @@ class HeldStore(MemoryStore):
         with super().exclusive():
             yield
 
-    def set_state(self, key: str, value: object) -> None:
+    def _set_state(self, key: str, value: object) -> None:
         self._wait()
-        super().set_state(key, value)
+        super()._set_state(key, value)
 
-    def append(self, log: str, data: dict[str, object]) -> LogRow:
+    def _append(self, log: str, data: dict[str, object]) -> LogRow:
         self._wait()
-        return super().append(log, data)
+        return super()._append(log, data)
 
 
 def _at_once(call: Callable[[], object]) -> None:
@@ -412,16 +420,17 @@ def test_a_token_check_beside_another_writer_of_a_store_that_is_not_sqlite_answe
         _at_once(lambda: Tokens(store, lambda: datetime.datetime(2026, 11, 2, tzinfo=datetime.UTC)).check(f"Bearer {made.token}"))
 
 
-def test_a_request_log_row_on_a_store_that_is_not_sqlite_lands_after_the_answer_once_the_store_is_free() -> None:
+def test_a_request_log_row_on_a_store_that_is_not_sqlite_lands_masked_after_the_answer_once_the_store_is_free() -> None:
     store = HeldStore()
+    store.scrub = lambda text: text.replace("sk-123456", "[secret]")
     with store.beside.other:
-        _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find"}))
+        _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find", "args": {"name": "sk-123456"}}))
         assert store.rows("mcp-requests") == []
     for _ in range(100):
         if store.rows("mcp-requests"):
             break
         time.sleep(0.02)
-    assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find"}]
+    assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find", "args": {"name": "[secret]"}}]
 
 
 def test_a_store_that_gives_its_own_search_index_is_searched_with_it(tmp_path: Path) -> None:
