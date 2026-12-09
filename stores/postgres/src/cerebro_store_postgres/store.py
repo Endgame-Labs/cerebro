@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
@@ -56,13 +57,20 @@ WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", sig
 
 
 def refused(error: psycopg.Error, dsn: str) -> StoreError:
-    """What a person is told of a database that does not open, with the connection string masked. One that does not
-    read as a connection string, which the driver refuses with no state from a server, is not quoted, since the driver
-    quotes a piece of it that may be a password's."""
+    """What a person is told of a database that does not open, in one line with the connection string masked: the
+    driver's common failures in plain words, which match only a server's English messages, and any other as the driver
+    says its last try. One that does not read as a connection string, which the driver refuses with no state from a
+    server, is not quoted, since the driver quotes a piece of it that may be a password's."""
+    said = str(error).partition("\nMultiple connection attempts failed")[0]
+    if "password authentication failed" in said:
+        return StoreError("PostgreSQL refused the user name or password in the connection string")
+    if "Connection refused" in said or "failed to resolve host" in said:
+        return StoreError("no PostgreSQL server answers at the host and port in the connection string")
+    if re.search(r'database ".*" does not exist', said):
+        return StoreError("the database in the connection string doesn't exist on the PostgreSQL server")
     unread = isinstance(error, psycopg.ProgrammingError) and error.sqlstate is None
-    said = "it does not read as one" if unread else error_line(error, dsn)
-    return StoreError(f"the store's database does not open ({said}): check that the server is up, or keep the right "
-                      f"connection string with cerebro secrets set {PostgresStore.login_name}")
+    return StoreError("the connection string does not read as one PostgreSQL takes" if unread else
+                      f"the PostgreSQL database does not open ({error_line(Exception(said), dsn)})")
 
 
 def connected(dsn: str) -> psycopg.Connection[Any]:

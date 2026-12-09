@@ -18,7 +18,7 @@ import psycopg
 import pytest
 from cerebro_store_postgres import PostgresStore
 from cerebro_store_postgres.schema import APPLICATION
-from cerebro_store_postgres.store import WRITE
+from cerebro_store_postgres.store import WRITE, refused
 from click.testing import CliRunner
 from factoid.stores import Postgres
 from psycopg import sql
@@ -84,13 +84,30 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
     assert str(refused.value) == ("settings.yaml has no id, and the store finds its login by it: add a line such as "
                                   "id: team-wiki")
     (tmp_path / "wiki" / "settings.yaml").write_text("id: wiki-1\nstore:\n  class: postgres\n")
-    for wrong in ("postgresql://cerebro:hunter2-k3y@127.0.0.1:1/wiki", "postgres//cerebro:hunter2-k3y@127.0.0.1/wiki",
-                  "host=127.0.0.1 port=1 password=hunter2-k3y tailX-of-it"):  # a password with a space, unquoted
+    unread = "the connection string does not read as one PostgreSQL takes"
+    for wrong, said in (("postgresql://cerebro:hunter2-k3y@127.0.0.1:1/wiki", ("no PostgreSQL server answers at the "
+                         "host and port in the connection string")),
+                        ("postgres//cerebro:hunter2-k3y@127.0.0.1/wiki", unread),
+                        ("host=127.0.0.1 port=1 password=hunter2-k3y tailX-of-it", unread)):  # a password with a space
         open_secrets("wiki-1", root=tmp_path / "wiki").set("postgres", wrong)
-        with pytest.raises(StoreError, match="does not open .* connection string with cerebro secrets set postgres$") as refused:
+        with pytest.raises(StoreError) as refused:
             open_store(tmp_path / "wiki", settings)
-        said = str(refused.value)
-        assert "hunter2" not in said and "tailX" not in said and "\n" not in said
+        assert str(refused.value) == said
+
+
+def test_the_drivers_common_failures_each_read_as_one_plain_line_and_any_other_as_its_last_try_masked() -> None:
+    dsn = "postgresql://cerebro:hunter2-k3y@db.example:5432/wiki"
+    tried = "\nMultiple connection attempts failed. All failures were:\n- host: 'db.example': connection failed: {}"
+    for driver, said in (
+            ('FATAL:  password authentication failed for user "cerebro"',
+             "PostgreSQL refused the user name or password in the connection string"),
+            ('FATAL:  database "wiki" does not exist',
+             "the database in the connection string doesn't exist on the PostgreSQL server"),
+            ("server does not support SSL, but SSL was required for hunter2-k3y",
+             ("the PostgreSQL database does not open (connection failed: server does not support SSL, but SSL was "
+              "required for [secret])"))):
+        error = psycopg.OperationalError(f"connection failed: {driver}" + tried.format(driver))
+        assert str(refused(error, dsn)) == said
 
 
 def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the_password_masked(
@@ -134,7 +151,8 @@ def test_a_database_another_program_layout_or_workspace_made_or_a_role_may_not_r
         db.execute(sql.SQL("create role {} login password {}").format(  # the server's password, if it asks one
             sql.Identifier(role), sql.Literal(conninfo_to_dict(dsn).get("password") or "unasked")))
     try:
-        with pytest.raises(StoreError, match=r"does not open \(permission denied for schema cerebro\): check"):
+        with pytest.raises(StoreError, match=r"^the PostgreSQL database does not open \(permission denied for schema "
+                                             r"cerebro\)$"):
             PostgresStore(make_conninfo(dsn, user=role), "wiki-1")
     finally:
         with psycopg.connect(dsn, autocommit=True) as db:
