@@ -135,6 +135,20 @@ def _checked_workspace(root: Path | None, trust: bool = True) -> None:
             checked_settings(target)
 
 
+def _held_from_upgrade(root: Path | None) -> None:
+    """Hold the workspace at `root` against cerebro upgrade until the command ends, as opening it does, refused while
+    one runs. A folder with no .cerebro/ has none running, and no lock is made in it."""
+    from .private import held_from_upgrade
+
+    target = (root or Path.cwd()).resolve()
+    try:
+        held = held_from_upgrade(target) if (target / ".cerebro").is_dir() else None
+    except BlockingIOError as error:
+        raise click.ClickException(str(error)) from None
+    if held is not None:
+        click.get_current_context().call_on_close(functools.partial(os.close, held))
+
+
 def _root_option(fn: Callable[..., Any]) -> Callable[..., Any]:
     return click.option("--workspace", "root", type=click.Path(path_type=Path, file_okay=False), default=None,
                         callback=_named_before, help="The workspace folder. The default is the current folder.")(fn)
@@ -792,6 +806,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True) -> None
             return
     else:
         _checked_workspace(target)  # the walk writes nothing into a workspace its owner has not trusted
+        _held_from_upgrade(target)
         if not drawn:
             _echo(f"workspace {target}", cap=None)
         else:  # the summary of a workspace that is there
@@ -1088,6 +1103,7 @@ def trust_command(folder: Path | None, root: Path | None, new_id: bool) -> None:
     target = (folder or root or Path.cwd()).resolve()
     if not (target / "settings.yaml").is_file():
         raise _Whole(f"{target} is not a workspace (no settings.yaml in it): name the workspace's folder")
+    _held_from_upgrade(target)  # before the trust check opens the store
     try:
         known = trusting.trusted(target)
     except CerebroError:
@@ -1418,6 +1434,7 @@ def agents_new(id: str, root: Path | None) -> None:
     """Scaffold agents/ID.md: frontmatter and a prompt to fill in. The folder is the collection, and the name is
     the role: curator, article, subagents/<name>, or any other name for one article."""
     _checked_workspace(root)
+    _held_from_upgrade(root)
     made = scaffold.new_agent(root or Path.cwd(), id)
     _echo(f"wrote    {made.path}")
     for line in made.notes:
@@ -2161,6 +2178,7 @@ def prompts_list(root: Path | None, as_json: bool) -> None:
 def prompts_eject(name: str, root: Path | None) -> None:
     """Copy the bundled prompt NAME into prompts/NAME.md, to edit. Runs read the copy from then on."""
     _checked_workspace(root)
+    _held_from_upgrade(root)
     made = scaffold.eject_prompt(root or Path.cwd(), name)
     _echo(f"wrote    {made.path}")
     _echo(f"next     {made.next}")
@@ -2182,6 +2200,7 @@ def sources() -> None:
 def sources_new(name: str, root: Path | None, globs: tuple[str, ...], extract: str) -> None:
     """Scaffold sources/NAME.yaml: a folder of files, one record per file. With no --glob, it reads NAME/**/*.md."""
     _checked_workspace(root)
+    _held_from_upgrade(root)
     made = scaffold.new_source(root or Path.cwd(), name, globs, extract)
     _echo(f"wrote    {made.path}")
     _echo(f"next     {made.next.removesuffix('cerebro serve --once')}cerebro sources check {name}")

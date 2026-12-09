@@ -391,15 +391,16 @@ def test_nothing_opens_the_workspace_while_undo_runs_and_undo_still_ends_exact(t
     upgrade.upgrade(root)
     real, said = upgrade._factoid_back, []
 
-    def opened_meanwhile(*args: object) -> None:  # a command, and an MCP client's session, as Factoid's files go back
-        for command in (["status"], ["mcp"]):
+    def opened_meanwhile(*args: object) -> None:  # each command that opens or writes it, as Factoid's files go back
+        for command in (["status"], ["mcp"], ["agents", "new", "things/curator"], ["sources", "new", "papers"],
+                        ["prompts", "eject", "rules"], ["trust"], ["init"]):
             said.append(CliRunner().invoke(main, [*command, "--workspace", str(root)], prog_name="cerebro"))
         real(*args)  # type: ignore[arg-type]
 
     monkeypatch.setattr(upgrade, "_factoid_back", opened_meanwhile)
     upgrade.undo(root)
     assert [(r.exit_code, r.output) for r in said] == [
-        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 2
+        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 7
     assert _held(root) == before
 
 
