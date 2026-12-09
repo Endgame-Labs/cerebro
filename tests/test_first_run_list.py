@@ -179,22 +179,22 @@ def test_an_article_whose_evidence_empties_out_keeps_its_text_and_says_it_ran_an
     assert _compiled_step(AGENT, again)["mark"] == "ran"
 
 
-# -- a list declined whole ends the first run, and a curator that proposed nothing still proposes, whatever its
-#    authority
+# -- a list declined whole ends the first run, and each curator still proposes, whatever its authority, until a
+#    person accepts one of its admits
 
-def test_a_declined_list_ends_the_first_run_and_a_curator_that_proposed_nothing_still_proposes(
-        tmp_path: Path) -> None:
+def test_a_declined_list_ends_the_first_run_and_each_curator_still_proposes(tmp_path: Path) -> None:
     from cerebro.curate import proposing
     from cerebro.first_run import KEY
 
     root = lay_out_workspace(tmp_path)
-    path = root / "agents" / "parts" / "curator.md"  # the authority to admit on its own, which proposal mode outranks
-    path.write_text(path.read_text().replace("---\n", "---\nauthority: { admit: true }\n", 1))
+    for name in ("things", "parts"):  # the authority to admit on its own, which proposal mode outranks
+        path = root / "agents" / name / "curator.md"
+        path.write_text(path.read_text().replace("---\n", "---\nauthority: { admit: true }\n", 1))
     script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
     with open_it(root, script) as workspace:
         run(workspace, choose=review_rest(workspace), say=lambda line: None)  # declined whole
         assert workspace.store.state(KEY)["status"] == "done"
-        assert proposing(workspace.store, "parts/curator")
+        assert proposing(workspace.store, "things/curator") and proposing(workspace.store, "parts/curator")
 
 
 def test_on_a_pseudo_terminal_approve_leaves_no_line_of_the_list_on_the_screen() -> None:

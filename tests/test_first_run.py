@@ -806,6 +806,17 @@ def test_a_first_run_begun_with_its_days_keeps_them_with_its_session(tmp_path: P
         assert workspace.store.state(KEY)["days"] == 7 and {f.record for f in workspace.extraction.facts()} == set()
 
 
+def test_a_first_run_the_cap_cut_with_nothing_proposed_begins_again_at_the_next_run(tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path, budget="  first_run_usd: 0.001\n", knowledge=True)
+    script = Script({"things/curator": []}, spend=200_000)  # its one run spends past the cap and proposes nothing
+    with open_it(root, script) as workspace:
+        out = run(workspace, choose=Choices.starter)
+        assert out is not None and any(line.startswith("Nothing to propose: the wiki starts empty") for line in out.lines)
+        assert in_first_run(workspace) and script.ran == ["things/curator"]
+        run(workspace, choose=Choices.starter)
+        assert len(script.ran) > 1  # a new first run asks its curators again
+
+
 def test_a_curator_the_cap_cut_at_discovery_is_not_asked_after_the_decision(tmp_path: Path) -> None:
     root = lay_out_workspace(tmp_path, budget="  first_run_usd: 0.001\n", knowledge=True)
     script = Script({"things/curator": list(ADMITS), "topics/curator": list(TOPIC)}, spend=200_000)

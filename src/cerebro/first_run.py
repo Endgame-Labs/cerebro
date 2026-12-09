@@ -73,6 +73,7 @@ from .curate import (
 from .errors import CerebroError
 from .held import (
     BUILDING,
+    DECLINED,
     PREVIEW_DAYS,
     own_names,
     own_side,
@@ -373,10 +374,11 @@ class LocalApproval(Approval):
 
     def _list_declined(self) -> bool:
         """Whether the first run's list stands declined whole: its session is under way, a person accepted nothing of
-        it since it began, and no row of it waits."""
+        it since it began and rejected some of it, and no row of it waits."""
         session = _state(self.workspace) or {}
-        return session.get("status") not in (None, "done") \
-            and not _decided_since(self.workspace, str(session.get("at") or ""))[0] and not self._waiting(session)
+        accepted, declined = _decided_since(self.workspace, str(session.get("at") or ""))
+        return session.get("status") not in (None, "done", DECLINED) and not accepted and bool(declined) \
+            and not self._waiting(session)
 
     def _not_compiling(self, collections: list[str]) -> None:
         """Refuse, before anything is decided, a batch that accepts an article of one of `collections` a compile is
@@ -639,9 +641,9 @@ def begin(workspace: Cerebro, days: int = PREVIEW_DAYS) -> dict[str, Any] | None
     """The first run's session, begun when the workspace is in its first run and has none yet, to preview `days`, or
     None."""
     session = _state(workspace)
-    if session is not None:
+    if session is not None and session.get("status") != DECLINED:
         return session if session.get("status") != "done" else None
-    if not in_first_run(workspace):
+    if session is None and not in_first_run(workspace):
         return None
     session = {"status": "discovering", "at": stamp(workspace.clock()), "days": days, "read": False, "todo": None,
                "runs": [], "lists": {}, "unfinished": [], "raised": 0.0, "stopped": "", "cut": []}
@@ -1127,8 +1129,12 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
         capped = any(listed.state == "budget" for listed in pile.lists)
         if declined or shown or capped:  # nothing waits and nothing of this list was
             # approved, however it was declined, at the list, through review or decide, or cut at the cap, so
-            # nothing is built and the first run is done
-            _done(workspace)
+            # nothing is built: a person's no ends the first run, and a cut alone begins a new one at the next run
+            if declined or shown:
+                _done(workspace)
+            else:
+                _save(workspace, {"status": DECLINED, "at": stamp(workspace.clock())})
+                workspace.store.set_state(FAILED, None)  # a first run that ran to a list ends the failures in a row
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)

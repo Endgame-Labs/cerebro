@@ -1905,8 +1905,8 @@ def test_a_record_an_article_a_curator_admits_mid_pass_has_a_key_of_is_read_befo
                       agent_run=run, clock=lambda: NOW)
     cerebro.store.set_state(KEY, {"status": "done", "at": "2026-11-01T09:00:00Z"})  # past its first run, and the
     propose(cerebro.store, Proposal("p_1", "article.admit", "people/ann-ross", Caller("people/curator", "agent"),
-                                    "2026-11-01T09:00:00Z", status="rejected", decided_by=Caller("you", "person"),
-                                    decided_at="2026-11-02T09:00:00Z"))  # curator's own, which a person decided
+                                    "2026-11-01T09:00:00Z", status="accepted", decided_by=Caller("you", "person"),
+                                    decided_at="2026-11-02T09:00:00Z"))  # curator's own, which a person accepted
     cerebro.run_once(agents=False)  # what the source lists stays unread: no article has its key
     if when == "listed now":
         notes.add(note)
