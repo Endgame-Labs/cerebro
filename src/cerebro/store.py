@@ -33,7 +33,8 @@ of the block goes to its constructor as a keyword argument, or to its `from_sett
       path: .cerebro/cerebro.sqlite
 
 Such a class subclasses `Store`, implements the contract its methods list, and passes the `Store` suite of
-`cerebro.suites`, as docs/stores.md says. A class found by name states the contract and the releases it supports.
+`cerebro.suites`, as docs/stores.md says. A class found by name states the contract it keeps, and its package the
+releases it runs on.
 The SQLite store stamps its file with a schema version, and refuses a file of another version, which it never
 upgrades. Each write is one short transaction under the file's write lock. One that cannot take the lock in time
 raises `StoreBusy`, and one the file or its disk refuses raises `StoreUnwritable`.
@@ -70,11 +71,15 @@ from .private import make_file, make_folder
 from .search import DurableIndex, Hit, Index
 from .window import utc_text
 
+# What a store may use, the store contract that `CONTRACT` numbers: the data it keeps, its errors, and its helpers.
 __all__ = [
-    "CONTRACT", "DEFAULT_PATH", "LOGS", "OPS", "RELEASE", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError",
-    "SQLiteIndex", "SQLiteStore", "SchemaError", "Store", "StoreError", "StoreSettingsError", "Where", "behind_line",
-    "check_id", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
-    "release", "scrubbed", "store_exists", "update_state", "utc",
+    "CONTRACT", "DEFAULT_PATH", "LOGIN", "LOGS", "MEND", "OPEN_WAIT", "OPS", "RELEASE", "SCHEMA_VERSION",
+    "SETTINGS_KEYS", "Article", "Compilation", "DurableIndex", "Hit", "Identity", "LogRow", "Property",
+    "PropertyError", "Record", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store", "StoreBusy", "StoreError",
+    "StoreSettingsError", "StoreUnwritable", "Where", "behind_line", "busy_line", "check_id", "check_value",
+    "check_where", "comparable", "compares", "compilation_from", "error_line", "footnoted", "identity_from", "login",
+    "login_parts", "made_unique", "open_store", "order_key", "own_key", "property_from", "record_from", "release",
+    "scrubbed", "stands", "store_exists", "update_state", "utc", "utc_text",
 ]
 
 
@@ -88,6 +93,10 @@ LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
 CONTRACT = 1  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
+LOGIN = "store"  # the secret a store's login is kept under, such as a database's connection string
+# How a person keeps a store's login, since a workspace opens its store before any command runs on it.
+MEND = (f"take store: out of settings.yaml and run cerebro trust, run cerebro secrets set {LOGIN}, then put store: "
+        "back and run cerebro trust again")
 
 
 class StoreError(CerebroError, ValueError):
@@ -172,7 +181,7 @@ def check_where(where: list[Where]) -> None:
             raise StoreError(f"query operator {predicate.op!r} on {predicate.field} is not one of {', '.join(OPS)}")
 
 
-def _scalar(value: Any) -> tuple[str, Any] | None:
+def comparable(value: Any) -> tuple[str, Any] | None:
     """A value as the store compares it: ("n", a float) or ("t", lower-case text), or None if it does not compare."""
     if isinstance(value, bool):
         return "t", "true" if value else "false"
@@ -188,9 +197,9 @@ def compares(value: Any, op: str, want: Any) -> bool:
     meets it when any item does."""
     if op == "in":
         return any(compares(value, "=", item) for item in (want if isinstance(want, list) else [want]))
-    goal = _scalar(want)
+    goal = comparable(want)
     for item in value if isinstance(value, list) else [value]:
-        have = _scalar(item)
+        have = comparable(item)
         if have is None or goal is None or have[0] != goal[0]:
             continue
         a, b = have[1], goal[1]
@@ -202,7 +211,7 @@ def compares(value: Any, op: str, want: Any) -> bool:
 
 def order_key(value: Any) -> tuple[int, Any]:
     """The key a store orders by: numbers before text, and no value last."""
-    items = [s for s in (_scalar(v) for v in (value if isinstance(value, list) else [value])) if s is not None]
+    items = [s for s in (comparable(v) for v in (value if isinstance(value, list) else [value])) if s is not None]
     if not items:
         return (2, 0)
     kind, low = min(items)
@@ -300,10 +309,9 @@ class Store:
 
     scrub: Callable[[str], str] | None = None
     masks: Callable[[], Callable[[str], str]] | None = None
-    # What a class a package gives by name supports, checked as it loads: the `CONTRACT` it keeps, and the releases of
-    # Cerebro it runs on, from the first to the first it does not.
+    # The `CONTRACT` a class a package gives by name keeps, checked as it loads, with the releases of Cerebro its
+    # package requires.
     contract: int | None = None
-    releases: tuple[str, str] | None = None
 
     def scrubbing(self) -> Callable[[str], str] | None:
         """The mask one write uses: of every value the secrets store holds when `masks` is set, else `scrub`."""
@@ -550,6 +558,10 @@ class Store:
         raise NotImplementedError(f"the store class {type(self).__name__} cannot restore a backup")
 
     # With a working default, which a store overrides when it can do better.
+    def drop_backup(self, label: str) -> None:
+        """Remove the copy `backup` made under `label`, which an upgrade that changed nothing leaves unused. The
+        default removes nothing, for a store that keeps its copy in the folder of the upgrade's backup."""
+
     def migrate_layout(self, *, dry_run: bool = False) -> list[str]:
         """Bring the store's own tables and indexes to this Cerebro's layout, unless `dry_run`, and give a line for each
         step, none when it is current. Cerebro runs on no store that gives a step. A store with no layout gives none."""
@@ -638,6 +650,38 @@ def behind_line(store: Store, ours: str) -> str:
     return ""
 
 
+# -- A store's login, which its workspace's secrets store keeps
+def login(root: Path) -> tuple[str, str]:
+    """The id `settings.yaml` gives the workspace at `root`, which opens its secrets store, and the login that store
+    keeps for the workspace's store, as `LOGIN`."""
+    from .secrets import SecretNotFound, open_secrets
+    from .trust import settings_id
+
+    workspace = settings_id(root)
+    if not workspace:
+        raise StoreError("settings.yaml has no id, which opens the secrets store the store reads its login from: add a "
+                         "line such as id: notes-wiki")
+    try:
+        return workspace, open_secrets(workspace, root=root).get(LOGIN)
+    except SecretNotFound:
+        raise StoreError(f"the secrets store keeps no {LOGIN}, the login the store reads: to keep it, {MEND}") from None
+
+
+def login_parts(login: str) -> list[str]:
+    """What of a store's login every line masks: the whole of it, and each password in it, as a database source's."""
+    from .connectors.database import DatabaseConnector
+
+    return DatabaseConnector.login_secrets(login)
+
+
+def error_line(error: BaseException, login: str = "") -> str:
+    """What `error` says, on one line, with each part of a store's `login` masked."""
+    from .connector import one_line
+    from .secrets import Scrubber
+
+    return one_line(Scrubber.of(login_parts(login) if login else [])(str(error)))
+
+
 # -- Which store a workspace opens
 SETTINGS_KEYS = {"store": {"class": None, "path": None}}  # a class other than sqlite takes its own, as _fits checks
 DEFAULT_PATH = ".cerebro/cerebro.sqlite"
@@ -653,7 +697,6 @@ def _fits(call: Any, name: str, *args: Any, **options: Any) -> None:
 
 
 STORES = "cerebro.stores"  # the entry points a package names its store classes under
-PACKAGE = "cerebro-store-{}"  # the package that gives a store by its name, as Cerebro's own store packages are named
 
 
 def _store_class(name: str) -> type[Store]:
@@ -661,10 +704,12 @@ def _store_class(name: str) -> type[Store]:
     which must support this Cerebro."""
     point = None
     if ":" not in name and "." not in name:
-        point = next(iter(entry_points(group=STORES, name=name)), None)
+        installed = entry_points(group=STORES)
+        point = next(iter(installed.select(name=name)), None)
         if point is None:
-            raise StoreSettingsError(f"settings.yaml store.class {name} is not installed: install "
-                                     f"{PACKAGE.format(name)} beside Cerebro")
+            raise StoreSettingsError(f"settings.yaml store.class {name} is not a store installed beside Cerebro: check "
+                                     "its spelling, or install the package that gives it. Installed: "
+                                     f"{', '.join(sorted(installed.names)) or 'none'}")
         name = point.value
     module, _, attr = name.partition(":") if ":" in name else name.rpartition(".")
     try:
@@ -681,18 +726,20 @@ def _store_class(name: str) -> type[Store]:
 
 
 def _supported(found: type[Store], point: EntryPoint) -> None:
-    """Refuse a class a package gives by name unless it keeps this `CONTRACT` and runs on this release, as it states.
-    A Cerebro of no release, run from a tree, checks the contract alone."""
+    """Refuse a class a package gives by name unless it keeps this `CONTRACT` and its package requires releases of
+    cerebro-core that hold this one, written as >=first,<before. A Cerebro of no release, run from a tree, checks the
+    rest."""
     from . import __version__
 
-    low, below = found.releases or ("", "")
-    first, last, ours = release(low), release(below), release(__version__)
+    package = point.dist  # each point `entry_points` gives names the package it came in
+    spec = next((need.split(";")[0][len("cerebro-core"):] for need in package.requires or []
+                 if re.split(r"[\s(<>=!~;\[]", need, maxsplit=1)[0] == "cerebro-core"), "")
+    held = dict(re.findall(r"(>=|<)\s*([^,\s)]+)", spec))
+    first, last, ours = release(held.get(">=")), release(held.get("<")), release(__version__)
     if found.contract != CONTRACT or first is None or last is None or (ours is not None and not first <= ours < last):
-        package = point.dist  # each point `entry_points` gives names the package it came in
         raise StoreSettingsError(f"settings.yaml store.class {point.name} is {package.name} {package.version}, made "
-                                 f"for store contract {found.contract} and Cerebro {low or '?'} up to {below or '?'}, "
-                                 f"and this is Cerebro {__version__} with store contract {CONTRACT}: install a "
-                                 f"{package.name} made for it")
+                                 f"for store contract {found.contract} and cerebro-core{spec}, and this is Cerebro "
+                                 f"{__version__} with store contract {CONTRACT}: install a {package.name} made for it")
 
 
 def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
@@ -724,8 +771,8 @@ def _named(root: Path, settings: dict[str, Any] | None) -> tuple[type[Store], di
                                      "spelling")
     name = options.pop("class", "sqlite")
     if not isinstance(name, str) or not name:
-        raise StoreSettingsError(f"settings.yaml store.class is {name!r}: write sqlite, or a store class as "
-                                 "module:Class")
+        raise StoreSettingsError(f"settings.yaml store.class is {name!r}: write sqlite, a store's name, or a store "
+                                 "class as module:Class")
     cls: type[Store] = SQLiteStore if name == "sqlite" else _store_class(name)
     _fits(cls.from_settings, name, Path(root), **options)
     return cls, options
@@ -1341,7 +1388,7 @@ class SQLiteStore(Store):
             if not stands(field):
                 value = None
         for item in value if isinstance(value, list) else [value]:
-            if (scalar := _scalar(item)) is not None:
+            if (scalar := comparable(item)) is not None:
                 num, txt = (scalar[1], None) if scalar[0] == "n" else (None, scalar[1])
                 db.execute("insert into property_values values (?,?,?,?,?)", (collection, article, field, num, txt))
 
@@ -1366,7 +1413,7 @@ class SQLiteStore(Store):
         op = "=" if where.op == "in" else where.op
         by_column: dict[str, list[Any]] = {}
         for want in wants:
-            if (scalar := _scalar(want)) is not None:
+            if (scalar := comparable(want)) is not None:
                 by_column.setdefault("num" if scalar[0] == "n" else "txt", []).append(scalar[1])
         if not by_column:
             return " and 0", []

@@ -244,35 +244,41 @@ def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) 
 
 
 class ShelfStore(MemoryStore):
-    """A store a package installed beside Cerebro gives by name, made for this Cerebro."""
+    """A store a package installed beside Cerebro gives by name, made for this Cerebro's store contract."""
 
-    contract, releases = CONTRACT, ("0.0.1", "99")
+    contract = CONTRACT
 
 
 class OlderShelfStore(ShelfStore):
     contract = CONTRACT - 1
 
 
-class LaterShelfStore(ShelfStore):
-    releases = ("98", "99")
+def installed(folder: Path, package: str, cerebro: str, stores: dict[str, str]) -> None:
+    """A package beside Cerebro in `folder` that requires `cerebro` of cerebro-core and gives `stores` by name."""
+    made = folder / f"{package}-0.1.0.dist-info"
+    made.mkdir()
+    (made / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {package}\nVersion: 0.1.0\n"
+                                   f"Requires-Dist: cerebro-core{cerebro}\n")
+    (made / "entry_points.txt").write_text("[cerebro.stores]\n" + "".join(
+        f"{name} = {__name__}:{store}\n" for name, store in stores.items()))
 
 
 def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_for_another_cerebro(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    package = tmp_path / "shelf-0.1.0.dist-info"
-    package.mkdir()
-    (package / "METADATA").write_text("Metadata-Version: 2.1\nName: shelf\nVersion: 0.1.0\n")
-    (package / "entry_points.txt").write_text("[cerebro.stores]\n" + "".join(
-        f"{name} = {__name__}:{made}\n" for name, made in (("shelf", "ShelfStore"), ("older", "OlderShelfStore"),
-                                                           ("later", "LaterShelfStore"))))
+    installed(tmp_path, "shelf", "<99,>=0.0.1", {"shelf": "ShelfStore", "older": "OlderShelfStore"})
+    installed(tmp_path, "later", ">=98,<99", {"later": "ShelfStore"})
     monkeypatch.syspath_prepend(str(tmp_path))
     with open_store(tmp_path, {"store": {"class": "shelf"}}) as store:
         assert type(store) is ShelfStore
-    for name, made in (("older", f"store contract {CONTRACT - 1} and Cerebro 0.0.1 up to 99"),
-                       ("later", f"store contract {CONTRACT} and Cerebro 98 up to 99")):
-        with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is shelf 0.1.0, made for "
-                                                     f"{made}, and this is Cerebro .* install a shelf made for it$"):
+    for name, made in (("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1"),
+                       ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core>=98,<99")):
+        with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is {made}, and this is "
+                                                     f"Cerebro .* install a {made.split()[0]} made for it$"):
             open_store(tmp_path, {"store": {"class": name}})
+    with pytest.raises(StoreSettingsError, match="^settings.yaml store.class shlef is not a store installed beside "
+                                                 "Cerebro: check its spelling, or install the package that gives it. "
+                                                 "Installed: later, older, .*shelf$"):
+        open_store(tmp_path, {"store": {"class": "shlef"}})
 
 
 @pytest.mark.parametrize(("block", "says"), [
@@ -286,7 +292,6 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
     ({"class": ":SQLiteStore"}, "store.class :SQLiteStore is not a Store class"),
     ({"class": "cerebro.store:SQLiteStore:x"}, "is not a Store class"),
     ({"class": "cerebro.store.NoSuchStore"}, "store.class cerebro.store.NoSuchStore is not a Store class"),
-    ({"class": "nosuch"}, "store.class nosuch is not installed: install cerebro-store-nosuch beside Cerebro$"),
     ({"class": "cerebro.fakes.MemoryStore", "shards": 2}, "does not suit the .*MemoryStore store .*shards"),
 ])
 def test_store_settings_no_store_can_open_are_refused_with_one_line(tmp_path: Path, block: object, says: str) -> None:

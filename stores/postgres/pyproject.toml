@@ -6,7 +6,7 @@ license = "MIT"
 requires-python = ">=3.13"
 authors = [{ name = "Endgame Labs, Inc." }]
 dependencies = [
-    "cerebro-core>=0.1.11,<0.2",  # the releases PostgresStore.releases names
+    "cerebro-core>=0.1.11,<0.2",  # the releases it runs on, which Cerebro checks as it loads the store
     "psycopg[binary]>=3.2,<4",
 ]
 

@@ -21,116 +21,120 @@ from typing import Any
 import psycopg
 from psycopg import errors
 
-from cerebro.article import Article, Compilation, Identity, Property, stands
-from cerebro.connector import Record, one_line
-from cerebro.connectors.database import DatabaseConnector
-from cerebro.search import DurableIndex
-from cerebro.secrets import Scrubber, SecretNotFound, open_secrets
 from cerebro.store import (
+    MEND,
     OPEN_WAIT,
+    Article,
+    Compilation,
+    DurableIndex,
+    Identity,
     LogRow,
+    Property,
+    Record,
     SchemaError,
     Store,
     StoreBusy,
     StoreError,
     Where,
-    _scalar,
     busy_line,
     check_id,
     check_value,
     check_where,
+    comparable,
     compares,
     compilation_from,
+    error_line,
     footnoted,
     identity_from,
+    login,
     made_unique,
     property_from,
     record_from,
     scrubbed,
+    stands,
     utc,
+    utc_text,
 )
-from cerebro.trust import settings_id
-from cerebro.window import utc_text
 
 from .schema import APPLICATION, LAYOUT, SCHEMAS, TABLES, copied
 
-SECRET = "store"  # the name the workspace's secrets store keeps the connection string under
 WAIT = 30.0  # seconds a write waits for another process's before it says the store is busy
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
 
 
-def connection_string(root: Path) -> str:
-    """The connection string the secrets store of the workspace at `root` keeps for its store."""
-    workspace = settings_id(root)
-    if not workspace:
-        raise StoreError("settings.yaml has no id, which opens the secrets store the postgres store reads its "
-                         "connection string from: add a line such as id: notes-wiki")
-    try:
-        return open_secrets(workspace, root=root).get(SECRET)
-    except SecretNotFound:
-        raise StoreError(f"the secrets store keeps no {SECRET}, the connection string the postgres store reads: "
-                         "take store: out of settings.yaml and run cerebro trust, keep it with cerebro secrets set "
-                         f"{SECRET}, then put store: back and run cerebro trust again") from None
+def refused(error: psycopg.Error, dsn: str) -> StoreError:
+    """What a person is told of a database that does not open, with the connection string masked. One that does not
+    read as a connection string, which the driver refuses with no state from a server, is not quoted, since the driver
+    quotes a piece of it that may be a password's."""
+    unread = isinstance(error, psycopg.ProgrammingError) and error.sqlstate is None
+    said = "it does not read as one" if unread else error_line(error, dsn)
+    return StoreError(f"the store's database does not open ({said}): check that the server is up, or keep the right "
+                      f"connection string: {MEND}")
 
 
 def connected(dsn: str) -> psycopg.Connection[Any]:
-    """A connection to the store's database, or a refusal that says why with the connection string masked."""
     try:
         return psycopg.connect(dsn, autocommit=True, application_name=APPLICATION, prepare_threshold=None)
     except psycopg.Error as error:
-        hide = Scrubber.of(DatabaseConnector.login_secrets(dsn))
-        raise StoreError(f"the store's database does not open ({one_line(hide(str(error)))}): check the connection "
-                         f"string kept as {SECRET}, and that the server is up") from None
+        raise refused(error, dsn) from None
 
 
 class PostgresStore(Store):
-    """The store in one Postgres database. One connection per store, shared by its threads under a lock."""
+    """The store of the workspace whose settings give it the id `workspace`, in one Postgres database. One connection
+    per store, shared by its threads under a lock."""
 
     contract = 1
-    releases = ("0.1.11", "0.2")
 
-    def __init__(self, dsn: str):
-        self.dsn = dsn
+    def __init__(self, dsn: str, workspace: str):
+        self.dsn, self.workspace = dsn, workspace
         self._lock, self._depth, self._waits = threading.RLock(), 0, threading.local()
         self.conn = connected(dsn)
-        self.conn.execute("set search_path to cerebro")
         try:
+            self.conn.execute("set search_path to cerebro")
             self._stamp()
+        except psycopg.Error as error:
+            self.conn.close()
+            raise refused(error, dsn) from None
         except BaseException:
             self.conn.close()
             raise
 
     @classmethod
     def from_settings(cls, root: Path) -> PostgresStore:
-        return cls(connection_string(root))
+        workspace, dsn = login(root)
+        return cls(dsn, workspace)
 
     @classmethod
     def exists(cls, root: Path) -> bool:
-        with connected(connection_string(root)) as db:
+        with connected(login(root)[1]) as db:
             return db.execute("select to_regclass('cerebro.meta') is not null").fetchone()[0]
 
     def _stamp(self) -> None:
-        """Make the tables in a new database, and refuse one that holds another program's or another layout. A store
-        made already is only read, so an open never waits behind another process's write."""
-        if self._layout() == {"application": APPLICATION, "layout": LAYOUT}:
+        """Make the tables in a new database, and refuse one that holds another program's, another layout or another
+        workspace. A store made already is only read, so an open never waits behind another process's write."""
+        made = {"application": APPLICATION, "layout": LAYOUT, "workspace": self.workspace}
+        if self._meta() == made:
             return
         with self.brief_wait(OPEN_WAIT), self._tx() as db:
             db.execute("create schema if not exists cerebro")
-            if (meta := self._layout()) is None:
+            if (meta := self._meta()) is None:
                 if db.execute("select 1 from information_schema.tables where table_schema = 'cerebro'").fetchone():
                     raise SchemaError("schema cerebro of the store's database holds another program's tables: give "
                                       "Cerebro a database of its own")
                 for statement in TABLES.split(";"):
                     db.execute(statement)
-                db.execute("insert into meta values ('application', %s), ('layout', %s)", (APPLICATION, LAYOUT))
-            elif meta != {"application": APPLICATION, "layout": LAYOUT}:
+                db.cursor().executemany("insert into meta values (%s, %s)", list(made.items()))
+            elif {k: meta.get(k) for k in ("application", "layout")} != {"application": APPLICATION, "layout": LAYOUT}:
                 raise SchemaError("schema cerebro of the store's database was made by another version of the "
                                   "postgres store, which this one cannot read: install the version that made it")
+            elif meta.get("workspace") != self.workspace:
+                raise SchemaError(f"the store's database holds the workspace {meta.get('workspace')}, not this one, "
+                                  f"{self.workspace}: give each workspace a database of its own")
 
-    def _layout(self) -> dict[str, str] | None:
+    def _meta(self) -> dict[str, str] | None:
         if not self._all("select to_regclass('cerebro.meta') is not null")[0][0]:
             return None
-        return dict(self._all("select key, value from meta where key in ('application', 'layout')"))
+        return dict(self._all("select key, value from meta"))
 
     def close(self) -> None:
         with self._lock:
@@ -153,7 +157,8 @@ class PostgresStore(Store):
                 self.conn.execute("create extension if not exists vector schema public")
         except psycopg.Error as error:
             raise StoreError(f"the store's database has no vector extension, which Factoid's search needs "
-                             f"({one_line(error)}): have a superuser run create extension vector in it") from None
+                             f"({error_line(error, self.dsn)}): have a superuser run create extension vector in "
+                             "it") from None
         return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
 
     # -- transactions: a write under the advisory lock, and a read of one snapshot
@@ -309,7 +314,7 @@ class PostgresStore(Store):
         db.execute("delete from property_values where article_id = %s and field = %s", (article, field))
         value, rows = value if stands(field) else None, []
         for item in value if isinstance(value, list) else [value]:
-            if (scalar := _scalar(item)) is not None:
+            if (scalar := comparable(item)) is not None:
                 num, txt = (scalar[1], None) if scalar[0] == "n" else (None, scalar[1])
                 rows.append((collection, article, field, num, txt))
         if rows:
@@ -336,7 +341,7 @@ class PostgresStore(Store):
         op = "=" if where.op == "in" else where.op
         by_column: dict[str, list[Any]] = {}
         for want in wants:
-            if (scalar := _scalar(want)) is not None:
+            if (scalar := comparable(want)) is not None:
                 by_column.setdefault("num" if scalar[0] == "n" else "txt", []).append(scalar[1])
         if not by_column:
             return " and false", []
@@ -516,12 +521,19 @@ class PostgresStore(Store):
 
     # -- backing up, for cerebro upgrade: a copy of each schema in the same database, named for the label
     def backup(self, label: str) -> str:
-        """A copy of Cerebro's tables and Factoid's, as one snapshot read them, each in a schema `<schema>@<label>`."""
+        """A copy of Cerebro's tables and Factoid's, as one snapshot read them, each in a schema `<schema>@<label>`, in
+        place of a copy an upgrade stopped before it named it."""
         with self._lock, self.conn.transaction():
             self.conn.execute("set transaction isolation level repeatable read")
+            self.drop_backup(label)
             for schema in self._held(SCHEMAS):
                 copied(self.conn, schema, f"{schema}@{label}")
         return label
+
+    def drop_backup(self, label: str) -> None:
+        with self._lock:
+            for schema in SCHEMAS:
+                self.conn.execute(f'drop schema if exists "{schema}@{label}" cascade')
 
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
         """In one write, `check` first: each schema dropped, and its copy named in its place."""

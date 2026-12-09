@@ -6,8 +6,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from cerebro.search import DurableIndex, Hit
-from cerebro.store import check_value, compares
+from cerebro.store import DurableIndex, Hit, check_value, compares
 
 if TYPE_CHECKING:
     from .store import PostgresStore

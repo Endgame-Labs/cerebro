@@ -322,6 +322,31 @@ def test_an_upgrade_a_kill_stopped_is_finished_or_undone_from_its_first_backup(t
     assert _held(root) == before
 
 
+def test_an_upgrade_that_changed_nothing_has_its_store_drop_the_backup_it_made(tmp_path: Path,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    dropped: list[str] = []
+    monkeypatch.setattr(SQLiteStore, "drop_backup", lambda store, label: dropped.append(label))
+
+    def stopped(source: Path, target: Path) -> None:
+        raise KeyboardInterrupt  # as a kill once the store is backed up, before the manifest is written
+
+    def beaten(*args: object) -> str:
+        raise UpgradeError(RUNNING)  # as another process that took the workspace while this one backed it up
+
+    copy = upgrade._copy
+    monkeypatch.setattr(upgrade, "_copy", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        upgrade.upgrade(root, now=lambda: datetime(2026, 1, 1))
+    monkeypatch.setattr(upgrade, "_copy", copy)
+    monkeypatch.setattr(upgrade, "_take", beaten)
+    with pytest.raises(UpgradeError, match=RUNNING):
+        upgrade.upgrade(root, now=lambda: datetime(2026, 1, 2))
+    assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000"]
+    assert not any((root / upgrade.BACKUPS).iterdir())
+
+
 def test_undo_of_a_store_kept_outside_the_state_folder_leaves_no_copy_of_it(tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     (root / DEFAULT_PATH).unlink()

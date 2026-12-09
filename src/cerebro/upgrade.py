@@ -396,7 +396,9 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
             token = _take(root, store)  # a backup is never made under a write, which SQLite's backup would wait on
         except UpgradeError:
             if not resumed:
-                shutil.rmtree(folder)  # another process began in the meantime, and this upgrade changed nothing
+                # another process began in the meantime, and this upgrade changed nothing
+                store.drop_backup(folder.name)
+                shutil.rmtree(folder)
             raise
         try:
             store.migrate_layout()
@@ -422,6 +424,7 @@ def _backup(root: Path, folder: Path, store: Store, plan: Plan, manifest: dict[s
     if not manifest:
         for stopped in (root / BACKUPS).glob("*/"):  # a kill stopped its backup before the upgrade changed anything
             if not (stopped / "manifest.json").is_file():
+                store.drop_backup(stopped.name)
                 shutil.rmtree(stopped)
         cursor = store.cursor()  # before the backup, so a write that lands while it copies shows to undo
         reference = store.backup(folder.name)  # first, so a store that cannot back itself up leaves no folder

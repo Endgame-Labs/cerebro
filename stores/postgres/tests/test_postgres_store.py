@@ -1,6 +1,7 @@
 """The `Store` and `Index` suites Cerebro ships, on Postgres, then what only this store promises: a workspace opens it
 by name with its connection string from the secrets store, says what is wrong with no secret in a line, waits a brief
-wait for another writer, refuses a database it did not make, and backs Factoid's tables up with its own."""
+wait for another writer, refuses a database it did not make for this workspace, and backs Factoid's tables up with its
+own."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import pytest
 from cerebro_store_postgres import PostgresStore
 from cerebro_store_postgres.store import WRITE
 from factoid.stores import Postgres
+from psycopg.conninfo import make_conninfo
 
 from cerebro.search import DurableIndex
 from cerebro.secrets import open_secrets
@@ -22,13 +24,13 @@ from cerebro.suites.store import *
 
 @pytest.fixture
 def store(dsn: str) -> Iterator[PostgresStore]:
-    with PostgresStore(dsn) as made:
+    with PostgresStore(dsn, "wiki-1") as made:
         yield made
 
 
 @pytest.fixture
 def reopen(dsn: str, store: PostgresStore) -> Callable[[], Store]:
-    return lambda: PostgresStore(dsn)
+    return lambda: PostgresStore(dsn, "wiki-1")
 
 
 @pytest.fixture
@@ -61,13 +63,15 @@ def test_a_workspace_opens_the_store_by_name_with_its_connection_string_from_the
 def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_told_in_a_line_that_shows_no_password(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = workspace(tmp_path / "wiki", monkeypatch, None)
-    with pytest.raises(StoreError, match="keeps no store, the connection string .* cerebro secrets set store"):
+    with pytest.raises(StoreError, match="keeps no store, the login the store reads: .* cerebro secrets set store"):
         open_store(tmp_path / "wiki", settings)
-    for wrong in ("postgresql://cerebro:hunter2-k3y@127.0.0.1:1/wiki", "postgres//cerebro:hunter2-k3y@127.0.0.1/wiki"):
+    for wrong in ("postgresql://cerebro:hunter2-k3y@127.0.0.1:1/wiki", "postgres//cerebro:hunter2-k3y@127.0.0.1/wiki",
+                  "host=127.0.0.1 port=1 password=hunter2-k3y tailX-of-it"):  # a password with a space, unquoted
         open_secrets("wiki-1", root=tmp_path / "wiki").set("store", wrong)
-        with pytest.raises(StoreError, match="does not open") as refused:
+        with pytest.raises(StoreError, match="does not open .* cerebro secrets set store, then put") as refused:
             open_store(tmp_path / "wiki", settings)
-        assert "hunter2" not in str(refused.value) and "\n" not in str(refused.value)
+        said = str(refused.value)
+        assert "hunter2" not in said and "tailX" not in said and "\n" not in said
 
 
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
@@ -82,18 +86,29 @@ def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_wr
     assert store.state("n") == 2
 
 
-def test_a_database_another_program_or_another_layout_made_is_refused(dsn: str) -> None:
+def test_a_database_another_program_layout_or_workspace_made_or_a_role_may_not_read_is_refused(dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute("create schema cerebro; create table cerebro.notes (id text)")
     with pytest.raises(SchemaError, match="holds another program's tables"):
-        PostgresStore(dsn)
+        PostgresStore(dsn, "wiki-1")
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute("drop schema cerebro cascade")
-    PostgresStore(dsn).close()
+    PostgresStore(dsn, "wiki-1").close()
+    with pytest.raises(SchemaError, match="holds the workspace wiki-1, not this one, wiki-2: give each workspace"):
+        PostgresStore(dsn, "wiki-2")
+    role = f"reader_{make_conninfo(dsn).rpartition('cerebro_test_')[2][:12]}"
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute(f"create role {role} login")
+    try:
+        with pytest.raises(StoreError, match=r"does not open \(permission denied for schema cerebro\): check"):
+            PostgresStore(make_conninfo(dsn, user=role), "wiki-1")
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as db:
+            db.execute(f"drop role {role}")
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute("update cerebro.meta set value = '0' where key = 'layout'")
     with pytest.raises(SchemaError, match="made by another version of the postgres store"):
-        PostgresStore(dsn)
+        PostgresStore(dsn, "wiki-1")
 
 
 def test_a_backup_holds_factoids_tables_and_a_restore_puts_them_back_as_they_were_made(store: PostgresStore) -> None:
@@ -101,6 +116,7 @@ def test_a_backup_holds_factoids_tables_and_a_restore_puts_them_back_as_they_wer
     with facts.tx() as db:
         db.execute("insert into events (at, type, subject) values ('t1', 'made', 'one')")
     made = store._all("select indexname, indexdef from pg_indexes where schemaname = 'factoid' order by 1")
+    store.backup("0.1.0-20261209-090000")  # an upgrade stopped before it named its copy, then one in the same second
     copy = store.backup("0.1.0-20261209-090000")
     with facts.tx() as db:
         db.execute("insert into events (at, type, subject) values ('t2', 'made', 'two')")
