@@ -56,6 +56,11 @@ WAIT = 30.0  # seconds a write waits for another process's before it says the st
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
 
 
+class NoServer(StoreError):
+    """No server answers at the connection string's host and port: one that is down needs starting, not another
+    string."""
+
+
 def refused(error: psycopg.Error, dsn: str) -> StoreError:
     """What a person is told of a database that does not open, in one line with the connection string masked: the
     driver's common failures in plain words, which match only a server's English messages, and any other as the driver
@@ -65,7 +70,7 @@ def refused(error: psycopg.Error, dsn: str) -> StoreError:
     if "password authentication failed" in said:
         return StoreError("PostgreSQL refused the user name or password in the connection string")
     if "Connection refused" in said or "failed to resolve host" in said:
-        return StoreError("no PostgreSQL server answers at the host and port in the connection string")
+        return NoServer("no PostgreSQL server answers at the host and port in the connection string")
     if re.search(r'database ".*" does not exist', said):
         return StoreError("the database in the connection string doesn't exist on the PostgreSQL server")
     unread = isinstance(error, psycopg.ProgrammingError) and error.sqlstate is None
@@ -124,6 +129,7 @@ class PostgresStore(Store):
                 if db.execute("select 1 from information_schema.tables where table_schema = 'cerebro'").fetchone():
                     raise SchemaError("schema cerebro of the store's database holds another program's tables: give "
                                       "Cerebro a database of its own")
+                self._vector()  # before any table: a database refused for want of it is left as it was
                 for statement in TABLES.split(";"):
                     db.execute(statement)
                 db.cursor().executemany("insert into meta values (%s, %s)", list(made.items()))
@@ -149,20 +155,23 @@ class PostgresStore(Store):
         return PostgresIndex(self)
 
     def facts_settings(self) -> dict[str, Any]:
-        """Factoid's store and index in the schema `factoid`. The `vector` type its index needs is made in `public`
-        first, where the index looks: Factoid makes it on a path that starts with the role's own schema, which for a
-        role named cerebro is this store's, and a restore drops that schema."""
+        """Factoid's store and index in the schema `factoid`, the `vector` type its index needs made first."""
         from factoid.postgres import PostgresIndex as FactsIndex
         from factoid.stores import Postgres
 
+        self._vector()
+        return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
+
+    def _vector(self) -> None:
+        """The `vector` type made in `public`, where Factoid's index looks: Factoid makes it on a path that starts with
+        the role's own schema, which for a role named cerebro is this store's, and a restore drops that schema."""
         try:
             with self._connection() as db:
                 db.execute("create extension if not exists vector schema public")
         except psycopg.Error as error:
-            raise StoreError(f"the {self.title} database has no vector extension, which search needs "
-                             f"({error_line(error, self.dsn)}): connect as a superuser and run create extension vector "
-                             "schema public") from None
-        return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
+            raise SchemaError(f"the {self.title} database has no vector extension, which search needs "
+                              f"({error_line(error, self.dsn)}): connect as a superuser and run create extension "
+                              "vector schema public") from None
 
     # -- transactions: a write under the advisory lock, and a read of one snapshot
     @contextmanager

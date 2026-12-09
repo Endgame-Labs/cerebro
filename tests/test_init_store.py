@@ -20,7 +20,7 @@ from cerebro.guided import TerminalScreen
 from cerebro.output import Printer, strip_escapes
 from cerebro.secrets import open_secrets, secrets_dir
 from cerebro.shown import shell_path
-from cerebro.store import CONTRACT, RELEASE, StoreError, login
+from cerebro.store import CONTRACT, RELEASE, SchemaError, StoreError, login
 from cerebro.trust import ID_KEY, records, settings_id
 
 pytestmark = pytest.mark.untrusted  # each workspace here is trusted as init or cerebro trust trusts it, and no other way
@@ -259,11 +259,12 @@ def test_init_and_trust_refuse_a_store_the_facts_layer_cannot_open_beside_with_t
     root = shelf(tmp_path, monkeypatch)
 
     def no_search(self: ShelfStore) -> dict[str, Any]:  # as a database with no vector extension
-        raise StoreError("the Shelf DB database has no vector extension, which search needs")
+        raise SchemaError("the Shelf DB database has no vector extension, which search needs")
 
     monkeypatch.setattr(ShelfStore, "facts_settings", no_search)
-    refused = run("init", str(root), "--store", "shelf", input=LOGIN + "\n")
-    assert refused.exit_code == 1 and "no vector extension" in refused.output, refused.output
+    refused = run("init", str(root), "--store", "shelf", input=LOGIN + "\n")  # another string is not the fix
+    assert refused.exit_code == 1, refused.output
+    assert refused.output.endswith("Error: the Shelf DB database has no vector extension, which search needs\n")
     assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
     assert run("secrets", "set", "shelf-login", "--workspace", str(root), input=LOGIN + "\n").exit_code == 0
     refused = run("trust", str(root))

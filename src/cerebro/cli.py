@@ -896,8 +896,6 @@ def _store_login(root: Path, screen: Any, title: str, name: str, docs: str) -> b
 
     from .keys import typed, view
     from .output import Mark
-    from .secrets import Scrubber
-    from .store import login_parts
 
     intro = [f"Cerebro keeps this workspace in one {title} database you make first"
              + (f": see {docs}" if docs else ".")]
@@ -915,7 +913,7 @@ def _store_login(root: Path, screen: Any, title: str, name: str, docs: str) -> b
                 where = ""
             with screen.apart():  # each try drawn from the top, the last one's line gone
                 view(screen, title, intro, docs, True)
-                step = screen.step(Scrubber.of(login_parts(value))(f"Validating connection to {title}{where}"))
+                step = screen.step(f"Validating connection to {title}{where}")
                 try:
                     _kept_login(root, name, value)
                 except CerebroError as error:
@@ -964,15 +962,18 @@ def _login_refused(error: BaseException, login: str) -> str:
 
 def _piped_login(root: Path, title: str, name: str) -> bool:
     """Off a terminal, the login of the workspace's store read from standard input, as cerebro secrets set reads a
-    value, and kept once the store opens with it: False for empty input, and the store's line, with the command that
-    keeps another, when it does not open."""
+    value, and kept once the store opens with it: False for empty input, and the store's line when it does not open,
+    with the command that keeps another where another string is the fix: not for a database that is not ready."""
+    from .store import SchemaError
+
     if _asking() or not (value := sys.stdin.read().strip()):
         return False
     try:
         _kept_login(root, name, value)
     except CerebroError as error:
-        raise click.ClickException(f"{_login_refused(error, value)}: run cerebro secrets set {name} --workspace "
-                                   f"{shell_path(root)} with the right string") from None
+        fix = "" if isinstance(error, SchemaError) else (f": run cerebro secrets set {name} --workspace "
+                                                         f"{shell_path(root)} with the right string")
+        raise click.ClickException(_login_refused(error, value) + fix) from None
     _echo("store     " + STORE_KEPT.format(title))
     return True
 

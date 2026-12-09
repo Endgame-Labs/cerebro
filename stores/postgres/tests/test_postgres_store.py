@@ -92,8 +92,8 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
         open_secrets("wiki-1", root=tmp_path / "wiki").set("postgres", wrong)
         with pytest.raises(StoreError) as refused:
             open_store(tmp_path / "wiki", settings)
-        fix = f"run cerebro secrets set postgres --workspace {(tmp_path / 'wiki').resolve()}"
-        assert str(refused.value) == f"{said}: {fix}"
+        fix = f": run cerebro secrets set postgres --workspace {(tmp_path / 'wiki').resolve()}"
+        assert str(refused.value) == said + ("" if "no PostgreSQL server" in said else fix)  # a server down: start it
 
 
 def test_the_drivers_common_failures_each_read_as_one_plain_line_and_any_other_as_its_last_try_masked() -> None:
@@ -123,6 +123,25 @@ def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the
         store.facts_settings()
     assert "hunter2" not in str(refused.value) and "[secret]" in str(refused.value)
     assert str(refused.value).endswith(": connect as a superuser and run create extension vector schema public")
+
+
+def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made_in_it(dsn: str) -> None:
+    role = f"maker_{make_conninfo(dsn).rpartition('cerebro_test_')[2][:12]}"
+    name = conninfo_to_dict(dsn)["dbname"]
+    with psycopg.connect(dsn, autocommit=True) as db:  # a role that owns the database and cannot add the extension
+        db.execute(sql.SQL("create role {} login password {}").format(
+            sql.Identifier(role), sql.Literal(conninfo_to_dict(dsn).get("password") or "unasked")))
+        db.execute(sql.SQL("alter database {} owner to {}").format(sql.Identifier(name), sql.Identifier(role)))
+    try:
+        with pytest.raises(SchemaError, match="^the PostgreSQL database has no vector extension, which search needs"):
+            PostgresStore(make_conninfo(dsn, user=role), "wiki-1")
+        with psycopg.connect(dsn, autocommit=True) as db:
+            assert db.execute("select to_regnamespace('cerebro')").fetchone() == (None,)
+            db.execute(sql.SQL("alter database {} owner to current_user").format(sql.Identifier(name)))
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as db:
+            db.execute(sql.SQL("drop role {}").format(sql.Identifier(role)))
+    PostgresStore(dsn, "wiki-2").close()  # another workspace, once it can be made, takes the database
 
 
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
