@@ -85,20 +85,20 @@ To change the connection string, keep the new one while the one kept still opens
 
 Write the class in a module, install the module beside Cerebro, and name the class as `module:Class` under `store:` in `settings.yaml`. Every other key under `store:` goes to the class.
 
-This store keeps the SQLite store in one file outside the workspace. Put it in a folder of its own, such as `~/wikis/shared-store/`:
+This store keeps the SQLite store in one file outside the workspace. Put it in a folder of its own, such as `~/wikis/custom-store/`:
 
 ```python
-# shared_store.py
+# custom_store.py
 from pathlib import Path
 
 from cerebro.store import SQLiteStore
 
 
-class SharedStore(SQLiteStore):
+class CustomStore(SQLiteStore):
     """The SQLite store, in one file outside the workspace that `file:` names."""
 
     @classmethod
-    def from_settings(cls, root: Path, *, file: str) -> "SharedStore":
+    def from_settings(cls, root: Path, *, file: str) -> "CustomStore":
         return cls(Path(file).expanduser())
 
     @classmethod
@@ -111,14 +111,14 @@ Add a `pyproject.toml` beside it:
 ```toml
 # pyproject.toml
 [project]
-name = "shared-store"
+name = "custom-store"
 version = "0.1.0"
 ```
 
-Install the folder into Cerebro's own environment. Cerebro imports the class from there, so a module that only sits in a folder is refused with `does not import`. With `--with-editable`, an edit to `shared_store.py` takes effect at the next command.
+Install the folder into Cerebro's own environment. Cerebro imports the class from there, so a module that only sits in a folder is refused with `does not import`. With `--with-editable`, an edit to `custom_store.py` takes effect at the next command.
 
 ```text
-$ uv tool install cerebro-core --with-editable ~/wikis/shared-store
+$ uv tool install cerebro-core --with-editable ~/wikis/custom-store
 ```
 
 Give the same `--with-editable` each time you run `uv tool install` for Cerebro, or the store stops importing.
@@ -127,16 +127,18 @@ Name the class in the workspace's `settings.yaml`:
 
 ```yaml
 store:
-  class: shared_store:SharedStore
+  class: custom_store:CustomStore
   file: ~/wikis/data/team-wiki.sqlite
 ```
+
+Give each workspace a `file:` of its own, since two workspaces on one file would mix their data.
 
 Then trust the workspace again, since its store changed:
 
 ```text
 $ cerebro trust ~/wikis/team-wiki
 read      sources/local.yaml: kind files, files local/**/*.md
-store     class shared_store:SharedStore, file (not shown)
+store     class custom_store:CustomStore, file (not shown)
 agents    0 agent files, each instructions to a model
 trusted   .../team-wiki
 ```
@@ -151,7 +153,7 @@ A package can give its store a short name, as `cerebro-store-postgres` gives `po
 
 ```toml
 [project.entry-points."cerebro.stores"]
-shared = "shared_store:SharedStore"
+custom = "custom_store:CustomStore"
 ```
 
 Say which Cerebro releases it runs on in the package's requirement on `cerebro-core`, from the first up to the one it doesn't run on:
@@ -164,11 +166,11 @@ dependencies = ["cerebro-core>=0.1.11,<0.2"]
 On the class, say which store contract it keeps, `cerebro.store.CONTRACT`:
 
 ```python
-class SharedStore(SQLiteStore):
+class CustomStore(SQLiteStore):
     contract = 1
 ```
 
-Then `settings.yaml` names it as `class: shared`. Cerebro checks both as it loads the class, and refuses a store made for another Cerebro with what to install. A name no installed package gives is refused with the names that are installed, so you can check its spelling.
+Then `settings.yaml` names it as `class: custom`. Cerebro checks both as it loads the class, and refuses a store made for another Cerebro with what to install. A name no installed package gives is refused with the names that are installed, so you can check its spelling.
 
 ## What a store must do
 
@@ -237,12 +239,12 @@ You don't write anything for leases. Make sure every process that uses the store
 The shared suites ship with Cerebro, in `cerebro.suites`. `cerebro.suites.store` checks every required method and the masking. Add a file under `tests/` beside your module with two fixtures: `store` gives a new, empty store, and `reopen` opens it again as settings would.
 
 ```python
-# tests/test_shared_store.py
+# tests/test_custom_store.py
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-from shared_store import SharedStore
+from custom_store import CustomStore
 
 from cerebro.store import Store
 from cerebro.suites.store import *
@@ -250,19 +252,19 @@ from cerebro.suites.store import *
 
 @pytest.fixture
 def store(tmp_path: Path) -> Iterator[Store]:
-    with SharedStore.from_settings(tmp_path, file=str(tmp_path / "wiki.sqlite")) as made:
+    with CustomStore.from_settings(tmp_path, file=str(tmp_path / "wiki.sqlite")) as made:
         yield made
 
 
 @pytest.fixture
 def reopen(tmp_path: Path) -> Callable[[], Store]:
-    return lambda: SharedStore.from_settings(tmp_path, file=str(tmp_path / "wiki.sqlite"))
+    return lambda: CustomStore.from_settings(tmp_path, file=str(tmp_path / "wiki.sqlite"))
 ```
 
 Run it from your store's folder:
 
 ```text
-$ PYTHONPATH=. uv run --with cerebro-core --with pytest pytest tests/test_shared_store.py
+$ PYTHONPATH=. uv run --with cerebro-core --with pytest pytest tests/test_custom_store.py
 ```
 
 A store that keeps nothing past its process can give itself from `reopen`. The backup test is skipped for a store without `backup`. A store that gives its own search index runs `cerebro.suites.index` too, with an `index` fixture that gives a new, empty one.
