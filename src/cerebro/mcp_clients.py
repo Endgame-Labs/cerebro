@@ -296,16 +296,22 @@ def _toml_text(path: Path, before: str | None, entry: Entry) -> str:
         lead = "" if not text else "\n"
         new = "".join(lines) + lead + _toml_table(entry)
     else:
-        end = next((i for i in tables if i > start), len(lines))
-        body = lines[start + 1:end]
         args = "[" + ", ".join(json.dumps(a, ensure_ascii=False) for a in entry.args) + "]"
         held = (data.get("mcp_servers") or {}).get(entry.name)
-        for key, value in (*([("env", _inline(_env(held, entry)))] if entry.env else []), ("args", args),
-                           ("command", json.dumps(entry.command, ensure_ascii=False))):
-            where = _statement(body, key)
-            body = body[:where[0]] + [f"{key} = {value}\n"] + body[where[1] + 1:] if where \
-                else [f"{key} = {value}\n", *body]
-        new = "".join([*lines[:start + 1], *body, *lines[end:]])
+        sub = next((i for i in tables if (m := HEADER.match(lines[i])) and m.group(1) in {f"{o}.env" for o in own}),
+                   None) if entry.env else None  # its own [mcp_servers.<name>.env] table takes the variables
+        edits = [(start, [*([("env", _inline(_env(held, entry)))] if entry.env and sub is None else []),
+                          ("args", args), ("command", json.dumps(entry.command, ensure_ascii=False))])]
+        edits += [(sub, [(_key(k), json.dumps(v, ensure_ascii=False)) for k, v in entry.env])] if sub is not None else []
+        for at, pairs in sorted(edits, reverse=True):  # the later table first, so the earlier keeps its lines
+            end = next((i for i in tables if i > at), len(lines))
+            body = lines[at + 1:end]
+            for key, value in pairs:
+                where = _statement(body, key)
+                body = body[:where[0]] + [f"{key} = {value}\n"] + body[where[1] + 1:] if where \
+                    else [f"{key} = {value}\n", *body]
+            lines = [*lines[:at + 1], *body, *lines[end:]]
+        new = "".join(lines)
     want = json.loads(json.dumps(data, default=str))
     servers = want.setdefault("mcp_servers", {})
     servers[entry.name] = {**(servers.get(entry.name) or {}), "command": entry.command, "args": list(entry.args),

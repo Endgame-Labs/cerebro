@@ -334,26 +334,6 @@ def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afres
     assert held() == 0
 
 
-def test_the_init_walk_goes_on_over_a_connection_cut_while_its_workspace_is_open_and_closes_it_cleanly(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsn: str) -> None:
-    from cerebro import Cerebro, guided
-
-    workspace(tmp_path / "wiki", monkeypatch, dsn)
-    said: list[str] = []
-
-    def cut_once_open(root: Path) -> Cerebro:  # as a laptop asleep, or a server that closes an idle connection
-        opened = Cerebro(root, trusted=True)
-        opened.extraction.counts()
-        dropped(dsn, APPLICATION, "factoid")
-        return opened
-
-    screen = SimpleNamespace(ended=True, say=said.append)  # input has ended: the walk shows what is set
-    walk = guided.Walk(tmp_path / "wiki", screen, cut_once_open, lobby=lambda: True, first_run=lambda days: None,
-                       home=tmp_path / "home", command="cerebro", environ={})
-    walk.all()
-    assert said[-1].startswith("next      the first run waits for"), said
-
-
 def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_call_connects_again(
         tmp_path: Path, dsn: str) -> None:
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")} | {

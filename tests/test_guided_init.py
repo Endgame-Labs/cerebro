@@ -16,6 +16,7 @@ import sys
 import tomllib
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import astuple
 from pathlib import Path
 from typing import Any
 
@@ -359,9 +360,25 @@ def test_each_clients_entry_starts_cerebro_with_the_config_folder_and_secrets_st
     made = scaffold.mcp_entry(tmp_path / "wiki", ENTRY.command, {**carried, "FIREWORKS_API_KEY": "fw-stand-in"})
     entry = Entry(made["name"], made["command"], tuple(made["args"]), tuple(made["env"].items()))
     for client in mcp_clients.clients(tmp_path, "darwin", {}):
-        for _ in range(2):  # added, then set again in place
-            mcp_clients.write(client, entry, Claude(client.path))
-        assert mcp_clients.found(client, entry.name)["env"] == carried, client.app
+        mcp_clients.write(client, entry, Claude(client.path))
+        text = client.path.read_text()  # a variable of the person's own, added after
+        own = {} if client.app == mcp_clients.CLAUDE_CODE else {"OWN_SETTING": "kept"}  # claude's is never rewritten
+        client.path.write_text(text.replace("env = { ", 'env = { OWN_SETTING = "kept", ') if client.app == "Codex"
+                               else text.replace('"env": {', '"env": {"OWN_SETTING": "kept", ', 1) if own else text)
+        mcp_clients.write(client, entry, Claude(client.path))  # set again in place
+        assert mcp_clients.found(client, entry.name)["env"] == {**own, **carried}, client.app
+
+
+def test_codexs_own_env_table_for_the_server_takes_the_variables_and_keeps_its_own(tmp_path: Path) -> None:
+    client = next(c for c in mcp_clients.clients(tmp_path, "darwin", {}) if c.app == "Codex")
+    client.path.parent.mkdir(parents=True)
+    client.path.write_text('[mcp_servers.cerebro-wiki]\ncommand = "/old/cerebro"\n'
+                           'args = ["mcp", "--workspace", "/srv/stand-in/wiki"]\n\n'
+                           '[mcp_servers.cerebro-wiki.env]\nOWN_SETTING = "kept"  # the person\'s own\n')
+    entry = Entry(*astuple(ENTRY)[:3], (("CEREBRO_SECRETS_STORE", "file"),))
+    mcp_clients.write(client, entry)
+    assert mcp_clients.found(client, entry.name)["env"] == {"OWN_SETTING": "kept", "CEREBRO_SECRETS_STORE": "file"}
+    assert "# the person's own" in client.path.read_text()
 
 
 def test_a_name_another_workspace_holds_is_shown_as_such_and_replaced_only_on_the_persons_say(tmp_path: Path) -> None:
@@ -665,13 +682,15 @@ class Drawn(Script):
         self.held.append((None, line))
 
 
-@pytest.mark.parametrize("end", [DONE, KeyboardInterrupt], ids=["done", "ctrl-c"])
+@pytest.mark.parametrize("end", ["first run", "escape", "ctrl-c"])
 def test_the_walk_keeps_its_workspace_open_across_picks_and_escapes_and_closes_it_however_it_ends(
-        tmp_path: Path, end: object) -> None:
+        tmp_path: Path, end: str) -> None:
     from cerebro.app import Cerebro
 
     root, home = new(tmp_path), tmp_path / "home"
+    (root / "local" / "notes.md").write_text("A note to read.\n")
     opened: list[Any] = []
+    left_open: list[int] = []  # how many stood open as the store's step, or the first run, began
 
     class Counted(Cerebro):
         def close(self) -> None:
@@ -682,12 +701,39 @@ def test_the_walk_keeps_its_workspace_open_across_picks_and_escapes_and_closes_i
         opened.append(Counted(folder))
         return opened[-1]
 
-    w, _, _ = walk(root, home, ["", "", ENTER, 0, 1, 0, None, ENTER, DONE, DONE, end])  # a pick, then Escape back
-    w.open_workspace = open_workspace
-    with pytest.raises(click.exceptions.Exit) if end is KeyboardInterrupt else contextlib.nullcontext():
+    def store() -> bool:  # the store's own step: Escape at it, the second time, leaves the walk
+        left_open.append(sum(not getattr(o, "closed", False) for o in opened))
+        return end != "escape" or len(left_open) == 1
+
+    picks = [ENTER, 0, 1, 0, None, ENTER, DONE, DONE]  # a pick, Escape back to Model provider, then on to the keys
+    w, _, _ = walk(root, home, ["", "", *{"first run": [*picks, DONE, "7"], "escape": [None],
+                                          "ctrl-c": [*picks, KeyboardInterrupt]}[end]])
+    w.open_workspace, w.store, w.environ = open_workspace, store, {"FIREWORKS_API_KEY": "x", "TYPESAFE_API_KEY": "x"}
+    w.first_run = lambda days: store()
+    with pytest.raises(click.exceptions.Exit) if end == "ctrl-c" else contextlib.nullcontext():
         w.all()
-    assert all(getattr(o, "closed", False) for o in opened)
-    assert len(opened) == (1 if end is KeyboardInterrupt else 2)  # picks open none; connect's lobby may add a source
+    assert all(getattr(o, "closed", False) for o in opened) and left_open == [0] * len(left_open) and \
+        len(left_open) == (1 if end == "ctrl-c" else 2), left_open
+    assert len(opened) == {"first run": 3, "escape": 1, "ctrl-c": 1}[end]  # picks open none; the lobby may add a source
+
+
+def test_an_error_on_the_walks_open_workspace_never_shows_a_value_its_secrets_store_keeps(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.app import Cerebro
+
+    root, home = new(tmp_path), tmp_path / "home"
+    with Cerebro(root) as workspace:
+        workspace.secrets.set("github", "ghp-quillmoor-0001")
+
+    def refused(self: Cerebro, job: str, spec: ModelSpec, value: str) -> None:
+        raise CerebroError("the provider echoed ghp-quillmoor-0001")
+
+    monkeypatch.setattr("cerebro.app.Cerebro.prove_key", refused)
+    w, screen, _ = walk(root, home, ["", "", ENTER, DONE, 0, "TYPEDKEYVALUE", DONE, DONE])
+    w.prove = None  # the walk's own proof, on its open workspace
+    w.all()
+    shown = repr(screen.menus) + repr(screen.said)
+    assert "did not verify" in shown and "ghp-quillmoor-0001" not in shown
 
 
 def test_escape_on_a_step_goes_back_to_the_one_before_keeping_what_was_done_and_its_summary_is_said_once(
