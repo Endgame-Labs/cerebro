@@ -1134,7 +1134,6 @@ class FactoidExtraction(Extraction):
             raise
         except Exception as error:
             self._failed = True
-            self.store.facts_failed(error)
             self.store.cursor()  # a store whose database dropped its connection raises its own line here
             raise Dropped(f"a facts call failed ({' '.join(str(error).split())})", self.store.docs_url) from error
 

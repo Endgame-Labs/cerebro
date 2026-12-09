@@ -175,23 +175,6 @@ def test_a_store_that_cannot_find_a_table_says_whether_its_session_lost_the_sche
                                   f"exist): see {docs}#troubleshooting")
 
 
-def test_a_facts_call_that_does_not_find_one_of_factoids_tables_where_it_stands_says_to_use_the_direct_address(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsn: str) -> None:
-    from cerebro import Cerebro
-    from cerebro.errors import CerebroError
-
-    def lost(*args: Any) -> Any:  # as Factoid's session, handed over by a pooler, misses its search path
-        raise psycopg.errors.UndefinedTable('relation "events" does not exist')
-
-    workspace(tmp_path / "wiki", monkeypatch, dsn)
-    with Cerebro(tmp_path / "wiki", trusted=True) as cerebro:
-        facts = cerebro.extraction
-        facts.counts()
-        monkeypatch.setattr(facts.app.store, "query", lost)
-        with pytest.raises(CerebroError, match="^the PostgreSQL store can't find its tables, likely because"):
-            facts.counts()
-
-
 def test_a_new_database_behind_a_pooler_that_shares_its_session_is_refused_before_any_table_is_made(
         dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     from contextlib import nullcontext

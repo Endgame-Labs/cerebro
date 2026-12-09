@@ -167,24 +167,17 @@ class PostgresStore(Store):
     def _missing(self, error: psycopg.Error) -> SchemaError:
         """A table the store did not find: it stands in its schema, so the session lost its search path, or it is
         gone."""
-        if self._stands(error, "cerebro"):
+        if self._stands(error):
             return self._pooled()
         return SchemaError(f"the {self.title} store is missing one of its tables ({str(error).partition(chr(10))[0]}): "
                            f"see {self.docs_url}#troubleshooting")
 
-    def _stands(self, error: BaseException, schema: str) -> bool:
-        """Whether the table `error` says does not exist stands in `schema`, read from a server's English message."""
+    def _stands(self, error: BaseException) -> bool:
+        """Whether the table `error` says does not exist stands in the schema cerebro, read from a server's English
+        message."""
         named = re.search(r'relation "([^"]+)" does not exist', str(error))
         return named is not None and bool(self._all(
-            "select to_regclass(quote_ident(%s) || '.' || quote_ident(%s)) is not null", (schema, named[1]))[0][0])
-
-    def facts_failed(self, error: BaseException) -> None:
-        """The pooler's line for a facts call that did not find one of Factoid's tables where it stands."""
-        cause: BaseException | None = error
-        while cause is not None and not isinstance(cause, errors.UndefinedTable):
-            cause = cause.__cause__ or cause.__context__
-        if cause is not None and self._stands(cause, "factoid"):
-            raise self._pooled()
+            "select to_regclass('cerebro.' || quote_ident(%s)) is not null", (named[1],))[0][0])
 
     def _meta(self) -> dict[str, str] | None:
         if not self._all("select to_regclass('cerebro.meta') is not null")[0][0]:

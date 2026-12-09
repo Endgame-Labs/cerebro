@@ -677,10 +677,6 @@ class Store:
         default names neither, so Factoid keeps its files under the workspace's `.cerebro/factoid/`."""
         return {}
 
-    def facts_failed(self, error: BaseException) -> None:
-        """Raise this store's own line for `error`, a facts call that failed in the place `facts_settings` gave, when
-        the store can say why. The default says nothing."""
-
 def update_state(store: Store, key: str, change: Callable[[Any], Any]) -> Any:
     """Change the value kept under `key` as one write: `change` is handed the value as it stands, read inside the
     store's exclusive block, and gives the new one, so a writer in another thread or process that lands between a read
