@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -74,6 +75,18 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
         assert "hunter2" not in said and "tailX" not in said and "\n" not in said
 
 
+def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the_password_masked(
+        store: PostgresStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: object) -> None:  # as a server whose refusal quotes the password
+        raise psycopg.errors.InsufficientPrivilege("permission denied for a role with password hunter2-k3y")
+
+    monkeypatch.setattr(store, "dsn", make_conninfo(store.dsn, password="hunter2-k3y"))
+    monkeypatch.setattr(store, "conn", SimpleNamespace(execute=refuse))
+    with pytest.raises(StoreError, match="has no vector extension, which Factoid's search needs") as refused:
+        store.facts_settings()
+    assert "hunter2" not in str(refused.value) and "[secret]" in str(refused.value)
+
+
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
         store: PostgresStore, dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as other, other.transaction():
@@ -131,3 +144,11 @@ def test_a_backup_holds_factoids_tables_and_a_restore_puts_them_back_as_they_wer
     assert store._all("select indexname, indexdef from pg_indexes where schemaname = 'factoid' order by 1") == made
     again.close()
 
+
+
+def test_a_backup_label_names_a_copy_and_is_never_read_as_sql(store: PostgresStore) -> None:
+    hostile = 'x" cascade; drop schema cerebro cascade; --'
+    store.set_state("kept", 1)
+    store.drop_backup(hostile)
+    store.restore(store.backup(hostile))
+    assert store.state("kept") == 1 and store._held([f"cerebro@{hostile}"]) == []

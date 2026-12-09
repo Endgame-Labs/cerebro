@@ -254,22 +254,27 @@ class OlderShelfStore(ShelfStore):
 
 
 def installed(folder: Path, package: str, cerebro: str, stores: dict[str, str]) -> None:
-    """A package beside Cerebro in `folder` that requires `cerebro` of cerebro-core and gives `stores` by name."""
+    """A package beside Cerebro in `folder` that requires `cerebro`, as it names cerebro-core, and gives `stores`."""
     made = folder / f"{package}-0.1.0.dist-info"
     made.mkdir()
     (made / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {package}\nVersion: 0.1.0\n"
-                                   f"Requires-Dist: cerebro-core{cerebro}\n")
+                                   f"Requires-Dist: {cerebro}\n")
     (made / "entry_points.txt").write_text("[cerebro.stores]\n" + "".join(
         f"{name} = {__name__}:{store}\n" for name, store in stores.items()))
 
 
 def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_for_another_cerebro(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    installed(tmp_path, "shelf", "<99,>=0.0.1", {"shelf": "ShelfStore", "older": "OlderShelfStore"})
-    installed(tmp_path, "later", ">=98,<99", {"later": "ShelfStore"})
+    installed(tmp_path, "shelf", "cerebro-core<99,>=0.0.1", {"shelf": "ShelfStore", "older": "OlderShelfStore"})
+    installed(tmp_path, "later", "cerebro-core>=98,<99", {"later": "ShelfStore"})
+    spellings = ("cerebro_core>=0.0.1,<99", "Cerebro-Core~=0.1", "cerebro.core>0.0.1",
+                 "cerebro-core[postgres] (>=0.0.1) ; python_version >= '3'")
+    for n, spelt in enumerate(spellings):
+        installed(tmp_path, f"spelt{n}", spelt, {f"spelt{n}": "ShelfStore"})
     monkeypatch.syspath_prepend(str(tmp_path))
-    with open_store(tmp_path, {"store": {"class": "shelf"}}) as store:
-        assert type(store) is ShelfStore
+    for name in ["shelf", *(f"spelt{n}" for n in range(len(spellings)))]:
+        with open_store(tmp_path, {"store": {"class": name}}) as store:
+            assert type(store) is ShelfStore
     for name, made in (("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1"),
                        ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core>=98,<99")):
         with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is {made}, and this is "
@@ -277,7 +282,7 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
             open_store(tmp_path, {"store": {"class": name}})
     with pytest.raises(StoreSettingsError, match="^settings.yaml store.class shlef is not a store installed beside "
                                                  "Cerebro: check its spelling, or install the package that gives it. "
-                                                 "Installed: later, older, .*shelf$"):
+                                                 "Installed: later, older, .*shelf, spelt0, spelt1, spelt2, spelt3$"):
         open_store(tmp_path, {"store": {"class": "shlef"}})
 
 

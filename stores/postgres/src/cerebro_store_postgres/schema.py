@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from psycopg import sql
+
 SCHEMAS = ("cerebro", "factoid")  # Cerebro's tables, and the facts layer's
 LAYOUT = "1"  # the version of the tables below: a change to them raises it, and the store refuses any other
 APPLICATION = "cerebro"
@@ -51,31 +53,32 @@ create table search_synced (namespace {_T} primary key, cursor bigint not null)
 def copied(db: Any, source: str, target: str) -> None:
     """Make the schema `target` hold what `source` holds: each table as it is made, with its constraints and indexes
     under their own names, its rows, and where each numbering stands."""
-    db.execute(f'create schema "{target}"')
+    db.execute(sql.SQL("create schema {}").format(sql.Identifier(target)))
     tables = [t for (t,) in db.execute("select table_name from information_schema.tables where table_schema = %s "
                                        "and table_type = 'BASE TABLE' order by table_name", (source,))]
     for table in tables:
-        old, new = f'"{source}"."{table}"', f'"{target}"."{table}"'
-        db.execute(f"create table {new} (like {old} including all excluding indexes)")
+        old, new = sql.Identifier(source, table), sql.Identifier(target, table)
+        named, renamed = old.as_string(db), new.as_string(db)
+        db.execute(sql.SQL("create table {} (like {} including all excluding indexes)").format(new, old))
         for name, made in db.execute("select conname, pg_get_constraintdef(oid) from pg_constraint where conrelid = "
-                                     "%s::regclass and contype in ('p', 'u')", (old,)).fetchall():
-            db.execute(f'alter table {new} add constraint "{name}" {made}')
-        on = db.execute("select ' ON ' || quote_ident(%s) || '.' || quote_ident(%s) || ' '",
-                        (source, table)).fetchone()[0]
+                                     "%s::regclass and contype in ('p', 'u')", (named,)).fetchall():
+            db.execute(sql.SQL("alter table {} add constraint {} ").format(new, sql.Identifier(name)) + sql.SQL(made))
+        on = db.execute("select quote_ident(%s) || '.' || quote_ident(%s)", (source, table)).fetchone()[0]
         for (made,) in db.execute("select pg_get_indexdef(i.indexrelid) from pg_index i where i.indrelid = "
                                   "%s::regclass and not exists (select 1 from pg_constraint c where c.conindid = "
-                                  "i.indexrelid)", (old,)).fetchall():
-            db.execute(made.replace(on, f" ON {new} ", 1))  # the index's own name, on the copy's table
-        columns = ", ".join(f'"{c}"' for (c,) in db.execute(
+                                  "i.indexrelid)", (named,)).fetchall():
+            db.execute(made.replace(f" ON {on} ", f" ON {renamed} ", 1))  # the index's own name, on the copy's table
+        columns = sql.SQL(", ").join(sql.Identifier(c) for (c,) in db.execute(
             "select column_name from information_schema.columns where table_schema = %s and table_name = %s and "
             "is_generated = 'NEVER' order by ordinal_position", (source, table)))
-        db.execute(f"insert into {new} ({columns}) overriding system value select {columns} from {old}")
+        db.execute(sql.SQL("insert into {} ({}) overriding system value select {} from {}").format(
+            new, columns, columns, old))
         for (column,) in db.execute("select column_name from information_schema.columns where table_schema = %s "
                                     "and table_name = %s and is_identity = 'YES'", (source, table)).fetchall():
-            numbered = db.execute(f"select last_value, is_called from {_numbering(db, old, column)}").fetchone()
-            db.execute("select setval(%s::regclass, %s, %s)", (_numbering(db, new, column), *numbered))
+            numbered = db.execute(f"select last_value, is_called from {_numbering(db, named, column)}").fetchone()
+            db.execute("select setval(%s::regclass, %s, %s)", (_numbering(db, renamed, column), *numbered))
 
 
 def _numbering(db: Any, table: str, column: str) -> str:
-    """The sequence that numbers an identity column."""
+    """The sequence that numbers an identity column, its name quoted by the server."""
     return str(db.execute("select pg_get_serial_sequence(%s, %s)", (table, column)).fetchone()[0])

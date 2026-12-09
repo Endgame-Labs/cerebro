@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
-from psycopg import errors
+from psycopg import errors, sql
 
 from cerebro.store import (
     MEND,
@@ -533,7 +533,8 @@ class PostgresStore(Store):
     def drop_backup(self, label: str) -> None:
         with self._lock:
             for schema in SCHEMAS:
-                self.conn.execute(f'drop schema if exists "{schema}@{label}" cascade')
+                copy = sql.Identifier(f"{schema}@{label}")
+                self.conn.execute(sql.SQL("drop schema if exists {} cascade").format(copy))
 
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
         """In one write, `check` first: each schema dropped, and its copy named in its place."""
@@ -545,9 +546,10 @@ class PostgresStore(Store):
                                  "restored")
             check()
             for schema, copy in copies.items():
-                db.execute(f'drop schema if exists "{schema}" cascade')
+                db.execute(sql.SQL("drop schema if exists {} cascade").format(sql.Identifier(schema)))
                 if copy in held:
-                    db.execute(f'alter schema "{copy}" rename to "{schema}"')
+                    db.execute(sql.SQL("alter schema {} rename to {}").format(sql.Identifier(copy),
+                                                                              sql.Identifier(schema)))
 
     def _held(self, schemas: Collection[str]) -> list[str]:
         return [s for (s,) in self._all("select schema_name from information_schema.schemata where schema_name = "
