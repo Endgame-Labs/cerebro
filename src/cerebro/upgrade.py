@@ -62,7 +62,8 @@ For each file:
 1. Fold the release's change into the person's file, and keep their own edits. Add a new file as it is, unless
    the person has a file of their own in its place.
 2. Where the release's copy names a source, as in `source: [local, slack]`, check that the person has it: their
-   sources are the files in `sources/`. Use their name for it, and leave out what reads a source they lack.
+   sources are the files in `sources/`. Use their name for it. Where it names a source they lack, take out only that
+   source and keep the rest of the line.
 3. Skip a change that does not fit this workspace, and tell the person which and why.
 
 Then run `cerebro agents list` and fix what it says. Last, remove this folder, `.cerebro/upgrade/{release}/`.
