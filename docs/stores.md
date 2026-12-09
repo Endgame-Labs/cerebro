@@ -77,7 +77,7 @@ agents    0 agent files, each instructions to a model
 trusted   .../team-wiki
 ```
 
-Cerebro makes its tables in the schema `cerebro` and Factoid's in `factoid`. `cerebro upgrade` backs both up inside the database, as `cerebro@<backup>` and `factoid@<backup>`, named for its backup folder, and `cerebro upgrade --undo` puts them back.
+Cerebro makes its tables in the schema `cerebro` and Factoid's in `factoid`. `cerebro upgrade` backs both up inside the database, as `cerebro@<backup>` and `factoid@<backup>`, named for its backup folder, and `cerebro upgrade --revert` puts them back.
 
 To change the connection string, keep the new one while the one kept still opens the database. If the one kept doesn't open, take `store:` out of `settings.yaml` and run `cerebro trust`, keep the right one, then put `store:` back and run `cerebro trust` again.
 
@@ -220,7 +220,7 @@ These seven work as they are. Override one when your store can do better.
 
 ## Backup and restore
 
-`cerebro upgrade` backs the store up before it changes anything, and `cerebro upgrade --undo` restores it. A store without both methods can't be upgraded: the upgrade stops and changes nothing.
+`cerebro upgrade` backs the store up before it changes anything, and `cerebro upgrade --revert` restores it. A store without both methods can't be upgraded: the upgrade stops and changes nothing.
 
 - `backup(label)` copies the whole store and gives back a reference. Keep the copy wherever you like, such as inside the database. The label holds only letters, digits, dots and dashes.
 - `restore(reference, check)` must run `check` and put the store back in one locked step. Hold off every other writer, run `check` first, and let it refuse by raising. Then replace everything with the copy, layout included.

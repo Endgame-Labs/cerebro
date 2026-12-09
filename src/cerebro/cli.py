@@ -1141,26 +1141,33 @@ def _cursor_line(cursor: dict[str, Any]) -> str:
 
 @main.command("upgrade")
 @_root_option
-@click.option("--dry-run", "dry_run", is_flag=True, help="Print what the upgrade would change, and change nothing.")
-@click.option("--undo", is_flag=True, help="Put the workspace back as the last upgrade found it, from its backup.")
+@click.option("--dry-run", "dry_run", is_flag=True, help="Print what the upgrade would do, and change nothing.")
+@click.option("--revert", is_flag=True, help="Restore the store and facts the last upgrade found, from its backup.")
 @_refusing
-def upgrade_command(root: Path | None, dry_run: bool, undo: bool) -> None:
-    """Bring a workspace's agent files forward to this release, after installing it.
+def upgrade_command(root: Path | None, dry_run: bool, revert: bool) -> None:
+    """Move a workspace's data forward to this release, after installing it.
 
-    It backs up first, under .cerebro/backups/, then replaces each template file you never changed. A template file
-    you changed that the release changed too is left as it is: the release's new copy goes under
-    .cerebro/upgrade/<release>/new/ for your coding agent to merge. It lists what loading your files still says, such
-    as a key this release no longer reads. Stop serve first. With --dry-run, it shows each file it would change, with
-    the release's diff for each file you changed, and changes nothing."""
-    from . import upgrade
+    It backs up first, under .cerebro/backups/, then moves the store and the facts forward. It never changes your
+    agent files. When the release has newer agent definitions for them, it lays them out under
+    .cerebro/upgrade/<release>/, with an AGENTS.md that tells your coding agent how to bring them in. Stop serve first.
+    With --dry-run, it shows what it would do, and changes nothing. --revert restores the store and the facts only:
+    undo changes to your agent files your own way, such as with git."""
+    from . import __version__, upgrade
+    from .output import Printer
 
-    if dry_run and undo:
-        raise click.ClickException("--dry-run and --undo do not go together: give one")
+    if dry_run and revert:
+        raise click.ClickException("--dry-run and --revert do not go together: give one")
     target = (root or Path.cwd()).resolve()
-    said = upgrade.undo(target) if undo else upgrade.upgrade(target, dry_run=dry_run)
-    every, keys = _every_value(target), environment_mask()  # a notice, a path or a diff can quote a workspace's files
+    said = upgrade.revert(target) if revert else upgrade.upgrade(target, dry_run=dry_run)
+    every, keys = _every_value(target), environment_mask()  # a notice or a path can quote a workspace's files
+    printer = Printer(plain=bool(click.get_current_context().meta.get(PLAIN)), terminal=lambda _: _terminal_out())
+    guide = f"{upgrade.UPGRADE.as_posix()}/{__version__}/AGENTS.md"
     for line in said:
-        _echo(keys(every(line)), cap=None)
+        line = keys(every(line))
+        if printer.styled_out and guide in line:  # masked first, so no mask reaches the link's escapes
+            click.echo(shown(line, None).replace(guide, printer.link(guide, keys(every(str(target / guide)))), 1))
+        else:
+            _echo(line, cap=None)
 
 
 @main.command()

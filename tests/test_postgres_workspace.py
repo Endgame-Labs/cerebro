@@ -1,5 +1,5 @@
 """A workspace on the Postgres store, end to end on the stand-ins: made, trusted, a pass, a compile, a read over MCP,
-and an upgrade with its dry run and its undo, with Factoid's facts in the same database. Skipped unless
+and an upgrade with its dry run and its revert, with Factoid's facts in the same database. Skipped unless
 `CEREBRO_TEST_POSTGRES` names a server the test may make a database on."""
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def tables(dsn: str, sql: str) -> list[tuple[Any, ...]]:
 
 
 @pytest.mark.untrusted
-def test_a_workspace_on_postgres_runs_end_to_end_and_upgrades_and_undoes_with_its_facts_in_the_same_database(
+def test_a_workspace_on_postgres_runs_end_to_end_and_upgrades_and_reverts_with_its_facts_in_the_same_database(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database: str) -> None:
     root, now = tmp_path / "wiki", lambda: datetime(2026, 11, 18, 9, tzinfo=UTC)
     monkeypatch.setattr("cerebro.app.FactoidExtraction", functools.partial(FactoidExtraction, client=ScriptedModels()))
@@ -87,7 +87,7 @@ def test_a_workspace_on_postgres_runs_end_to_end_and_upgrades_and_undoes_with_it
     assert run("upgrade", "--workspace", str(root)).exit_code == 0
     copies = "select schema_name from information_schema.schemata where schema_name like '%@%' order by 1"
     assert [name.partition("@")[0] for (name,) in tables(database, copies)] == ["cerebro", "factoid"]
-    undone = run("upgrade", "--undo", "--workspace", str(root))
-    assert undone.output.startswith("undone    the upgrade from 0.1.0"), undone.output
+    reverted = run("upgrade", "--revert", "--workspace", str(root))
+    assert reverted.output.startswith("revert    upgrade from 0.1.0 to"), reverted.output
     assert tables(database, copies) == []
     assert tables(database, "select value from cerebro.state where key = 'cerebro:release'") == [("0.1.0",)]
