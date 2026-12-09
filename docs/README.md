@@ -16,7 +16,7 @@ Cerebro builds a wiki from your sources and keeps it current. Agents you write i
 
 - [Command line](cli.md): every command, and how to check answers with evals.
 - [Deploy](deploy.md): run a workspace on a server.
-- [Stores](stores.md): keep a workspace in Postgres, or in a store class of your own.
+- [Stores](stores/README.md): keep a workspace in [Postgres](stores/postgres.md), or write a store of your own.
 - [Templates](templates/README.md): start from a ready-made set of agents, such as [gtm](templates/gtm.md) for a sales team.
 - [Apps](apps/README.md): add tools and records to a workspace, such as [Notes](apps/notes.md).
 - [Philosophy](philosophy.md): why Cerebro works the way it does.
