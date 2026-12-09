@@ -2630,10 +2630,12 @@ def secrets_set(name: str, root: Path | None) -> None:
     target = (root or Path.cwd()).resolve()  # its store is not opened: its own login may be what is set here
     if not (target / "settings.yaml").is_file():
         raise _Whole(f"{target} {NOT_A_WORKSPACE}: name the workspace's folder")
-    # a record of this folder with the id its settings give, on any store, as one moved to another store needs its login
-    # set before trust can open it, and the store, once it can be read, holding the record's own: a record from before
-    # records held the id cannot say whose secrets these are, and cerebro trust writes it anew
-    records = [entry for entry in trusting.records() if entry["path"] == str(target)]
+    # a record of this folder with its settings' id: on any store once they name an installed one, whose login a move
+    # sets before trust opens it, else on the store they name, so no module the folder names is imported untrusted
+    named = trusting.store_of(target)["class"]
+    moved = named != "sqlite" and ":" not in named and "." not in named
+    records = [entry for entry in trusting.records() if entry["path"] == str(target)] if moved else \
+        trusting.recorded(target)
     found = {entry["id"] for entry in records if entry.get("settings") == trusting.settings_id(target)}
     if records and not any("settings" in entry for entry in records):
         raise _Whole(f"{target} was trusted by an older Cerebro, which kept no id for it: run cerebro trust "
