@@ -371,9 +371,10 @@ def test_an_upgrade_that_changed_nothing_has_its_store_drop_the_backup_it_made(t
                                      "that stopped before it changed anything, so it had nothing to revert")]
     assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000"]
     stopped_at(upgrade, "_take", 3)  # once the manifest is written, before the upgrade took the workspace
-    upgrade.revert(root)
+    (root / upgrade.BACKUPS / "part").mkdir()  # beside it, as a later upgrade a kill stopped sooner
+    assert upgrade.revert(root)[0].startswith("removed   .cerebro/backups/part/, the part-made backup")
     stopped_at(upgrade, "_take", 4, beaten)
-    assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000", "0103-000000",
+    assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000", "part", "0103-000000",
                                                                     "0104-000000"]
     assert not any((root / upgrade.BACKUPS).iterdir())
 
@@ -673,7 +674,7 @@ def test_a_cloned_workspace_is_ready_once_its_upgrade_offers_each_newer_definiti
     with _opens(root) as workspace:
         assert UPGRADE_DUE in workspace.status()["notices"]
     assert [line for line in upgrade.upgrade(root, dry_run=True) if line.startswith("offer")] == [
-        f"offer     {path}: a new definition in {ours}" for path in changed]
+        f"offer     {path}: updated in {ours}" for path in changed]
     notice = (f"notice    {ours} has 3 new or updated files: point your coding agent at .cerebro/upgrade/{ours}/"
               "AGENTS.md for instructions on how to bring them in")
     assert upgrade.upgrade(root)[-1] == notice
@@ -715,7 +716,7 @@ def test_a_template_file_the_person_deleted_is_not_offered_and_one_the_release_a
     for path in ("agents/calls/curator.md", added):  # the first deleted by the person
         (root / path).unlink()
     assert [line for line in upgrade.upgrade(root, dry_run=True) if line.startswith("offer")] == [
-        f"offer     {added}: added in {cerebro.__version__}"]
+        f"offer     {added}: new in {cerebro.__version__}"]
 
 
 @pytest.mark.parametrize("lacks", ["backup", "restore"])
