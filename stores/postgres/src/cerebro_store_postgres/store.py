@@ -33,7 +33,6 @@ from cerebro.store import (
     Store,
     StoreBusy,
     StoreError,
-    StoreUnwritable,
     Where,
     _scalar,
     busy_line,
@@ -58,7 +57,6 @@ from .schema import APPLICATION, LAYOUT, SCHEMAS, TABLES, copied
 SECRET = "store"  # the name the workspace's secrets store keeps the connection string under
 WAIT = 30.0  # seconds a write waits for another process's before it says the store is busy
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
-UNWRITABLE = (errors.ReadOnlySqlTransaction, errors.InsufficientPrivilege, errors.DiskFull)
 
 
 def connection_string(root: Path) -> str:
@@ -185,10 +183,6 @@ class PostgresStore(Store):
                 with self.conn.transaction():
                     self._take_lock()
                     yield self.conn
-            except UNWRITABLE as error:
-                raise StoreUnwritable(f"the store cannot be written ({one_line(error)}). A command that only reads "
-                                      "still answers from it, and one that changes it goes once that is "
-                                      "fixed") from None
             finally:
                 self._depth = 0
 
