@@ -15,8 +15,8 @@ The file follows the parts of a run:
   `model:` replaces the settings' model.
 - Which text lands. A candidate is a hand-in, or a reply that holds text under a heading the agent was given: the
   model marks its article by writing those headings, and code only reads the mark. The run lands its latest candidate
-  with the mark. A writer's reply cut at the model's output limit is no candidate and ends the run, whose note says
-  so when an earlier candidate lands; a curator's cut tool call is retried. The first hand-in is held while the model
+  with the mark. A writer's cut reply is no candidate and is asked once more, shorter: a second ends the run, whose note
+  says so if an earlier candidate lands; a curator's cut tool call is retried. The first hand-in is held while the model
   is told, once, what `REVIEW` says of it, when it says anything: grounding's scores of each sentence under its floor,
   and each number in brackets that cites nothing, which takes one retry of its own. A reply that hands in nothing is
   asked once to hand in. With nothing to land, a run that declined wrote nothing, which is no failure, as did a
@@ -755,9 +755,9 @@ class _Candidates:
 
     def ended(self, run: Run, mask: Callable[[str], str] | None, cut: bool = False, error: str = "") -> None:
         """End the run on its replies that handed in nothing: it lands its latest candidate that carries the mark,
-        else a hand-in it holds, and its note says when a later reply was cut. With none, the run fails, so it runs
-        again, but a curator's ends with what it decided, and a subagent's wrote nothing, so its part stands, but for
-        one whose room or calls were spent or whose reply was cut."""
+        else a hand-in it holds, and its note says when its last reply was cut. With none, the run fails, as cut when
+        any reply was, so it runs again, but a curator's ends with what it decided, and a subagent's wrote nothing, so
+        its part stands, but for one whose room or calls were spent or whose reply was cut."""
         cut = cut or any(reply.cut for reply in self.replies)
         last = CUT_NOTHING if cut else "" if not self.replies or self.replies[0].offered else SPENT_NOTHING
         if (got := self.latest()) is not None:
@@ -775,7 +775,7 @@ class _Candidates:
                                               self.agent.id, mask(error) if mask is not None else error)
         else:
             run.status, run.note = "failed", last
-        if cut and run.result is not None:
+        if cut and run.result is not None and self.replies[-1].cut:  # one asked for again may have been answered
             run.note = f"{run.note}, and {CUT_LATER}" if run.note else CUT_LATER
 
     def spent(self, run: Run, why: str) -> None:
@@ -985,6 +985,10 @@ NO_CALLS = "not run: this run has made every tool call its budget allows. Hand i
 DECIDE_LEFT = f"Make each decision your evidence supports now, with its tool, then end with {LEFT_OUT}."
 NO_ROOM_DECIDING = f"not run: this run has no room left for another tool reply. {DECIDE_LEFT}"
 NO_CALLS_DECIDING = f"not run: this run has made every tool call its budget allows. {DECIDE_LEFT}"
+CUT_AGAIN = ("Your last reply reached the model's output limit and was cut, so none of it lands. That limit holds "
+             "your thinking and your text together, and thinking can spend half of it or more. Write the whole text "
+             "again to fit in one reply: think briefly, write each row shorter or group rows, and say in your text "
+             "what you grouped.")  # told a writer once, after its first cut reply
 DECIDE_NOTE = ("This run's room is short. Decide now from what you have, with your tools: make each decision your "
                f"evidence supports with its tool, then end with {LEFT_OUT}. A decision named only in a reply is not "
                "kept.")  # told a curator once, ahead of a turn, while it still has its tools
@@ -1422,6 +1426,7 @@ class _Asked:
 
     offered: bool = True  # whether the run's latest request offered its tools
     asking: int = 0  # requests sent with no reply yet: one a stop cancels counts as spent, as the provider bills it
+    cut: bool = False  # whether a writer's reply was cut at its output limit, and asked for again
 
 
 def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None, name: str) -> Any:
@@ -1429,7 +1434,7 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
     budget are checked, and the request masked; after it, what the reply cost and holds is counted, and a reply that
     handed in nothing is kept by `takes`."""
     from pydantic_ai.capabilities import Hooks
-    from pydantic_ai.exceptions import UnexpectedModelBehavior
+    from pydantic_ai.exceptions import ModelRetry, UnexpectedModelBehavior
     from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, UserPromptPart
 
     hooks = Hooks()
@@ -1481,6 +1486,9 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
         if not asked.offered or takes.writes and cut or not _calls(response):
             written = "".join(p.content for p in response.parts if isinstance(p, TextPart)).strip()
             takes.replied(written, asked.offered, cut, _calls(response))
+        if takes.writes and cut and not asked.cut and not room.spent():  # a writer's first, while its room lasts
+            asked.cut = True
+            raise ModelRetry(CUT_AGAIN)
         if takes.writes and cut:
             raise _Cut(response)
         return response
@@ -1644,7 +1652,8 @@ class PydanticRun(AgentRun):
             except UnexpectedModelBehavior as error:
                 # A request that errored leaves its own message last, where a reply the loop gave up on is last.
                 gave_up = bool(messages) and isinstance(messages[-1], ModelResponse) and not isinstance(
-                    error, ContentFilterError) and (not asked.offered or not _calls(messages[-1]))
+                    error, ContentFilterError) and (not asked.offered or not _calls(messages[-1])
+                                                    or messages[-1].finish_reason == "length")
                 if gave_up:  # the library's words go to the debug log, never the note
                     takes.ended(result, self._mask(), error=_cut(str(error), 200, self._mask()))
                 else:  # an error on a request, a refusal, or a call the loop refused until it gave up
