@@ -181,7 +181,7 @@ DUMPS = {"cerebro.sql": DEFAULT_PATH, "factoid-store.sql": ".cerebro/factoid/sto
          "factoid-index.sql": ".cerebro/factoid/index.db"}
 EDITED = "agents/calls/curator.md"
 RUNNING = "a cerebro process, such as serve, is running on this workspace"
-UPGRADE_DUE = "this workspace is from an older Cerebro: run cerebro upgrade, which backs it up first"
+UPGRADE_DUE = f"Cerebro {cerebro.__version__} is ready for this workspace: run cerebro upgrade"
 
 
 def _made_by(made: str, root: Path) -> None:
@@ -619,7 +619,7 @@ def test_a_second_upgrade_beside_a_running_one_refuses_and_revert_of_the_first_g
     assert _held(root) == before
 
 
-def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_came_from_and_status_says_they_wait(
+def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_came_from_and_status_says_it_is_ready(
         tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
     changed = ("agents/calls/curator.md", "agents/digests/index.md", "agents/knowledge/article.md")  # by 0.1.10
@@ -635,15 +635,12 @@ def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_
 
     before, current = files(), f"current   this workspace holds Cerebro {ours}'s data already: nothing to upgrade"
     with _opens(root) as workspace:
-        assert (f"{ours} has 3 new agent definitions: run cerebro upgrade to lay them out for your coding agent"
-                in workspace.status()["notices"])
+        assert UPGRADE_DUE in workspace.status()["notices"]
     assert upgrade.upgrade(root, dry_run=True) == [
         current, *(f"offer     {path}: a new definition in {ours}" for path in changed), upgrade.DRY_RUN]
-    waiting = (f"{ours}'s new agent definitions are waiting: point your coding agent at .cerebro/upgrade/{ours}/"
-               "AGENTS.md for instructions on how to bring them in")
-    assert upgrade.upgrade(root) == [current, (f"notice    {ours} has 3 new agent definitions: point your coding agent "
-                                               f"at .cerebro/upgrade/{ours}/AGENTS.md for instructions on how to bring "
-                                               "them in")]
+    notice = (f"notice    {ours} has 3 new agent definitions: point your coding agent at .cerebro/upgrade/{ours}/"
+              "AGENTS.md for instructions on how to bring them in")
+    assert upgrade.upgrade(root) == [current, notice]
     assert files() == before and not (root / upgrade.BACKUPS).exists()
     into, template = root / upgrade.UPGRADE / ours, scaffold._bundled_files("gtm")
     history = json.loads((scaffold.TEMPLATES / "history.json").read_text())
@@ -652,15 +649,13 @@ def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_
         assert (into / "base" / path).read_text() == history["texts"][history["releases"]["0.1.9"]["gtm"][path]]
     assert all(f"`{path}`" in (into / "AGENTS.md").read_text() for path in changed)
     with _opens(root) as workspace:
-        assert waiting in workspace.status()["notices"]
-    assert upgrade.upgrade(root)[1:] == [f"notice    {waiting}"]
+        assert not [line for line in workspace.status()["notices"] if "upgrade" in line or "definition" in line]
+    assert upgrade.upgrade(root) == [current, notice]
     for path in changed[1:]:
         (root / path).write_text(template[path].read_text())
     shutil.rmtree(into)  # as the coding agent does once it brought in what it would
     with _opens(root) as workspace:
-        notices = workspace.status()["notices"]
-    assert waiting not in notices
-    assert f"{ours} has 1 new agent definition: run cerebro upgrade to lay it out for your coding agent" in notices
+        assert UPGRADE_DUE in workspace.status()["notices"]
 
 
 def test_status_and_the_upgrade_of_a_workspace_with_a_file_not_in_utf_8_say_what_they_say_and_do_not_crash(
