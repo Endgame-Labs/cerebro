@@ -1,0 +1,121 @@
+# Postgres
+
+Keep a workspace in one Postgres database instead of SQLite files: its articles, records and logs, and Factoid's facts too. You back it up as you back up any other database. The Postgres store is early, so expect changes before 1.0. Run one `cerebro serve` for each workspace, as with SQLite.
+
+## Install
+
+Install the store beside Cerebro:
+
+```text
+$ uv tool install cerebro-core --with cerebro-store-postgres
+```
+
+Pass the same `--with` each time you run `uv tool install` for Cerebro, or Cerebro can't find the store.
+
+## Run Postgres on your machine
+
+Each workspace needs a database of its own, with the `vector` extension from pgvector, which Factoid's search needs. Each way below creates a database `team_wiki` owned by a role `cerebro`.
+
+### Docker
+
+Start the container, give Postgres a few seconds to start, then add the extension:
+
+```text
+$ docker run -d --name cerebro-db -p 127.0.0.1:5432:5432 \
+    -e POSTGRES_USER=cerebro -e POSTGRES_PASSWORD=a-long-password -e POSTGRES_DB=team_wiki \
+    -v cerebro-db:/var/lib/postgresql/data \
+    pgvector/pgvector:pg17
+$ docker exec cerebro-db psql -U cerebro -d team_wiki -c "create extension vector"
+```
+
+### Homebrew on a Mac
+
+Use Postgres 18, since Homebrew's pgvector is built for Postgres 18 and 19:
+
+```text
+$ brew install postgresql@18 pgvector
+$ brew services start postgresql@18
+$ export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
+$ psql postgres -c "create role cerebro login password 'a-long-password'" -c "create database team_wiki owner cerebro"
+$ psql team_wiki -c "create extension vector"
+```
+
+### Ubuntu 24.04
+
+Use Ubuntu's own Postgres 16 and pgvector packages:
+
+```text
+$ sudo apt install postgresql postgresql-16-pgvector
+$ sudo service postgresql start
+$ sudo -u postgres psql -c "create role cerebro login password 'a-long-password'" -c "create database team_wiki owner cerebro"
+$ sudo -u postgres psql -d team_wiki -c "create extension vector"
+```
+
+### Other systems
+
+On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` instead. On a server you already run, create the role and the database the same way, and have a superuser run `create extension vector` in the database.
+
+## Set the connection string
+
+Each way above gives this connection string:
+
+```text
+postgresql://cerebro:a-long-password@localhost:5432/team_wiki
+```
+
+Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `store`, before `settings.yaml` names the store. Cerebro opens the store before it runs any command on the workspace, so it needs the string first.
+
+`secrets set` asks for the value at a hidden prompt:
+
+```text
+$ cerebro secrets set store --workspace ~/wikis/team-wiki
+Value of store:
+kept     store in the workspace's secrets store
+```
+
+Off a terminal, it reads the value from standard input instead.
+
+## Name the store
+
+Set the store in the workspace's `settings.yaml`:
+
+```yaml
+store:
+  class: postgres
+```
+
+Then trust the workspace again, since its store changed:
+
+```text
+$ cerebro trust ~/wikis/team-wiki
+read      sources/local.yaml: kind files, files local/**/*.md
+store     class postgres
+agents    0 agent files, each instructions to a model
+trusted   .../team-wiki
+```
+
+Cerebro doesn't copy a workspace's SQLite data into Postgres. A workspace you already have starts empty there.
+
+## What's in the database
+
+Cerebro creates its tables in the schema `cerebro`, and Factoid creates its own in the schema `factoid`.
+
+`cerebro upgrade` backs up both schemas in the same database, named for the upgrade's backup folder, such as `cerebro@0.1.11-20261209-120000` and `factoid@0.1.11-20261209-120000`. `cerebro upgrade --revert` puts them back.
+
+## Change the connection string
+
+Run `cerebro secrets set store` again while the old string still connects. Once the old one fails, Cerebro can't open the workspace to change it. Then:
+
+1. Take `store:` out of `settings.yaml` and run `cerebro trust`.
+2. Run `cerebro secrets set store` with the new string.
+3. Put `store:` back and run `cerebro trust` again.
+
+## Delete the old SQLite files
+
+Once a workspace runs on Postgres, you can delete these files under `.cerebro/`:
+
+- `cerebro.sqlite`
+- `factoid/store.db`
+- `factoid/index.db`
+
+Keep `factoid/calls.db`. It's Factoid's log of model calls, and Cerebro still uses it.

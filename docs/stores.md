@@ -1,89 +1,10 @@
 # Stores
 
-A store keeps everything Cerebro makes for a workspace: articles, records, logs and state. By default it's one SQLite file under `.cerebro/`. You can keep a workspace in Postgres instead, or write your own store class and name it in `settings.yaml`.
+A store holds everything Cerebro makes for a workspace: articles, records, logs and state. By default it's one SQLite file under `.cerebro/`. To keep a workspace in Postgres, see [Postgres](postgres.md).
 
-## Keep a workspace in Postgres
+You can also write a store of your own: a class you install beside Cerebro and set in a workspace's `settings.yaml`.
 
-The Postgres store keeps the workspace and the facts Factoid reads from it in one Postgres database, which you back up as you back up any other. It's early. Run one `cerebro serve` for each workspace, as with SQLite.
-
-A workspace you already have keeps its data in its SQLite file. Named for it, the Postgres store starts empty. Once you've switched, you can delete `.cerebro/cerebro.sqlite`, `.cerebro/factoid/store.db` and `.cerebro/factoid/index.db`. Keep `.cerebro/factoid/calls.db`, Factoid's log of model calls, which Cerebro still uses.
-
-Install it beside Cerebro. Give the same `--with` each time you run `uv tool install` for Cerebro.
-
-```text
-$ uv tool install cerebro-core --with cerebro-store-postgres
-```
-
-### Run Postgres on your machine
-
-Give each workspace a database of its own, with the `vector` extension from pgvector, which Factoid's search needs. Each way below makes one.
-
-With Docker, run the image Cerebro's own tests use. Give it a few seconds to start, then make the extension:
-
-```text
-$ docker run -d --name cerebro-db -p 127.0.0.1:5432:5432 \
-    -e POSTGRES_USER=cerebro -e POSTGRES_PASSWORD=a-long-password -e POSTGRES_DB=team_wiki \
-    -v cerebro-db:/var/lib/postgresql/data \
-    pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87
-$ docker exec cerebro-db psql -U cerebro -d team_wiki -c "create extension vector"
-```
-
-With Homebrew on a Mac, use Postgres 18, since Homebrew's pgvector is built for Postgres 18 and 19:
-
-```text
-$ brew install postgresql@18 pgvector
-$ brew services start postgresql@18
-$ export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
-$ psql postgres -c "create role cerebro login password 'a-long-password'" -c "create database team_wiki owner cerebro"
-$ psql team_wiki -c "create extension vector"
-```
-
-On Ubuntu 24.04, use its own Postgres 16 and pgvector packages:
-
-```text
-$ sudo apt install postgresql postgresql-16-pgvector
-$ sudo service postgresql start
-$ sudo -u postgres psql -c "create role cerebro login password 'a-long-password'" -c "create database team_wiki owner cerebro"
-$ sudo -u postgres psql -d team_wiki -c "create extension vector"
-```
-
-On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` in place of the two packages above. On a server you run already, make the role and the database the same way, and have a superuser run `create extension vector` in it.
-
-Each way gives the same connection string. Use a password of 6 characters or more, so Cerebro can mask it. Put the connection string in a file, such as `url.txt`:
-
-```text
-postgresql://cerebro:a-long-password@localhost:5432/team_wiki
-```
-
-Keep it in the workspace's secrets store as `store`. Do this before `settings.yaml` names the store, since Cerebro opens the store to run any command on the workspace:
-
-```text
-$ cerebro secrets set store --workspace ~/wikis/team-wiki < url.txt
-kept     store in the workspace's secrets store
-```
-
-Then name the store in `settings.yaml`, and trust the workspace again:
-
-```yaml
-store:
-  class: postgres
-```
-
-```text
-$ cerebro trust ~/wikis/team-wiki
-read      sources/local.yaml: kind files, files local/**/*.md
-store     class postgres
-agents    0 agent files, each instructions to a model
-trusted   .../team-wiki
-```
-
-Cerebro makes its tables in the schema `cerebro` and Factoid's in `factoid`. `cerebro upgrade` backs both up inside the database, as `cerebro@<backup>` and `factoid@<backup>`, named for its backup folder, and `cerebro upgrade --revert` puts them back.
-
-To change the connection string, keep the new one while the one kept still opens the database. If the one kept doesn't open, take `store:` out of `settings.yaml` and run `cerebro trust`, keep the right one, then put `store:` back and run `cerebro trust` again.
-
-## Plug in a store
-
-Write the class in a module, install the module beside Cerebro, and name the class as `module:Class` under `store:` in `settings.yaml`. Every other key under `store:` goes to the class.
+## Write a store
 
 This store keeps the SQLite store in one file outside the workspace. Put it in a folder of its own, such as `~/wikis/custom-store/`:
 
@@ -115,23 +36,21 @@ name = "custom-store"
 version = "0.1.0"
 ```
 
-Install the folder into Cerebro's own environment. Cerebro imports the class from there, so a module that only sits in a folder is refused with `does not import`. With `--with-editable`, an edit to `custom_store.py` takes effect at the next command.
+Install the folder into Cerebro's own environment. Cerebro imports the class from there, so a module that's only in a folder fails with `does not import`. With `--with-editable`, an edit to `custom_store.py` takes effect at the next command.
 
 ```text
 $ uv tool install cerebro-core --with-editable ~/wikis/custom-store
 ```
 
-Give the same `--with-editable` each time you run `uv tool install` for Cerebro, or the store stops importing.
+Pass the same `--with-editable` each time you run `uv tool install` for Cerebro, or the store stops importing.
 
-Name the class in the workspace's `settings.yaml`:
+Set the class as `module:Class` in the workspace's `settings.yaml`. Give each workspace its own `file:`, since two workspaces on one file would mix their data.
 
 ```yaml
 store:
   class: custom_store:CustomStore
   file: ~/wikis/data/team-wiki.sqlite
 ```
-
-Give each workspace a `file:` of its own, since two workspaces on one file would mix their data.
 
 Then trust the workspace again, since its store changed:
 
@@ -143,8 +62,8 @@ agents    0 agent files, each instructions to a model
 trusted   .../team-wiki
 ```
 
-- `from_settings(root, **keys)` opens the store. `root` is the workspace folder. If you don't override it, the keys go to the constructor.
-- A key the class doesn't take is refused with `settings.yaml store does not suit the ... store`.
+- Cerebro calls `from_settings(root, **keys)` to open the store. `root` is the workspace folder, and `keys` are the other keys under `store:`. If you don't override it, it passes the keys to your constructor.
+- Cerebro refuses a key your class doesn't take, with `settings.yaml store does not suit the ... store`.
 - `cerebro trust` names each key under `store:` but never prints its value, since a value can hold a password. `cerebro status` does the same while the workspace is untrusted.
 
 ## Give your store a name
@@ -156,25 +75,25 @@ A package can give its store a short name, as `cerebro-store-postgres` gives `po
 custom = "custom_store:CustomStore"
 ```
 
-Say which Cerebro releases it runs on in the package's requirement on `cerebro-core`, from the first up to the one it doesn't run on:
+Set the Cerebro releases it runs on in its requirement on `cerebro-core`, from the first release it runs on up to the first it doesn't:
 
 ```toml
 [project]
 dependencies = ["cerebro-core>=0.1.11,<0.2"]
 ```
 
-On the class, say which store contract it keeps, `cerebro.store.CONTRACT`:
+Set the store contract it implements, `cerebro.store.CONTRACT`, on the class:
 
 ```python
 class CustomStore(SQLiteStore):
     contract = 1
 ```
 
-Then `settings.yaml` names it as `class: custom`. Cerebro checks both as it loads the class, and refuses a store made for another Cerebro with what to install. A name no installed package gives is refused with the names that are installed, so you can check its spelling.
+Then `settings.yaml` can set `class: custom`. Cerebro checks the contract and the releases as it loads the class, and refuses a store built for another Cerebro with what to install. For a name no installed package gives, it lists the names that are installed, so you can check the spelling.
 
 ## What a store must do
 
-Subclass `cerebro.store.Store` and write every method below. Each one's docstring in `cerebro/store.py` says what it must give.
+Subclass `cerebro.store.Store` and implement every method below. Each method's docstring in `cerebro/store.py` says what it must return or raise.
 
 | What | Methods |
 |---|---|
@@ -185,58 +104,58 @@ Subclass `cerebro.store.Store` and write every method below. Each one's docstrin
 | History | `cursor`, `changed_since` |
 | Backup | `backup`, `restore` |
 
-A few rules hold for every store:
+Every store must also follow these rules:
 
-- **Mask every text before you keep it.** Pass an identity through `self.titled`, a part through `self.landed`, a field through `self.valued`, a record through `self.masked`, and a log row through `scrubbed(data, self.scrubbing())`. The shared suite checks each one.
-- **`exclusive()` holds off every other writer,** in this process and in every other process that uses the store. A block that raises leaves nothing written, and blocks nest.
-- **`changed_since` lists every write,** with kinds `article`, `record`, `log` and `state`.
+- **Mask secrets before you write.** Cerebro sets the mask on the store. Pass each identity through `self.titled`, each part through `self.landed`, each field through `self.valued`, each record through `self.masked`, and each log row through `scrubbed(data, self.scrubbing())`. The shared suite checks each one.
+- **Make `exclusive()` block every other writer,** in this process and in every other process that uses the store. If the block raises, nothing in it is written. Blocks nest.
+- **Record every write for `changed_since`,** with the kind `article`, `record`, `log` or `state`.
 
-Import what your store needs from `cerebro.store`. What it lists in `__all__` is the store contract, which `CONTRACT` numbers. These helpers there do the parts every store shares:
+Import what your store needs from `cerebro.store`. Its `__all__` is the store contract, and `CONTRACT` is that contract's version. These helpers do the work every store shares:
 
 | Helper | Use it to |
 |---|---|
-| `check_id(id)` | Refuse an article id that could name a path outside its folder, in `create` |
+| `check_id(id)` | Refuse, in `create`, an article id that could name a path outside its folder |
 | `check_value(where, name, value)` | Refuse a field or state value that isn't JSON data |
-| `compares(value, op, want)` | Match a query's predicate, or a log filter with `=` |
+| `compares(value, op, want)` | Test a query's predicate, or a log filter with `=` |
 | `comparable(value)` | Turn a value into what a query compares: a number, lower-case text, or None |
 | `order_key(value)` | Sort by a field: numbers before text, and no value last |
-| `utc(at, article, field)` | Turn a time into UTC text that sorts as it should |
-| `made_unique(record, unique, others)` | Free the values `keep(unique=...)` names, inside the write that keeps the record |
-| `footnoted(quoted)` | Make the lines `write_compilation` gives for changed quotes |
-| `login(root)` | Read the workspace's id and the login its secrets store keeps for its store as `store`, such as a connection string |
-| `error_line(error, login)` | Say an error on one line, with each part of the login masked |
+| `utc(at, article, field)` | Turn a time into UTC text that sorts in time order |
+| `made_unique(record, unique, others)` | Change the fields `keep(unique=...)` names so no other record of its source holds the same values. Call it inside the write that stores the record |
+| `footnoted(quoted)` | Turn the quote changes `landed` returns into the lines `write_compilation` returns |
+| `login(root)` | Return the workspace's id and the login its secrets hold as `store`, such as a connection string |
+| `error_line(error, login)` | Return an error's message on one line, with each part of the login masked |
 
 ## Defaults you can override
 
-These seven work as they are. Override one when your store can do better.
+Each of these has a default that works. Override one when your store can do better.
 
 | Method | Default | Override it to |
 |---|---|---|
-| `exists(root, **keys)` | True | Say "no workspace yet" without making the store, so a trust check makes nothing |
-| `brief_wait(seconds)` | Writes wait as they always do | Bound this thread's writes, then raise `StoreBusy`, so a read never waits behind a pass |
-| `writer()` | This store | Give a second connection for the thread that logs requests after their answers |
-| `search_index()` | An index in memory, built again at each start | Give a `DurableIndex` your store keeps |
-| `facts_settings()` | Factoid keeps its own files under `.cerebro/factoid/` | Give Factoid's `store` and `search` settings, to keep its data beside yours |
-| `drop_backup(label)` | No step | Remove the copy `backup(label)` made, which an upgrade that changed nothing leaves, when you keep it outside the upgrade's backup folder |
-| `migrate_layout(dry_run)` | No step | Bring your own tables up to date, unless `dry_run`, with a line for each step. Cerebro runs on no store that gives one, and says to run `cerebro upgrade` |
+| `exists(root, **keys)` | Returns True | Return False when the store doesn't exist yet, without creating it, so `cerebro trust` creates nothing |
+| `brief_wait(seconds)` | Writes wait as long as they always do | Cap how long this thread's writes wait, then raise `StoreBusy`, so a read never waits behind a run |
+| `writer()` | Returns this store | Return a second connection, for the thread that logs requests after it answers them |
+| `search_index()` | An index in memory, built again at each start | Return a `DurableIndex` your store keeps |
+| `facts_settings()` | Factoid keeps its own files under `.cerebro/factoid/` | Return Factoid's `store` and `search` settings, so Factoid keeps its data beside yours |
+| `drop_backup(label)` | Does nothing | Delete the copy `backup(label)` made. Cerebro calls it when an upgrade stops before it changes anything. The default suits a store that keeps its copy in the upgrade's backup folder, which Cerebro deletes itself |
+| `migrate_layout(dry_run)` | Returns no steps | Bring your tables up to date, and return a line for each step. With `dry_run`, return the lines and change nothing. While it returns a step, Cerebro refuses to run and says to run `cerebro upgrade` |
 
 ## Backup and restore
 
-`cerebro upgrade` backs the store up before it changes anything, and `cerebro upgrade --revert` restores it. A store without both methods can't be upgraded: the upgrade stops and changes nothing.
+`cerebro upgrade` backs up the store before it changes anything, and `cerebro upgrade --revert` restores it. A store without both `backup` and `restore` can't be upgraded: the upgrade stops and changes nothing.
 
-- `backup(label)` copies the whole store and gives back a reference. Keep the copy wherever you like, such as inside the database. The label holds only letters, digits, dots and dashes.
-- `restore(reference, check)` must run `check` and put the store back in one locked step. Hold off every other writer, run `check` first, and let it refuse by raising. Then replace everything with the copy, layout included.
-- A restore that worked removes its own copy.
+- `backup(label)` copies the whole store and returns a reference to the copy. Keep the copy wherever you like, such as in the same database. The label holds only letters, digits, dots and dashes.
+- `restore(reference, check)` runs `check` and restores the copy in one locked step. Block every other writer, run `check` first, and let it raise to refuse. Then replace everything with the copy, layout included.
+- After a restore succeeds, delete the copy.
 
 ## Leases
 
-While serve or a pass runs, it keeps a lease in the store's state. `cerebro upgrade` refuses while one is held, and holds them all while it runs.
+While `cerebro serve` or a run is going, it holds a lease in the store's state. `cerebro upgrade` refuses while a lease is held, and holds every lease while it runs.
 
 You don't write anything for leases. Make sure every process that uses the store, on this machine or another, reads the same state and waits on the same `exclusive()`.
 
 ## Test your store
 
-The shared suites ship with Cerebro, in `cerebro.suites`. `cerebro.suites.store` checks every required method and the masking. Add a file under `tests/` beside your module with two fixtures: `store` gives a new, empty store, and `reopen` opens it again as settings would.
+The shared test suites ship with Cerebro, in `cerebro.suites`. `cerebro.suites.store` checks every required method and the masking. Add a test file under `tests/` beside your module, with two fixtures: `store` returns a new, empty store, and `reopen` opens the same store again from its settings.
 
 ```python
 # tests/test_custom_store.py
@@ -267,4 +186,6 @@ Run it from your store's folder:
 $ PYTHONPATH=. uv run --with cerebro-core --with pytest pytest tests/test_custom_store.py
 ```
 
-A store that keeps nothing past its process can give itself from `reopen`. The backup test is skipped for a store without `backup`. A store that gives its own search index runs `cerebro.suites.index` too, with an `index` fixture that gives a new, empty one.
+- If your store loses its data when it closes, such as a store in memory, `reopen` can return the same `store`.
+- The backup test is skipped for a store without `backup`.
+- If your store returns its own search index, run `cerebro.suites.index` too, with an `index` fixture that returns a new, empty index.
