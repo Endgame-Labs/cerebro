@@ -385,19 +385,24 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
 
 def _backup(root: Path, folder: Path, store: Store, plan: Plan) -> None:
     """Back up the store and Factoid's files before either changes, with the manifest, kept as not done."""
-    for stopped in (root / BACKUPS).glob("*/"):  # a kill stopped its backup before the upgrade changed anything
-        if not (stopped / "manifest.json").is_file():
-            store.drop_backup(stopped.name)
-            shutil.rmtree(stopped)
+    _drop_stopped(root, store)
     cursor = store.cursor()  # before the backup, so a write that lands while it copies shows to revert
-    reference = store.backup(folder.name)  # first, so a store that cannot back itself up leaves no folder
-    make_folder(folder)
+    make_folder(folder)  # first, so a kill once the store is copied leaves a folder that says to drop the copy
+    reference = store.backup(folder.name)
     manifest = {"from": plan.since, "to": _ours(), "done": False, "store": reference, "factoid": [], "cursor": cursor}
     for name in FACTOID_FILES:  # copied as files: no process writes them while no lease is held
         if (root / FACTOID / name).is_file():
             _copy(root / FACTOID / name, folder / "factoid" / name)
             manifest["factoid"].append(name)
     _kept(folder, manifest)
+
+
+def _drop_stopped(root: Path, store: Store) -> None:
+    """Drop each backup a kill stopped before its manifest was kept, when the upgrade had changed nothing yet."""
+    for stopped in (root / BACKUPS).glob("*/"):
+        if not (stopped / "manifest.json").is_file():
+            store.drop_backup(stopped.name)
+            shutil.rmtree(stopped)
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -422,6 +427,8 @@ def revert(root: Path) -> list[str]:
 
 
 def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
+    with open_store(root, settings) as store:
+        _drop_stopped(root, store)
     folder = _latest(root)
     if folder is None:
         raise UpgradeError(f"there is no upgrade to revert: {BACKUPS}/ holds no backup")
@@ -464,9 +471,11 @@ def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
 
 
 def _cleared(root: Path, folder: Path, manifest: dict[str, Any], store: Store) -> list[str]:
-    """Remove the definitions offered, then the backup, its manifest last, so a kill part way leaves a revert to
-    finish, and give what revert says: what to do next only when this Cerebro does not run on the store put back."""
+    """Remove the definitions offered, then the store's copy, then the backup, its manifest last, so a kill part way
+    leaves a revert to finish, and give what revert says: what to do next only when this Cerebro does not run on the
+    store put back."""
     shutil.rmtree(root / UPGRADE / manifest["to"], ignore_errors=True)
+    store.drop_backup(folder.name)
     for kept in folder.iterdir():
         if kept.name != "manifest.json":
             shutil.rmtree(kept) if kept.is_dir() else kept.unlink()

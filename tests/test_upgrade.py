@@ -353,21 +353,28 @@ def test_an_upgrade_that_changed_nothing_has_its_store_drop_the_backup_it_made(t
     dropped: list[str] = []
     monkeypatch.setattr(SQLiteStore, "drop_backup", lambda store, label: dropped.append(label))
 
-    def stopped(source: Path, target: Path) -> None:
-        raise KeyboardInterrupt  # as a kill once the store is backed up, before the manifest is written
+    def killed(*args: object) -> str:
+        raise KeyboardInterrupt  # as a kill at that step, before the upgrade changed anything
 
     def beaten(*args: object) -> str:
         raise UpgradeError(RUNNING)  # as another process that took the workspace while this one backed it up
 
-    copy = upgrade._copy
-    monkeypatch.setattr(upgrade, "_copy", stopped)
-    with pytest.raises(KeyboardInterrupt):
-        upgrade.upgrade(root, now=lambda: datetime(2026, 1, 1))
-    monkeypatch.setattr(upgrade, "_copy", copy)
-    monkeypatch.setattr(upgrade, "_take", beaten)
-    with pytest.raises(UpgradeError, match=RUNNING):
-        upgrade.upgrade(root, now=lambda: datetime(2026, 1, 2))
+    def stopped_at(owner: object, step: str, day: int, then: Any = killed) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, step, then)
+            with pytest.raises((KeyboardInterrupt, UpgradeError)):
+                upgrade.upgrade(root, now=lambda: datetime(2026, 1, day))
+
+    stopped_at(SQLiteStore, "backup", 1)  # as a store that keeps its copy outside the backup's folder
+    stopped_at(upgrade, "_copy", 2)  # once the store is backed up, before the manifest is written
+    with pytest.raises(UpgradeError, match="no upgrade to revert"):
+        upgrade.revert(root)
     assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000"]
+    stopped_at(upgrade, "_take", 3)  # once the manifest is written, before the upgrade took the workspace
+    upgrade.revert(root)
+    stopped_at(upgrade, "_take", 4, beaten)
+    assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000", "0103-000000",
+                                                                    "0104-000000"]
     assert not any((root / upgrade.BACKUPS).iterdir())
 
 

@@ -253,13 +253,6 @@ class OlderShelfStore(ShelfStore):
     contract = CONTRACT - 1
 
 
-class OwnAppendStore(MemoryStore):
-    """A store made for an older Cerebro, which keeps a log row itself, where Cerebro masks it first."""
-
-    def append(self, log: str, data: dict[str, object]) -> LogRow:
-        return self._append(log, data)
-
-
 def installed(folder: Path, package: str, cerebro: str, stores: dict[str, str]) -> None:
     """A package beside Cerebro in `folder` that requires `cerebro`, as it names cerebro-core, and gives `stores`."""
     made = folder / f"{package}-0.1.0.dist-info"
@@ -282,10 +275,16 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
     for name in ["shelf", *(f"spelt{n}" for n in range(len(spellings)))]:
         with open_store(tmp_path, {"store": {"class": name}}) as store:
             assert type(store) is ShelfStore
-    for name, made in (("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1"),
-                       ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98")):
+    named = f"{__name__}:ShelfStore"  # as module:Class, its package found once it says it holds this module
+    for name, made, then in (
+            ("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1", "shelf"),
+            ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later"),
+            (f"{__name__}:OlderShelfStore", f"made for store contract {CONTRACT - 1}", "version of it"),
+            (named, f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later")):
+        if name == named:
+            (tmp_path / "later-0.1.0.dist-info" / "top_level.txt").write_text(f"{__name__}\n")
         with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is {made}, and this is "
-                                                     f"Cerebro .* install a {made.split()[0]} made for it$"):
+                                                     f"Cerebro .* install a {then} made for it$"):
             open_store(tmp_path, {"store": {"class": name}})
     with pytest.raises(StoreSettingsError, match="^settings.yaml store.class shlef is not a store installed beside "
                                                  "Cerebro: check its spelling, or install the package that gives it. "
@@ -305,7 +304,6 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
     ({"class": "cerebro.store:SQLiteStore:x"}, "is not a Store class"),
     ({"class": "cerebro.store.NoSuchStore"}, "store.class cerebro.store.NoSuchStore is not a Store class"),
     ({"class": "cerebro.fakes.MemoryStore", "shards": 2}, "does not suit the .*MemoryStore store .*shards"),
-    ({"class": f"{__name__}:OwnAppendStore"}, "is made for an older Cerebro: it writes append, where .* _append instead$"),
 ])
 def test_store_settings_no_store_can_open_are_refused_with_one_line(tmp_path: Path, block: object, says: str) -> None:
     with pytest.raises(StoreSettingsError, match=says) as refused:

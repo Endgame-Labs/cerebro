@@ -59,7 +59,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, astuple, dataclass, fields, replace
 from datetime import UTC, datetime
-from importlib.metadata import EntryPoint, entry_points
+from importlib.metadata import Distribution, distribution, entry_points, packages_distributions
 from pathlib import Path
 from typing import Any, Self
 
@@ -78,7 +78,7 @@ from .window import utc_text
 __all__ = [
     "CONTRACT", "MEND", "OPEN_WAIT", "Article", "Compilation", "DurableIndex", "Hit", "Identity", "LogRow", "Property",
     "Record", "SQLiteStore", "SchemaError", "Store", "StoreBusy", "StoreError", "StoreUnwritable", "Where", "busy_line",
-    "comparable", "compares", "compilation_from", "error_line", "identity_from", "login", "property_from",
+    "comparable", "compares", "compilation_from", "error_line", "identity_from", "login", "order_key", "property_from",
     "record_from", "stands", "utc_text",
 ]
 
@@ -298,11 +298,6 @@ def _landing_key(compilation: Compilation) -> tuple[Any, ...]:
     return (compilation.heading, compilation.text, compilation.whole, tuple(map(astuple, compilation.citations)))
 
 
-# The methods of `Store` that check and mask what they are given before the store's own method of their name keeps it.
-CHECKED = ("create", "set_identity", "write_compilation", "set_field", "query", "keep", "keep_unread", "append",
-           "set_state")
-
-
 class Store:
     """The storage hooks. A store for a higher volume workspace implements these and passes the `Store` suite.
 
@@ -506,8 +501,8 @@ class Store:
 
     def _query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
                descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
-        """The articles of one collection whose properties meet every predicate, ordered by a property or by id: a
-        list by its least item, a number before any text, and one with no value last."""
+        """The articles of one collection whose properties meet every predicate, ordered by a property or by id, as
+        `order_key` orders a value."""
         raise NotImplementedError
 
     def named(self, name: str) -> list[str]:
@@ -788,31 +783,40 @@ def _store_class(name: str) -> type[Store]:
     if not (isinstance(found, type) and issubclass(found, Store)):
         raise StoreSettingsError(f"settings.yaml store.class {name} is not a Store class: name a subclass of "
                                  "cerebro.store.Store as module:Class")
-    if point is not None:
-        _supported(found, point)
-    if own := [method for method in CHECKED if getattr(found, method) is not getattr(Store, method)]:
-        raise StoreSettingsError(f"settings.yaml store.class {name} is made for an older Cerebro: it writes "
-                                 f"{joined(own)}, where Cerebro checks and masks what a store keeps. Write "
-                                 f"{joined(['_' + method for method in own])} instead")
+    if point is not None:  # each point `entry_points` gives names the package it came in
+        _supported(found, point.name, point.dist)
+    elif found.contract is not None:
+        _supported(found, name, _package(module))
     return found
 
 
-def _supported(found: type[Store], point: EntryPoint) -> None:
-    """Refuse a class a package gives by name unless it keeps this `CONTRACT` and its package's requirements read, with
-    one on cerebro-core that states a range holding this release. A Cerebro of no release, run from a tree, passes."""
+def _package(module: str) -> Distribution | None:
+    """The installed package that holds `module`, or None, as for a module that only sits in a folder on the path."""
+    names = packages_distributions().get(module.partition(".")[0])
+    return distribution(names[0]) if names else None
+
+
+def _supported(found: type[Store], name: str, package: Distribution | None) -> None:
+    """Refuse a class unless it keeps this `CONTRACT` and, when its package is found, the package's requirements read,
+    with one on cerebro-core that states a range holding this release. A Cerebro of no release, run from a tree,
+    passes the range."""
     from . import __version__
 
-    package = point.dist  # each point `entry_points` gives names the package it came in
-    try:
-        needs = [Requirement(need) for need in package.requires or []]
-    except InvalidRequirement:
-        needs = []
-    spec = next((need.specifier for need in needs if canonicalize_name(need.name) == "cerebro-core"), None)
-    if found.contract != CONTRACT or not spec or (release(__version__) and not spec.contains(__version__)):
-        raise StoreSettingsError(f"settings.yaml store.class {point.name} is {package.name} {package.version}, made "
-                                 f"for store contract {found.contract} and cerebro-core{spec or ''}, and this is "
-                                 f"Cerebro {__version__} with store contract {CONTRACT}: install a {package.name} made "
-                                 "for it")
+    spec = None
+    if package is not None:
+        try:
+            needs = [Requirement(need) for need in package.requires or []]
+        except InvalidRequirement:
+            needs = []
+        spec = next((need.specifier for need in needs if canonicalize_name(need.name) == "cerebro-core"), None)
+    if found.contract != CONTRACT or (package is not None and (
+            not spec or (release(__version__) and not spec.contains(__version__)))):
+        made = f"made for store contract {found.contract}"
+        if package is not None:
+            made = f"{package.name} {package.version}, {made} and cerebro-core{spec or ''}"
+        raise StoreSettingsError(f"settings.yaml store.class {name} is {made}, and this is Cerebro {__version__} with "
+                                 f"store contract {CONTRACT}: install a "
+                                 f"{package.name if package is not None else 'version of it'} made for it")
 
 
 def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
