@@ -17,4 +17,4 @@ store:
   class: postgres
 ```
 
-Learn about setting up the database, including where to store its connection string, in [docs/stores.md](https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores.md#keep-a-workspace-in-postgres).
+Learn about setting up the database, including where to store its connection string, in [docs/stores/postgres.md](https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md).
