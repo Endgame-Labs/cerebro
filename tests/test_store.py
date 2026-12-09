@@ -254,6 +254,10 @@ class OlderShelfStore(ShelfStore):
     contract = CONTRACT - 1
 
 
+class UnmarkedShelfStore(ShelfStore):
+    contract = None
+
+
 def installed(folder: Path, package: str, cerebro: str, stores: dict[str, str]) -> None:
     """A package beside Cerebro in `folder` that requires `cerebro`, as it names cerebro-core, and gives `stores`."""
     made = folder / f"{package}-0.1.0.dist-info"
@@ -268,6 +272,7 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     installed(tmp_path, "shelf", "cerebro-core<99,>=0.0.1", {"shelf": "ShelfStore", "older": "OlderShelfStore"})
     installed(tmp_path, "later", "cerebro-core>=98,<99", {"later": "ShelfStore"})
+    installed(tmp_path, "bare", "httpx", {"bare": "UnmarkedShelfStore"})
     spellings = ("cerebro_core>=0.0.1,<99", "Cerebro-Core~=0.1", "cerebro.core>0.0.1",
                  "cerebro-core[postgres] (>=0.0.1) ; python_version >= '3'", "cerebro-core==0.1.*")
     for n, spelt in enumerate(spellings):
@@ -281,15 +286,18 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
             ("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1", "shelf"),
             ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later"),
             (f"{__name__}:OlderShelfStore", f"made for store contract {CONTRACT - 1}", "version of it"),
-            (named, f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later")):
+            (named, f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later"),
+            ("bare", "bare 0.1.0, made for no store contract and no cerebro-core version", "bare")):
         if name == named:
             (tmp_path / "later-0.1.0.dist-info" / "top_level.txt").write_text(f"{__name__}\n")
         with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is {made}, and this is "
                                                      f"Cerebro .* install a {then} made for it$"):
             open_store(tmp_path, {"store": {"class": name}})
     with pytest.raises(StoreSettingsError, match="^settings.yaml store.class shlef is not a store installed beside "
-                                                 "Cerebro: check its spelling, or install the package that gives it. "
-                                                 "Installed: later, older, .*shelf, spelt0, spelt1, spelt2, spelt3, spelt4$"):
+                                                 "Cerebro: check its spelling, or install the package that gives it "
+                                                 r"beside Cerebro, as uv tool install cerebro-core --with <package>\. "
+                                                 "Stores installed: bare, later, older, .*shelf, spelt0, spelt1, "
+                                                 "spelt2, spelt3, spelt4$"):
         open_store(tmp_path, {"store": {"class": "shlef"}})
 
 
@@ -447,6 +455,16 @@ def test_a_request_log_row_on_a_store_that_is_not_sqlite_lands_masked_after_the_
             break
         time.sleep(0.02)
     assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find", "args": {"name": "[secret]"}}]
+
+
+def test_a_request_log_row_a_store_refuses_is_dropped_and_said_and_the_answer_goes_out(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    class Refusing(MemoryStore):
+        def _append(self, log: str, data: dict[str, object]) -> LogRow:
+            raise StoreError("the connection to the store was lost: the next try connects again")
+
+    append_later(Refusing(), "mcp-requests", {"tool": "find"})
+    assert "1 request log row dropped so far: the connection to the store was lost" in capsys.readouterr().err
 
 
 def test_a_store_that_gives_its_own_search_index_is_searched_with_it(tmp_path: Path) -> None:

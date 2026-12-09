@@ -1097,7 +1097,7 @@ class FactoidExtraction(Extraction):
                 raise CerebroError(str(error)) from None
             if client is not None:
                 self.app.client = client
-        self._lock_ahead = threading.RLock()
+        self._lock_ahead, self._failed = threading.RLock(), False
         self._flying: dict[str, threading.Event] = {}  # each request under way, by its key in Factoid's call log
         http = getattr(getattr(self.app, "client", None), "_http", None)
         if client is None and isinstance(http, httpx.Client):  # its own client, which a test has not stood in for
@@ -1110,6 +1110,33 @@ class FactoidExtraction(Extraction):
                             for pattern, mounted in http._mounts.items()}  # a proxy's
             self.app.client.meter = _attributing(self.app.client.meter, self._lock_ahead)
             self.app.client._post = self._checked(self.app.client._post)
+
+    @contextmanager
+    def _in(self) -> Iterator[Any]:
+        """Factoid's app made active, its store and index opened afresh first when a call in it failed, whatever
+        failed, so a database that dropped its connections is reached again by the next call. A failure the
+        workspace's store can name, as a lost connection, is said in the store's line, any other in one of its own."""
+        if self._failed:
+            fresh = self.store.facts_settings()
+            with _lock:
+                if "store" in fresh:
+                    self.app.store, held = fresh["store"].open(self.root), self.app.store
+                    held.close()
+                if "search" in fresh:
+                    self.app.index, held = fresh["search"], self.app.index
+                    held.close()
+            self._failed = False
+        try:
+            with _active(self.app) as app:
+                yield app
+        except CerebroError:
+            self._failed = True
+            raise
+        except Exception as error:
+            self._failed = True
+            self.store.cursor()  # a store whose database dropped its connection raises its own line here
+            raise CerebroError(f"a facts call failed ({' '.join(str(error).split())}): the next call opens the facts "
+                               "store afresh") from error
 
     def _checked(self, post: Callable[..., Any]) -> Callable[..., Any]:
         """Factoid's client's `_post`, through which every model call goes, made to run the hooks of a call asked
@@ -1168,12 +1195,15 @@ class FactoidExtraction(Extraction):
         return "\n".join([body, *[details] * parts])
 
     def close(self) -> None:
-        """Stop Factoid's worker threads, and drop this app from Factoid's list of apps."""
+        """Stop Factoid's worker threads, close its store and index, and drop this app from Factoid's list of apps."""
         from factoid import runtime
 
         with _lock:
             runtime._global[:] = [other for other in runtime._global if other is not self.app]
             self.app.close()
+            self.app.store.close()
+            if (close := getattr(self.app.index, "close", None)) is not None:  # Factoid's own file index has none
+                close()
         if self.bridge is not None:
             self.bridge.close()
 
@@ -1214,7 +1244,7 @@ class FactoidExtraction(Extraction):
                 return f"{said}: {advice.removesuffix(', so try again later')}; the record is tried again next pass"
             return said
 
-        with _active(self.app) as app:
+        with self._in() as app:
             _keep_own(app, record)
             ingested, spent = _spending(app, lambda: app.ingest(document), failed)
             facts = self._load([fact.id for fact in ingested.facts])
@@ -1238,7 +1268,7 @@ class FactoidExtraction(Extraction):
             why = "" if _factoids_own(error) else ": " + type(error).__name__
             return f"the fields of record {record.id} of {record.source}: factoid failed{why}: {error}"
 
-        with _active(self.app) as app:
+        with self._in() as app:
             if not rows:  # every field gone from the record: none of its field facts holds now
                 self._retire_fields(app, document.id, set(), metadata.get("source_datetime", now))
                 return Extracted([])
@@ -1292,7 +1322,7 @@ class FactoidExtraction(Extraction):
         from factoid.steps import SKIPPED, run_step
 
         document = self._document(record)
-        with _active(self.app) as app:
+        with self._in() as app:
             if not getattr(app.client, "replay", False) or not hasattr(app.client.meter, "own") or \
                     app.store.has_document(document.id, document.content_hash, type(document).__qualname__,
                                            document.metadata):
@@ -1331,7 +1361,7 @@ class FactoidExtraction(Extraction):
             found = self._load(list(dict.fromkeys(ids)))
         else:
             kept = statuses(latest)
-            with _active(self.app) as app:
+            with self._in() as app:
                 if keys is not None:  # what Factoid links to the entity each key names, in its text or as context
                     entities = {found for key, values in keys.items() for value in values
                                 if (found := app.store.entity_by_key(key, str(value)))}
@@ -1354,9 +1384,10 @@ class FactoidExtraction(Extraction):
         from factoid.runtime import stored_name
 
         named = {stored_name(k): kind_name(k) for k in self.classes}
-        rows = self.app.store.query(
-            "select d.uri, f.class, f.status, count(*) as n from facts f join documents d on d.id = f.document_id "
-            f"where f.status in ({', '.join('?' * len(LIVE))}) group by d.uri, f.class, f.status", LIVE)
+        with self._in() as app:
+            rows = app.store.query(
+                "select d.uri, f.class, f.status, count(*) as n from facts f join documents d on d.id = f.document_id "
+                f"where f.status in ({', '.join('?' * len(LIVE))}) group by d.uri, f.class, f.status", LIVE)
         held: Counter[tuple[str, str, str, str]] = Counter()
         for row in rows:
             held[(*_origin_of(row["uri"]), named.get(row["class"]) or _snake(row["class"]), row["status"])] += row["n"]
@@ -1378,7 +1409,7 @@ class FactoidExtraction(Extraction):
         return [_document_id(_uri(s, record) + end) for s in sources for end in ("", FIELDS)] or None
 
     def retract(self, fact_id: str) -> None:
-        with _active(self.app) as app:
+        with self._in() as app:
             fact = app.load_fact(fact_id)
             if fact is None:
                 raise FactNotFound(f"there is no fact {fact_id}: query facts for their ids")
@@ -1389,7 +1420,7 @@ class FactoidExtraction(Extraction):
                 self._keep_dropped(fact.document_id, None, [])
 
     def withdraw(self, source: str, record: str) -> list[str]:
-        with _active(self.app) as app:
+        with self._in() as app:
             return [id for document in (_document_id(_uri(source, record) + end) for end in ("", FIELDS))
                     if app.store.document_row(document) is not None
                     for id in app.withdraw_document(document, _TAKEN_BACK)]
@@ -1403,7 +1434,7 @@ class FactoidExtraction(Extraction):
         none."""
         if not text.strip():
             return [], Extracted([])
-        with _active(self.app) as app:
+        with self._in() as app:
             # With a source, search wider, since hits from other sources are dropped after Factoid ranks them.
             pool = top_k if source is None else max(top_k, app.settings.search_candidates)
             hits, spent = _spending(app, lambda: app.search_facts(text, top_k=pool, contradictions=False),
@@ -1418,7 +1449,7 @@ class FactoidExtraction(Extraction):
 
     def _load(self, ids: list[str]) -> list[Fact]:
         """The facts with these ids, whatever their status, in that order. An id Factoid does not hold is left out."""
-        with _active(self.app) as app:
+        with self._in() as app:
             loaded = [f for f in (app.load_fact(id) for id in ids) if f is not None]
             return [self._read(app, f) for f in loaded]
 

@@ -803,7 +803,8 @@ def _store_class(name: str) -> type[Store]:
         point = next(iter(installed.select(name=name)), None)
         if point is None:
             raise StoreSettingsError(f"settings.yaml store.class {name} is not a store installed beside Cerebro: check "
-                                     "its spelling, or install the package that gives it. Installed: "
+                                     "its spelling, or install the package that gives it beside Cerebro, as uv tool "
+                                     "install cerebro-core --with <package>. Stores installed: "
                                      f"{', '.join(sorted(installed.names)) or 'none'}")
         name = point.value
     module, _, attr = name.partition(":") if ":" in name else name.rpartition(".")
@@ -845,9 +846,10 @@ def _supported(found: type[Store], name: str, package: Distribution | None) -> N
         spec = next((need.specifier for need in needs if canonicalize_name(need.name) == "cerebro-core"), None)
     if found.contract != CONTRACT or (package is not None and (
             not spec or (release(__version__) and not spec.contains(__version__)))):
-        made = f"made for store contract {found.contract}"
+        made = f"made for {'no store contract' if found.contract is None else f'store contract {found.contract}'}"
         if package is not None:
-            made = f"{package.name} {package.version}, {made} and cerebro-core{spec or ''}"
+            core = f"cerebro-core{spec}" if spec else "no cerebro-core version"
+            made = f"{package.name} {package.version}, {made} and {core}"
         raise StoreSettingsError(f"settings.yaml store.class {name} is {made}, and this is Cerebro {__version__} with "
                                  f"store contract {CONTRACT}: install a "
                                  f"{package.name if package is not None else 'version of it'} made for it")
@@ -1048,7 +1050,7 @@ class _Later:
                 return
             except StoreBusy:
                 pass
-            except StoreUnwritable as error:
+            except StoreError as error:
                 with self.lock:
                     self._drop(1, str(error))
                 return
