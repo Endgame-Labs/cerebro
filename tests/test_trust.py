@@ -29,7 +29,8 @@ def test_a_different_workspace_put_at_a_trusted_path_is_not_trusted_and_its_code
     trusting.trust(root)
     kept = json.loads(trusting.trusted_path().read_text())
     assert kept == [{"path": str(root), "id": trusting.workspace_id(root),
-                     "store": {"class": "sqlite", "path": str(root / ".cerebro" / "cerebro.sqlite")}}]
+                     "store": {"class": "sqlite", "path": str(root / ".cerebro" / "cerebro.sqlite")},
+                     "settings": trusting.settings_id(root)}]
     assert len(kept[0]["id"]) == 32
     load(root)
     assert (tmp_path / "A_RAN").exists()

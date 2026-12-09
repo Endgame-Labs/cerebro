@@ -122,7 +122,6 @@ from .secrets import (
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
 from .store import (
     DEFAULT_PATH,
-    LOGIN,
     RELEASE,
     SchemaError,
     Store,
@@ -131,9 +130,11 @@ from .store import (
     open_store,
     release,
     scrubbed,
+    store_names,
 )
 from .subscription import SIGN_IN, unready
 from .tokens import Tokens
+from .trust import adopt
 from .workspace import Workspace
 
 __all__ = ["KINDS", "Cerebro", "Masked", "MissingModelKey", "PassResult", "TokenIsLogin"]
@@ -406,9 +407,10 @@ def environment_mask() -> Mask:
     return mask
 
 
-def logins_of(files: Iterable[SourceFile]) -> dict[str, Callable[[str], list[str]]]:
-    """Each source's login name, and how its kind reads the login kept under it, after the store's own login."""
-    return {LOGIN: login_parts, **{name: CONNECTORS[s.kind].login_secrets for s in files
+def logins_of(files: Iterable[SourceFile], store: str) -> dict[str, Callable[[str], list[str]]]:
+    """Each source's login name, and how its kind reads the login kept under it, after the store's own login, kept
+    under `store`."""
+    return {store: login_parts, **{name: CONNECTORS[s.kind].login_secrets for s in files
                                    if s.kind in CONNECTORS and (name := login_name(s))}}
 
 
@@ -420,6 +422,7 @@ def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, v
             return [value, *Login.from_json(value, name).secrets()]
     read = logins.get(name)
     return read(value) if read is not None else [value]
+
 
 
 class Cerebro:
@@ -463,7 +466,7 @@ class Cerebro:
         self._mcp: dict[str, McpClient] = {}
         self._mcp_lock = threading.Lock()
         sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
-        self._logins.update(logins_of(sources.files))
+        self._logins.update(logins_of(sources.files, store_names(self.root)[1]))
         if self.every is not None:
             self.every.refresh()  # read again with each source's own parse
         self.connectors = self._masked_connectors(sources, connectors)
@@ -605,6 +608,7 @@ class Cerebro:
                 if line := behind_line(store, __version__):
                     store.close()
                     raise SchemaError(line)
+                adopt(self.root, store)
             except BaseException:
                 self._let_upgrade_go()
                 raise

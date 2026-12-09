@@ -60,7 +60,7 @@ def test_a_workspace_on_postgres_runs_end_to_end_and_upgrades_and_reverts_with_i
     for variable in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):  # stand-ins: the scripted models read neither
         monkeypatch.setenv(variable, "stand-in-key")
     assert run("init", str(root), "--extraction-daily-usd", "5", "--timezone", "UTC").exit_code == 0
-    assert run("secrets", "set", "store", "--workspace", str(root), input=database).exit_code == 0
+    assert run("secrets", "set", "postgres", "--workspace", str(root), input=database).exit_code == 0
     with (root / "settings.yaml").open("a") as settings:
         settings.write("store:\n  class: postgres\n")
     trusted = run("trust", str(root))

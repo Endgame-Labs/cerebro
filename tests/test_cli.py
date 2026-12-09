@@ -674,7 +674,7 @@ def test_an_untrusted_workspace_with_no_code_is_refused_too_and_only_status_trus
             f"{root} lists what trusting it would allow, and cerebro trust {root} trusts it")
     for command in (["serve", "--once"], ["serve"], ["agents", "run", "notes/digest"], ["mcp"], ["tokens", "new", "a"],
                     ["distill"], ["agents", "list"], ["agents", "new", "notes/other"], ["sources", "new", "more"],
-                    ["prompts", "list"], ["prompts", "eject", "tell-sort"]):
+                    ["prompts", "list"], ["prompts", "eject", "tell-sort"], ["secrets", "set", "fireworks"]):
         refused = CliRunner().invoke(main, [*command, "--workspace", str(root)])
         assert refused.exit_code == 1 and refused.output.strip() == line, (command, refused.output)
     with pytest.raises(cerebro.trust.UntrustedWorkspace, match="is not a workspace you trust"):

@@ -76,7 +76,7 @@ from .window import utc_text
 
 # What a store may use, the store contract that `CONTRACT` numbers: the data it keeps, its errors, and its helpers.
 __all__ = [
-    "CONTRACT", "MEND", "OPEN_WAIT", "Article", "Compilation", "DurableIndex", "Hit", "Identity", "LogRow", "Property",
+    "CONTRACT", "OPEN_WAIT", "Article", "Compilation", "DurableIndex", "Hit", "Identity", "LogRow", "Property",
     "Record", "SQLiteStore", "SchemaError", "Store", "StoreBusy", "StoreError", "StoreUnwritable", "Where", "busy_line",
     "comparable", "compares", "compilation_from", "error_line", "identity_from", "login", "order_key", "property_from",
     "record_from", "stands", "utc_text",
@@ -93,10 +93,6 @@ LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
 CONTRACT = 2  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
-LOGIN = "store"  # the secret a store's login is kept under, such as a database's connection string
-# How a person keeps a store's login, since a workspace opens its store before any command runs on it.
-MEND = (f"take store: out of settings.yaml and run cerebro trust, run cerebro secrets set {LOGIN}, then put store: "
-        "back and run cerebro trust again")
 
 
 class StoreError(CerebroError, ValueError):
@@ -319,6 +315,9 @@ class Store:
     # The `CONTRACT` a class a package gives by name keeps, checked as it loads, with the releases of Cerebro its
     # package requires.
     contract: int | None = None
+    title = ""  # the name a person reads for the store, such as PostgreSQL: its name in settings.yaml when it gives none
+    login_name = ""  # the secret `login` reads its login under: its name in settings.yaml when it gives none
+    docs_url = ""  # the web address of the page that says how to make the store ready, which init's walk links to
 
     def __init_subclass__(cls, **options: Any) -> None:
         """Refuse a store that defines one of `CHECKED` itself, which would keep what Cerebro never masked."""
@@ -728,9 +727,9 @@ def behind_line(store: Store, ours: str) -> str:
 
 
 # -- A store's login, which its workspace's secrets store keeps
-def login(root: Path) -> tuple[str, str]:
+def login(root: Path, name: str) -> tuple[str, str]:
     """The id `settings.yaml` gives the workspace at `root`, which opens its secrets store, and the login that store
-    keeps for the workspace's store, as `LOGIN`."""
+    keeps for the workspace's store under `name`, the store's own name, as `settings.yaml` names it."""
     from .secrets import SecretNotFound, open_secrets
     from .trust import settings_id
 
@@ -739,9 +738,28 @@ def login(root: Path) -> tuple[str, str]:
         raise StoreError("settings.yaml has no id, and the store finds its login by it: add a line such as id: "
                          "team-wiki")
     try:
-        return workspace, open_secrets(workspace, root=root).get(LOGIN)
-    except SecretNotFound:
-        raise StoreError(f"no login is kept for the store: {MEND}") from None
+        return workspace, open_secrets(workspace, root=root).get(name)
+    except SecretNotFound as missing:
+        raise StoreError(f"no login is kept for the store: run cerebro secrets set {name}") from missing
+
+
+def store_names(root: Path) -> tuple[str, str, str]:
+    """The name a person reads for the store the settings of the workspace at `root` name, the secret its login is kept
+    under, each as its class says, else its name in settings.yaml, and the address of its page, or "". Imports the
+    class: for a trusted folder."""
+    from .trust import store_of
+
+    settings = {"store": store_of(root)}
+    cls, name = _named(root, settings)[0], settings["store"]["class"]
+    return cls.title or name, cls.login_name or name, cls.docs_url
+
+
+def login_unset(error: BaseException) -> bool:
+    """Whether `error` is a store's refusal to open for want of the login `login` reads, as a new workspace's store
+    gives until its login is set."""
+    from .secrets import SecretNotFound
+
+    return isinstance(error, StoreError) and isinstance(error.__cause__, SecretNotFound)
 
 
 def login_parts(login: str) -> list[str]:

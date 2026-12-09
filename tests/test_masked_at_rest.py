@@ -25,7 +25,7 @@ from cerebro import Caller, Cerebro, cli
 from cerebro.article import Identity, Property
 from cerebro.compile import agent_surface
 from cerebro.connector import Connector, Listing, Record
-from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, FakeSecrets, ScriptedRun
+from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, FakeSecrets, MemoryStore, ScriptedRun
 from cerebro.fetch import fetch_tool
 from cerebro.records import Decision, Proposal, propose
 from cerebro.secrets import secrets_dir
@@ -143,8 +143,8 @@ OAUTH = {"server": "https://wiki.example/mcp", "token_endpoint": "https://wiki.e
 LOGINS = [
     pytest.param("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\n", "warehouse-dsn",
                  f"postgresql://reader:{KEY}@db.example:5432/team", [KEY], id="url"),
-    pytest.param("kind: files\nselect: [{glob: local/*.md}]\n", "store", f"postgresql://wiki:{KEY}@db.example/team",
-                 [KEY], id="store"),
+    pytest.param("kind: files\nselect: [{glob: local/*.md}]\n", "postgres", f"postgresql://wiki:{KEY}@db.example/team",
+                 [KEY], id="store"),  # the store's own, kept under the store's name
     pytest.param("kind: gmail\n", "notes", f"you@example.com:{KEY}", [KEY, SPACED], id="gmail"),
     pytest.param("kind: gong\n", "gong", f"AK0123456789:{KEY}", [KEY], id="gong"),
     pytest.param("kind: mcp\nurl: https://wiki.example/mcp\nauth: oauth\nbinding: contract\n"
@@ -163,8 +163,10 @@ def test_each_secret_part_of_a_login_never_read_is_masked_in_a_told_record(
     root = lay_out_workspace(tmp_path / "ws")
     (root / "sources").mkdir()
     (root / "sources" / "notes.yaml").write_text(file)
+    if name == "postgres":  # the store the settings name, whose own login is kept under its name
+        (root / "settings.yaml").write_text((root / "settings.yaml").read_text() + "store:\n  class: postgres\n")
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({name: login}),
-                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
+                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY, store=MemoryStore()) as workspace:
         assert "notes" in workspace.connectors
         told = [workspace.tell(YOU, f"The mailbox you@example.com opens with {said} until Friday.", as_="fact")
                 for said in secret]

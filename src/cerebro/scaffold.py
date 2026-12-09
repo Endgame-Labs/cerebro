@@ -129,9 +129,10 @@ CAPPED = (("extraction", "fact extraction"), ("compilation", "article compilatio
 
 
 def settings_text(extraction_usd: float | None = DAILY_USD, compilation_usd: float | None = DAILY_USD,
-                  timezone: str | None = None, workspace_id: str | None = None, provider: str = "fireworks") -> str:
+                  timezone: str | None = None, workspace_id: str | None = None, provider: str = "fireworks",
+                  store: str | None = None) -> str:
     """The `settings.yaml` init writes: the workspace's id if given, the models by job of `provider`'s setup
-    (`models.setup`), each job's daily budget given, and the time zone if given."""
+    (`models.setup`), each job's daily budget given, the time zone if given, and the store by its name if given."""
     lines = ["# The models by job, the daily budgets, and the time zone. AGENTS.md says what the rest of the folder is."]
     if workspace_id:
         lines.append(f"id: {workspace_id}   # opens this workspace's secrets store, as cerebro secrets set uses it; one id, one "
@@ -148,6 +149,8 @@ def settings_text(extraction_usd: float | None = DAILY_USD, compilation_usd: flo
                      "past this")
     if timezone:
         lines.append(f"timezone: {timezone}")
+    if store:
+        lines.append(f"store: {{ class: {store} }}")
     return "\n".join(lines) + "\n"
 
 
@@ -345,7 +348,7 @@ def check_answers(extraction_usd: float | None, compilation_usd: float | None, t
 
 
 def _settings(extraction_usd: float | None, compilation_usd: float | None, timezone: str | None,
-              workspace_id: str | None = None, provider: str = "fireworks") -> str:
+              workspace_id: str | None = None, provider: str = "fireworks", store: str | None = None) -> str:
     """The settings text, each answer checked by the rule Cerebro loads it by, so a refusal names its flag."""
     for flag, check in (("--extraction-daily-usd",
                          lambda: read_caps({"budget": {"extraction_daily_usd": extraction_usd}})),
@@ -356,7 +359,7 @@ def _settings(extraction_usd: float | None, compilation_usd: float | None, timez
             check()
         except CerebroError as error:
             raise ScaffoldError(f"{flag}: {error}") from None
-    text = settings_text(extraction_usd, compilation_usd, timezone, workspace_id, provider)
+    text = settings_text(extraction_usd, compilation_usd, timezone, workspace_id, provider, store)
     check_settings(read_yaml(text)[0])
     return text
 
@@ -541,21 +544,21 @@ def init(root: Path, *, template: str | None = None, extraction_usd: float | Non
          compilation_usd: float | None = DAILY_USD, timezone: str | None = None,
          domains: Iterable[str] = (), environ: Mapping[str, str] | None = None,
          command: str = "cerebro", name: str = "", email: str = "", org: str = "",
-         provider: str = "fireworks") -> Initialized:
+         provider: str = "fireworks", store: str | None = None) -> Initialized:
     """Create a workspace in `root`, creating the folder if needed. On a failure part way, what it wrote is removed.
 
     `name` and `email` are who you are, written to `profile.md` when either is given. The own domains go under
     `identity:` in `workspace.md`: those given, else the address's own domain, unless it is at a public mail service.
     `org` names the team or organization in `workspace.md`; with none, an address's domain gives a placeholder,
     marked as one, and with no address the folder's name stands. `provider` picks the models, as `models.setup`
-    has them."""
+    has them, and `store` names the store settings.yaml keeps the workspace in, by its name."""
     root = check_init(root, template=template)
     name, org, email = check_text("name", name), check_text("team or organization", org), check_email(email)
     if (name or email) and os.path.lexists(root / "profile.md"):
         raise ScaffoldError(f"profile.md is already in {root}, and init never overwrites a file: move it aside, or init "
                             "another folder")
     made_id = workspace_id(root)
-    settings = _settings(extraction_usd, compilation_usd, timezone, made_id, provider)
+    settings = _settings(extraction_usd, compilation_usd, timezone, made_id, provider, store)
     guessed, guess_domain = org_guess(email)
     own = own_domains(domains) or ([guess_domain] if guess_domain else [])
     named = _scalar(org) if org else _scalar(guessed) + PLACEHOLDER if guessed else ""
