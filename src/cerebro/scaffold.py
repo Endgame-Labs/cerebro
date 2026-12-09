@@ -607,7 +607,7 @@ def init(root: Path, *, template: str | None = None, extraction_usd: float | Non
         raise ScaffoldError(f"init could not write in {root} ({error.strerror or error}): check the folder can be "
                             "written, then run init again") from None
     if not done.held:
-        trust(root)  # init trusts only what it made: a folder that held anything that acts waits for cerebro trust
+        trust(root, ours=True)  # init trusts only what it made: a folder that held anything waits for cerebro trust
     mark_new(made_id)
     settings_map, _ = read_yaml(settings)
     models = read_models(settings_map)

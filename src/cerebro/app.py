@@ -1449,18 +1449,14 @@ class Cerebro:
         return list(needs()) if callable(needs) else []
 
     def _upgrade_due(self) -> list[str]:
-        """The notice that this Cerebro is ready for the workspace, before its upgrade: it is later than the one that
-        made the workspace or last upgraded it, none recorded counting as earlier, or, with none of its definitions
-        laid out yet, it has new definitions of the workspace's files, as a clone trusted on it may."""
+        """The notice that this Cerebro is ready for the workspace: it is later than the one that made the workspace or
+        last upgraded it, none recorded counting as earlier."""
         from . import __version__
-        from .upgrade import UPGRADE, Plan, offers
 
         held, mine = release(self.store.state(RELEASE)), release(__version__)
-        due = mine is not None and (held is None or held < mine)
-        if not due and not (self.root / UPGRADE / __version__ / "AGENTS.md").is_file():
-            offers(self.root, plan := Plan(since=__version__))
-            due = bool(plan.offered)
-        return [f"Cerebro {__version__} is ready for this workspace: run cerebro upgrade"] * due
+        if mine is None or (held is not None and held >= mine):
+            return []
+        return [f"Cerebro {__version__} is ready for this workspace: run cerebro upgrade"]
 
     def class_notices(self) -> list[str]:
         """A line for each agent file whose facts evidence filters on a kind of fact the facts layer does not give,

@@ -644,43 +644,47 @@ def test_a_second_upgrade_beside_a_running_one_refuses_and_revert_of_the_first_g
     assert _held(root) == before
 
 
-def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_came_from_and_status_says_it_is_ready(
+def test_a_cloned_workspace_is_ready_once_its_upgrade_offers_each_newer_definition_and_a_skipped_one_leaves_status_quiet(
         tmp_path: Path) -> None:
-    root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
+    root, ours = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root, cerebro.__version__
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        assert store.state(RELEASE) == ours  # init laid down this release's files
     changed = ("agents/calls/curator.md", "agents/digests/index.md", "agents/knowledge/article.md")  # by 0.1.10
     _as_in("0.1.9", root, *changed)
     (root / changed[0]).write_text((root / changed[0]).read_text() + "Mine.\n")  # one the person edited
-    shutil.rmtree(root / ".cerebro")  # cloned without it, so trust records this release
+    shutil.rmtree(root / ".cerebro")  # cloned without it, so trust makes a fresh store for files already there
     trust(root)
-    _opens(root).close()
-    ours = cerebro.__version__
 
     def files() -> dict[Path, bytes]:
         return {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and ".cerebro" not in p.parts}
 
+    def quiet() -> bool:
+        with _opens(root) as workspace:
+            return not [line for line in workspace.status()["notices"] if "upgrade" in line or "definition" in line]
+
     before, current = files(), f"current   this workspace holds Cerebro {ours}'s data already: nothing to upgrade"
     with _opens(root) as workspace:
         assert UPGRADE_DUE in workspace.status()["notices"]
-    assert upgrade.upgrade(root, dry_run=True) == [
-        current, *(f"offer     {path}: a new definition in {ours}" for path in changed), upgrade.DRY_RUN]
+    assert [line for line in upgrade.upgrade(root, dry_run=True) if line.startswith("offer")] == [
+        f"offer     {path}: a new definition in {ours}" for path in changed]
     notice = (f"notice    {ours} has 3 new agent definitions: point your coding agent at .cerebro/upgrade/{ours}/"
               "AGENTS.md for instructions on how to bring them in")
-    assert upgrade.upgrade(root) == [current, notice]
-    assert files() == before and not (root / upgrade.BACKUPS).exists()
+    assert upgrade.upgrade(root)[-1] == notice
+    assert files() == before and quiet()
     into, template = root / upgrade.UPGRADE / ours, scaffold._bundled_files("gtm")
     history = json.loads((scaffold.TEMPLATES / "history.json").read_text())
     for path in changed:
         assert (into / "new" / path).read_text() == template[path].read_text()
         assert (into / "base" / path).read_text() == history["texts"][history["releases"]["0.1.9"]["gtm"][path]]
     assert all(f"`{path}`" in (into / "AGENTS.md").read_text() for path in changed)
-    with _opens(root) as workspace:
-        assert not [line for line in workspace.status()["notices"] if "upgrade" in line or "definition" in line]
     assert upgrade.upgrade(root) == [current, notice]
     for path in changed[1:]:
         (root / path).write_text(template[path].read_text())
-    shutil.rmtree(into)  # as the coding agent does once it brought in what it would
-    with _opens(root) as workspace:
-        assert UPGRADE_DUE in workspace.status()["notices"]
+    shutil.rmtree(into)  # as the coding agent does once it brought in what it would, and skipped the rest
+    assert quiet()
+    assert upgrade.upgrade(root) == [current, notice.replace("3 new agent definitions", "1 new agent definition").replace(
+        "bring them in", "bring it in")]
+    assert upgrade.revert(root) == [f"revert    upgrade to {ours} reverted: previous store and facts have been restored"]
 
 
 def test_status_and_the_upgrade_of_a_workspace_with_a_file_not_in_utf_8_say_what_they_say_and_do_not_crash(

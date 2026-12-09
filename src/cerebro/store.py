@@ -359,14 +359,15 @@ class Store:
         self._set_identity(self.titled(identity))
 
     def titled(self, identity: Identity) -> Identity:
-        """`identity` as it is written: its title and keys masked as `clean.masked` says, with `scrubbing`. Never its
-        id, which names the article."""
+        """`identity` as it is written: its title, keys, aliases and admit's reason masked as `clean.masked` says, with
+        `scrubbing`. Never its id, which names the article."""
         if (mask := self.scrubbing()) is None:
             return identity
         from .clean import masked
 
         return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask),
-                       aliases=[masked(alias, mask) for alias in identity.aliases])
+                       aliases=[masked(alias, mask) for alias in identity.aliases],
+                       admitted_reason=masked(identity.admitted_reason, mask))
 
     def valued(self, name: str, prop: Property) -> tuple[str, Property]:
         """A field as it is written: its name and each text in its value, a map's keys too, masked as `clean.masked`
