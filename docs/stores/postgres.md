@@ -57,19 +57,21 @@ On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https:/
 
 ## Start a new workspace on Postgres
 
-Name the store when you create the workspace:
+Make the database first, as above. Then name the store when you create the workspace:
 
 ```text
 $ cerebro init ~/wikis/team-wiki --store postgres
 ```
 
-At a terminal, init walks you through models, keys and sources as usual. Init never asks for the connection string, so the first run waits for it. The walk ends with:
+At a terminal, init asks for the connection string at a hidden prompt once it writes the workspace. It checks that the string connects and asks again if it doesn't. Then it walks you through models, keys and sources as usual. Press Escape to set the string later.
+
+With other options too, such as `--timezone`, init asks nothing. It ends with this line, and nothing runs until you set the string:
 
 ```text
-next      first run requires a PostgreSQL connection string added to secrets: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki and provide the connection string when prompted, then run cerebro serve --once
+store     add a PostgreSQL connection string to secrets: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki and provide the connection string when prompted
 ```
 
-With other options too, such as `--timezone`, init asks nothing and ends with the `store` line instead. Then set the connection string, as below. The first command that opens the workspace after that creates its tables.
+The first command after that creates the workspace's tables.
 
 ## Set the connection string
 

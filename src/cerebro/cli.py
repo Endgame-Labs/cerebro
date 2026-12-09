@@ -223,7 +223,8 @@ def _every_value(root: Path | None) -> Callable[[str], str]:
         for path in sorted((folder / "sources").glob("*.yaml")):
             with contextlib.suppress(Exception):  # a file that does not read names no login
                 files.append(read_source(path))
-        parts = functools.partial(login_secrets, logins_of(files, settings if isinstance(settings, dict) else {}))
+        # by the store's name alone: a class this folder names is not imported before it is trusted
+        parts = functools.partial(login_secrets, logins_of(files, trusting.store_of(folder)["class"]))
     except Exception:  # noqa: BLE001 - no store to read: the refusal is printed as it is
         stores = []
     scrubbers = []
@@ -830,21 +831,15 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True, store: 
             first_run.begin(workspace, days)
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
+    if (waits := _store_waits(target)) is not None and not (asking and _store_login(target, screen, printer, *waits[:2])):
+        ctx.meta[ACCENT] = True  # its commands in the accent, as the upgrade notice's
+        _echo((STORE_LOGIN if asking else FIRST_WAITS).format(*waits), cap=None)  # nothing runs until the store opens
+        return
     apart = getattr(screen, "alt", None) if drawn else None  # the walk's one screen apart, the lobby's too
-    waits = _store_waits(target)
     walk = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
                        first_run=first, home=_client_home(), command=_own_command(), environ=_client_environ(),
-                       run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new,
-                       waits=FIRST_WAITS.format(*waits) if waits else "", checks=checks)
-    from .app import BEFORE_LOGIN
-
-    if waits:
-        BEFORE_LOGIN.add(target)
-        ctx.meta[ACCENT] = True  # the first run's line names its commands in the accent, as the upgrade notice does
-    try:
-        _, then = walk.all()
-    finally:
-        BEFORE_LOGIN.discard(target)
+                       run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new, checks=checks)
+    _, then = walk.all()
     if ran:  # the first run ended the command with its own last line
         return
     for line in checks:  # what still waits, as the command's last line says it
@@ -872,18 +867,40 @@ FIRST_WAITS = ("next      first run requires a {} connection string added to sec
 
 def _store_waits(root: Path) -> tuple[str, str, str] | None:
     """While the workspace at `root` has a store that cannot open for want of its login: the name a person reads for
-    the store, the name its login is kept under, which is the store's own, and the folder as a shell word. Else None."""
-    from .store import _named, login_unset, store_exists
+    the store, the secret its login is kept under, and the folder as a shell word. Else None."""
+    from .store import login_unset, store_exists, store_names
 
-    settings = {"store": trusting.store_of(root)}
     try:
-        store_exists(root, settings)
+        store_exists(root, {"store": trusting.store_of(root)})
     except CerebroError as error:
         if not login_unset(error):
             raise
-        name = settings["store"]["class"]
-        return _named(root, settings)[0].title or name, name, shell_path(Path(root).resolve())
+        return *store_names(root), shell_path(Path(root).resolve())
     return None
+
+
+def _store_login(root: Path, screen: Any, printer: Any, title: str, name: str) -> bool:
+    """The walk's step for a store that waits for its login: asked hidden, kept under `name` once the store opens with
+    it, and asked again, with the store's line, when it does not. False for Escape."""
+    from .connectors.postgres import address
+    from .secrets import open_secrets
+    from .store import error_line, open_store
+
+    kept = open_secrets(trusting.settings_id(root), root=root)
+    printer.line(printer.bold(title))
+    printer.line(printer.dim(f"Cerebro keeps this workspace in one {title} database you make first: see ")
+                 + printer.accent(f"docs/stores/{name}.md"))
+    while (value := screen.text("Connection string (hidden)", hidden=True)) not in (None, "", "\x1b"):
+        where = address(value)
+        screen.say(f"Validating connection to {name}" + (f" at {where}" if where else ""))
+        kept.set(name, value)
+        try:
+            open_store(root, {"store": trusting.store_of(root)}).close()
+            return True
+        except CerebroError as error:
+            kept.delete(name)
+            screen.say(error_line(error, value))
+    return False
 
 
 def _public_mail(email: str, org: str, domains: Sequence[str]) -> str:
@@ -1039,10 +1056,15 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     At a terminal that draws, with no option given, it walks you through the rest, and run again on a workspace it
     shows what is set and offers what is not: who you are, the workspace's own domains, the models and their keys,
     the sources, the MCP clients, each written only where you say so, and the first run."""
-    if store is not None:  # refused as settings.yaml would be, before anything is asked or written
-        from .store import _named
+    if store is not None:  # refused before anything is asked or written
+        from .store import StoreSettingsError, _named
 
-        _named(Path.cwd(), {"store": {"class": store}})
+        try:
+            _named(Path.cwd(), {"store": {"class": store}})
+        except StoreSettingsError as error:
+            raise click.ClickException(str(error).replace(f"settings.yaml store.class {store}", f"--store {store}", 1))
+        if ((folder or root or Path.cwd()) / "settings.yaml").is_file():
+            scaffold.check_init(folder or root or Path.cwd())  # a workspace there keeps the store it has
     # an option, --plain among them, means plain lines: no printer is built, so nothing is sent to the terminal
     if not _flagged(click.get_current_context()) and (printer := _drawing(False)) is not None:
         _guided_init(folder, printer, store=store)
@@ -1078,6 +1100,10 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     if days is not None and not scaffold.has_curator(template):
         raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
                                    "curator has a first run: add --template gtm, or drop --preview-days")
+    if days is not None and store not in (None, "sqlite"):
+        raise click.ClickException(f"--preview-days starts the first run, which waits for the login of --store {store}: "
+                                   f"drop --preview-days, keep the login with cerebro secrets set, then run cerebro "
+                                   "serve --once")
     if _asking() and not _answered(click.get_current_context()):
         from . import guided
 
@@ -2477,22 +2503,6 @@ def _keys_alone(ctx: click.Context, root: Path, plain: bool) -> None:
         click.echo(printer.last_line(), err=True)
 
 
-def _trusted_secrets(root: Path | None) -> Any:
-    """The secrets store of the trusted workspace at `root`, or the current folder, opened by the id its settings give,
-    which must be this folder's own, without opening the workspace or its store."""
-    from .secrets import open_secrets
-
-    target = (root or Path.cwd()).resolve()
-    if not (target / "settings.yaml").is_file():
-        raise _Whole(f"{target} {NOT_A_WORKSPACE}: name the workspace's folder")
-    if not trusting.recorded(target):
-        raise trusting.UntrustedWorkspace(trusting.refusal(target))
-    if not (workspace_id := trusting.settings_id(target)):
-        raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "
-                                   "notes-wiki to settings.yaml, then run this again")
-    return open_secrets(workspace_id, root=target)
-
-
 @secrets.command("set", cls=type("_Set", (_Unechoed,), {"takes": "one name"}))
 @click.argument("name")
 @_secrets_workspace
@@ -2512,7 +2522,17 @@ def secrets_set(name: str, root: Path | None) -> None:
         raise click.ClickException(f"{name} runs on your {PROVIDERS[name].plan} plan, through the "
                                    f"{PROVIDERS[name].program} program, and takes no key, so nothing was stored: "
                                    f"{PROVIDERS[name].login}")
-    kept = _trusted_secrets(root)  # the workspace's store is never opened: its own login may be what is set here
+    from .secrets import open_secrets
+
+    target = (root or Path.cwd()).resolve()  # its store is not opened: its own login may be what is set here
+    if not (target / "settings.yaml").is_file():
+        raise _Whole(f"{target} {NOT_A_WORKSPACE}: name the workspace's folder")
+    if not trusting.keeps_secrets(target):
+        raise trusting.UntrustedWorkspace(trusting.refusal(target))
+    if not (workspace_id := trusting.settings_id(target)):
+        raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "
+                                   "notes-wiki to settings.yaml, then run this again")
+    kept = open_secrets(workspace_id, root=target)
     if _asking():
         from .guided import held_terminal
 

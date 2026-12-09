@@ -124,14 +124,13 @@ from .store import (
     DEFAULT_PATH,
     RELEASE,
     SchemaError,
-    SQLiteStore,
     Store,
     behind_line,
     login_parts,
-    login_unset,
     open_store,
     release,
     scrubbed,
+    store_names,
 )
 from .subscription import SIGN_IN, unready
 from .tokens import Tokens
@@ -408,11 +407,9 @@ def environment_mask() -> Mask:
     return mask
 
 
-def logins_of(files: Iterable[SourceFile], settings: Mapping[str, Any]) -> dict[str, Callable[[str], list[str]]]:
+def logins_of(files: Iterable[SourceFile], store: str) -> dict[str, Callable[[str], list[str]]]:
     """Each source's login name, and how its kind reads the login kept under it, after the store's own login, kept
-    under the store's name as `settings` give it."""
-    block = settings.get("store")
-    store = str(block.get("class", "sqlite")) if isinstance(block, dict) else "sqlite"
+    under `store`."""
     return {store: login_parts, **{name: CONNECTORS[s.kind].login_secrets for s in files
                                    if s.kind in CONNECTORS and (name := login_name(s))}}
 
@@ -427,7 +424,6 @@ def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, v
     return read(value) if read is not None else [value]
 
 
-BEFORE_LOGIN: set[Path] = set()  # each workspace init's walk runs on in this process while its store waits for its login
 
 class Cerebro:
     """One workspace, loaded from its folder. It loads only when `trusted` is True or its owner trusts it, as `trust`
@@ -470,7 +466,7 @@ class Cerebro:
         self._mcp: dict[str, McpClient] = {}
         self._mcp_lock = threading.Lock()
         sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
-        self._logins.update(logins_of(sources.files, self.settings))
+        self._logins.update(logins_of(sources.files, store_names(self.root)[1]))
         if self.every is not None:
             self.every.refresh()  # read again with each source's own parse
         self.connectors = self._masked_connectors(sources, connectors)
@@ -606,19 +602,13 @@ class Cerebro:
                 raise WorkspaceError(str(error)) from None
             try:
                 self.notices += tighten(self._private_paths(), self.root)
-                try:
-                    store = open_store(self.root, self.settings)
-                except CerebroError as error:  # init's walk, before the store's login is set: nothing it writes is kept
-                    if not (login_unset(error) and self.root in BEFORE_LOGIN):
-                        raise
-                    store = SQLiteStore()
-                else:
-                    from . import __version__
+                store = open_store(self.root, self.settings)
+                from . import __version__
 
-                    if line := behind_line(store, __version__):
-                        store.close()
-                        raise SchemaError(line)
-                    adopt(self.root, store)
+                if line := behind_line(store, __version__):
+                    store.close()
+                    raise SchemaError(line)
+                adopt(self.root, store)
             except BaseException:
                 self._let_upgrade_go()
                 raise

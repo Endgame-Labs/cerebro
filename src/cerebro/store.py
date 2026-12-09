@@ -316,6 +316,7 @@ class Store:
     # package requires.
     contract: int | None = None
     title = ""  # the name a person reads for the store, such as PostgreSQL: its name in settings.yaml when it gives none
+    login_name = ""  # the secret `login` reads its login under: its name in settings.yaml when it gives none
 
     def __init_subclass__(cls, **options: Any) -> None:
         """Refuse a store that defines one of `CHECKED` itself, which would keep what Cerebro never masked."""
@@ -739,6 +740,16 @@ def login(root: Path, name: str) -> tuple[str, str]:
         return workspace, open_secrets(workspace, root=root).get(name)
     except SecretNotFound as missing:
         raise StoreError(f"no login is kept for the store: run cerebro secrets set {name}") from missing
+
+
+def store_names(root: Path) -> tuple[str, str]:
+    """The name a person reads for the store the settings of the workspace at `root` name, and the secret its login is
+    kept under, each as its class says, else its name in settings.yaml. Imports the class: for a trusted folder."""
+    from .trust import store_of
+
+    settings = {"store": store_of(root)}
+    cls, name = _named(root, settings)[0], settings["store"]["class"]
+    return cls.title or name, cls.login_name or name
 
 
 def login_unset(error: BaseException) -> bool:

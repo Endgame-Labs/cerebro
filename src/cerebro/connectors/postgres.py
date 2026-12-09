@@ -229,6 +229,19 @@ def _passwords_in(dsn: str) -> list[str]:
     return found
 
 
+def address(dsn: str) -> str:
+    """Where a connection string connects, as host:port/database, never its user or password: "" for one that names
+    none."""
+    if "://" in dsn:
+        with contextlib.suppress(ValueError):
+            parts = urlsplit(dsn)
+            where = parts.netloc.rpartition("@")[2]
+            return where + parts.path if where else ""
+    said = dict(re.findall(r"(host|port|dbname)\s*=\s*'?([^\s']+)", dsn))
+    where = said.get("host", "") + (f":{said['port']}" if "port" in said else "")
+    return where + (f"/{said['dbname']}" if "dbname" in said else "") if where else ""
+
+
 def _host(written: str) -> str:
     """The host of one `host:port` in a URL's address, an IPv6 one written in brackets."""
     if written.startswith("["):

@@ -288,45 +288,62 @@ def recorded(root: Path) -> list[dict[str, Any]]:
 
 def trusted(root: Path) -> bool:
     """Whether the person trusts the workspace at `root`: a record holds the folder's real path, the store its
-    settings named then, and the id of the workspace, which that store must hold still. A record init made before its
-    store could open, `pending`, trusts the folder while the store holds no id yet. A workspace whose settings name
-    another store is not trusted, decided before anything is opened."""
-    found = recorded(root)
+    settings named then, the id they gave then, and the id of the workspace, which that store must hold still. A record
+    made before its store could open, `pending`, trusts the folder while the store holds no id yet. A workspace whose settings name another store is not trusted, decided before anything is opened. A store
+    that does not open for want of its login says so, unless a record waits for it."""
+    own = settings_id(root)
+    found = [entry for entry in recorded(root) if entry.get("settings", own) == own]  # one from before holds no id
     if not found:
         return False
+    waiting = any(entry.get("pending") for entry in found)
     try:
         held = workspace_id(Path(root).resolve())
     except CerebroError as error:
         from .store import login_unset
 
-        if not login_unset(error):
+        if not (waiting and login_unset(error)):
             raise
-        held = None
-    return held in {entry["id"] for entry in found} or held is None and any(entry.get("pending") for entry in found)
+        return True
+    return held in {entry["id"] for entry in found} or held is None and waiting
 
 
-def pending(root: Path) -> str | None:
-    """The id init made for the workspace at `root` before its store could open, which the store is to hold, or
-    None."""
-    return next((entry["id"] for entry in recorded(root) if entry.get("pending")), None)
+def keeps_secrets(root: Path) -> bool:
+    """Whether `cerebro secrets set` keeps a secret for the folder at `root`: a trust record of its path and its store
+    holds the id its settings give, and the store, once it can be read, holds the record's own id. Where model calls
+    go is not asked, so a login is set whatever the settings say of them."""
+    real = Path(root).resolve()
+    store, own = _pinned_store(real), settings_id(real)
+    found = [entry for entry in _read(trusted_path()) if entry["path"] == str(real) and entry["store"] == store
+             and entry.get("settings", own) == own]  # a record from before records held the id: its store's id holds
+    if not found:
+        return False
+    try:
+        held = workspace_id(real)
+    except CerebroError:  # a store that cannot be read yet, for want of its login or with a wrong one
+        return True
+    return held is None or held in {entry["id"] for entry in found}
 
 
 def adopt(root: Path, store: Any) -> None:
-    """Have the store of the workspace at `root`, just opened, hold the id init made for it before it could open, and
-    this release, as init's own store would, then keep the record as any other."""
+    """Have the store of the workspace at `root`, just opened, hold the id a pending record made for it before it could
+    open, and this release when the record says the folder holds this release's files, then keep the record as any
+    other."""
     from . import __version__
     from .store import RELEASE
 
-    if (id := pending(root)) is None:
+    own = settings_id(root)
+    entry = next((entry for entry in recorded(root) if entry.get("pending") and entry.get("settings") == own), None)
+    if entry is None:
         return
     with store.exclusive():
         if store.state(ID_KEY) is None:
-            store.set_state(ID_KEY, id)
-            store.set_state(RELEASE, __version__)
+            store.set_state(ID_KEY, entry["id"])
+            if entry.get("release"):
+                store.set_state(RELEASE, __version__)
     real, path = str(Path(root).resolve()), trusted_path()
     with _held(path):
-        _write(path, [{k: v for k, v in entry.items() if k != "pending"} if entry["path"] == real else entry
-                      for entry in _read(path)])
+        _write(path, [{k: v for k, v in kept.items() if k not in ("pending", "release")} if kept["path"] == real
+                      else kept for kept in _read(path)])
 
 
 def _pinned_store(root: Path) -> dict[str, Any]:
@@ -403,24 +420,30 @@ def untrust(path: str) -> bool:
 def trust(root: Path, ours: bool = False) -> Path:
     """Trust the workspace at `root`: keep its folder's real path with the workspace's id, made now if its store
     holds none, in place of any record of that path, with where its model calls go and what they carry. `ours` says
-    the folder holds this release's files, as init lays them down: a store that cannot open yet for want of its login
-    is then trusted `pending`, with an id made now. Gives the path."""
-    real = Path(root).resolve()
+    the folder holds this release's files, as init lays them down, or as a folder trusted before as this workspace on
+    another store holds them. A store that cannot open yet for want of its login is trusted `pending`, with an id made now. Gives the
+    path."""
+    real, path = Path(root).resolve(), trusted_path()
+    own = settings_id(real)
+    # trusted here before as the workspace of the same id, on another store: the store is the one it moved to, made by
+    # this release, where a store made again for the same settings is a clone's, whose files may be older
+    ours = ours or any(entry["path"] == str(real) and entry.get("settings", own) == own
+                       and entry["store"] != _pinned_store(real) for entry in _read(path))
     later = False
     try:
         id = workspace_id(real, make=True, ours=ours)
     except CerebroError as error:
         from .store import login_unset
 
-        if not (ours and login_unset(error)):
+        if not login_unset(error):
             raise
-        id, later = secrets.token_hex(16), True  # init's store opens once its login is set: `adopt` gives it this id
-    path = trusted_path()
+        id, later = secrets.token_hex(16), True  # the store opens once its login is set: `adopt` gives it this id
     pinned = _calls(real)
+    waiting = {"pending": True, **({"release": True} if ours else {})} if later else {}
     with _held(path):
         kept = [entry for entry in _read(path) if entry["path"] != str(real)] + [
-            {"path": str(real), "id": str(id), "store": _pinned_store(real), **({"providers": pinned} if pinned else {}),
-             **({"pending": True} if later else {})}]
+            {"path": str(real), "id": str(id), "store": _pinned_store(real), "settings": own,
+             **({"providers": pinned} if pinned else {}), **waiting}]
         _write(path, kept)
     return real
 
