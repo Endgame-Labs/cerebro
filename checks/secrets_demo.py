@@ -42,6 +42,7 @@ def stand_in_proof(row: Any, value: str) -> None:
 def opened(dark: bool | None) -> list[str]:
     """A provider's view as the lobby draws it, by the lobby's own code, on one 80-column terminal's lines."""
     from cerebro import guided, keys
+    from cerebro.models import PROVIDERS
     from cerebro.output import Printer
 
     drawn = io.StringIO()
@@ -50,8 +51,11 @@ def opened(dark: bool | None) -> list[str]:
     else:
         p = Printer(drawn, drawn, terminal=lambda stream: True, dark=dark, width=lambda: WIDTH,
                     getenv=lambda name: {"COLORTERM": "truecolor"}.get(name))
-    keys.view(guided.TerminalScreen(p, drawn.write), "anthropic", "Pasted contents are not shown and are stored in "
-              "a file only your user can read.", drawn=True)
+    provider = PROVIDERS["anthropic"]
+    keys.view(guided.TerminalScreen(p, drawn.write), provider.label, [
+        f"Get a key at {provider.keys_url} and paste it here.",
+        "Pasted contents are not shown and are stored in a file only your user can read."], provider.keys_url,
+        drawn=True)
     return drawn.getvalue().split("\n")[:-1]
 
 

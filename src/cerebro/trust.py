@@ -261,6 +261,8 @@ def workspace_id(root: Path, make: bool = False, ours: bool = False) -> str | No
         return None
     store = open_store(root, settings)
     try:
+        if make:  # a store the facts layer cannot open beside is refused as every command that opens it refuses it
+            store.facts_settings()
         found = store.state(ID_KEY)  # a read, so a trust check never waits behind another process's write
         if not isinstance(found, str) and make:
             with store.exclusive():

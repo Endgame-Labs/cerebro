@@ -580,7 +580,7 @@ def test_while_a_key_is_proven_the_view_shows_a_verifying_step_then_its_mark(
            "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file",
            "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring", "COLORTERM": "truecolor"}
     got = on_a_pty(code, env, answer=b"\x1b]11;rgb:0000/0000/0000\x1b\\", seconds=30, keys=(
-        (b" move", 2, b"\r"), (b"Fireworks API key", 1, key, 0.5), (b" move", 3, ESC, 0.5)))
+        (b" move", 2, b"\r"), (b"Fireworks API key", 1, key, 0.5), (said, 2, ESC, 0.5)))  # Escape at the lobby again
     entered = got.find(b"Fireworks API key")
     view = got[entered:got.find(b" move", entered)]  # the view, until the lobby draws again
     assert b"\r\x1b[K  " in view and "⠋".encode() in view, view[-600:]  # a spinner, two spaces in
