@@ -96,12 +96,12 @@ class PostgresStore(Store):
 
     @classmethod
     def from_settings(cls, root: Path) -> PostgresStore:
-        workspace, dsn = login(root, cls)
+        workspace, dsn = login(root)
         return cls(dsn, workspace)
 
     @classmethod
     def exists(cls, root: Path) -> bool:
-        with connected(login(root, cls)[1]) as db:
+        with connected(login(root)[1]) as db:
             return db.execute("select to_regclass('cerebro.meta') is not null").fetchone()[0]
 
     def _stamp(self) -> None:

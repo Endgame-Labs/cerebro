@@ -144,7 +144,7 @@ A server restart or a network fault cuts off the call under way. Over MCP you se
 Error executing tool query: lost the connection to the PostgreSQL database (terminating connection due to administrator command): try again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
 ```
 
-Nothing half-written is kept: each write lands whole or not at all. Try the call again, and Cerebro connects anew. `cerebro serve` says `failed    the pass: lost the connection to the PostgreSQL database (...): the next pass tries again`, and the next pass does. A line that starts `a facts call failed` means the same for a call to the facts, and you try it again the same way.
+Nothing half-written is kept: each write lands whole or not at all. Try the call again, and Cerebro connects anew. `cerebro serve` says `failed    the pass: lost the connection to the PostgreSQL database (...): the next pass tries again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting`, and the next pass does. A line that starts `a facts call failed` means the same for a call to the facts, and you try it again the same way.
 
 ### The server is down
 

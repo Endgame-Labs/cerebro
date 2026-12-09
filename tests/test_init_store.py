@@ -37,13 +37,13 @@ class ShelfStore(MemoryStore):
 
     @classmethod
     def from_settings(cls, root: Path) -> ShelfStore:
-        if login(root, cls)[1] != LOGIN:
+        if login(root)[1] != LOGIN:
             raise StoreError("the shelf does not open with that login")
         return cls.held.setdefault(root.resolve(), cls())
 
     @classmethod
     def exists(cls, root: Path) -> bool:
-        if login(root, cls)[1] != LOGIN:  # as a server that refuses the login is asked
+        if login(root)[1] != LOGIN:  # as a server that refuses the login is asked
             raise StoreError("the shelf does not open with that login")
         return root.resolve() in cls.held
 

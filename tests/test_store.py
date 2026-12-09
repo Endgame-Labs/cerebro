@@ -308,6 +308,21 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
         open_store(tmp_path, {"store": {"class": "shlef"}})
 
 
+def test_a_store_that_names_no_login_keeps_it_under_its_name_in_settings(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.secrets import open_secrets
+    from cerebro.store import login
+
+    installed(tmp_path, "shelf", "cerebro-core<99,>=0.0.1", {"shelf": "ShelfStore"})
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
+    (tmp_path / "settings.yaml").write_text("id: wiki-1\nstore:\n  class: shelf\n")
+    with pytest.raises(StoreError, match="^the shelf connection string isn't set: run cerebro secrets set shelf "):
+        login(tmp_path)
+    open_secrets("wiki-1", root=tmp_path).set("shelf", "shelf://wiki")
+    assert login(tmp_path) == ("wiki-1", "shelf://wiki")
+
+
 @pytest.mark.parametrize(("block", "says"), [
     ("sqlite", "settings.yaml store is not a map"),
     ({"paht": "x.db"}, "does not suit the sqlite store .*paht"),

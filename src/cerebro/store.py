@@ -735,9 +735,9 @@ def behind_line(store: Store, ours: str) -> str:
 
 
 # -- A store's login, which its workspace's secrets store keeps
-def login(root: Path, store: type[Store]) -> tuple[str, str]:
+def login(root: Path) -> tuple[str, str]:
     """The id `settings.yaml` gives the workspace at `root`, which opens its secrets store, and the login that store
-    keeps for the workspace's store under the `login_name` of its class, `store`."""
+    keeps for the workspace's store under the secret `store_names` gives."""
     from .secrets import SecretNotFound, open_secrets
     from .trust import settings_id
 
@@ -745,13 +745,14 @@ def login(root: Path, store: type[Store]) -> tuple[str, str]:
     if not workspace:
         raise StoreError("settings.yaml has no id, and the store finds its login by it: add a line such as id: "
                          "team-wiki")
+    title, name, _ = store_names(root)
     try:
-        return workspace, open_secrets(workspace, root=root).get(store.login_name)
+        return workspace, open_secrets(workspace, root=root).get(name)
     except SecretNotFound as missing:
         from .shown import shell_path
 
-        raise StoreError(f"the {store.title or store.login_name} connection string isn't set: run cerebro secrets set "
-                         f"{store.login_name} --workspace {shell_path(Path(root).resolve())}") from missing
+        raise StoreError(f"the {title} connection string isn't set: run cerebro secrets set {name} --workspace "
+                         f"{shell_path(Path(root).resolve())}") from missing
 
 
 def store_names(root: Path) -> tuple[str, str, str]:
