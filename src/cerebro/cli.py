@@ -831,7 +831,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True, store: 
             first_run.begin(workspace, days)
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
-    if (waits := _store_waits(target)) is not None and not (asking and _store_login(target, screen, printer, *waits[:2])):
+    if (waits := _store_waits(target)) is not None and not (asking and _store_login(target, screen, printer, waits[0], waits[1], waits[3])):
         ctx.meta[ACCENT] = True  # its commands in the accent, as the upgrade notice's
         _echo((STORE_LOGIN if asking else FIRST_WAITS).format(*waits), cap=None)  # nothing runs until the store opens
         return
@@ -865,9 +865,9 @@ FIRST_WAITS = ("next      first run requires a {} connection string added to sec
                "--workspace {} and provide the connection string when prompted, then run cerebro serve --once")
 
 
-def _store_waits(root: Path) -> tuple[str, str, str] | None:
+def _store_waits(root: Path) -> tuple[str, str, str, str] | None:
     """While the workspace at `root` has a store that cannot open for want of its login: the name a person reads for
-    the store, the secret its login is kept under, and the folder as a shell word. Else None."""
+    the store, the secret its login is kept under, the folder as a shell word, and the store's page. Else None."""
     from .store import login_unset, store_exists, store_names
 
     try:
@@ -875,24 +875,30 @@ def _store_waits(root: Path) -> tuple[str, str, str] | None:
     except CerebroError as error:
         if not login_unset(error):
             raise
-        return *store_names(root), shell_path(Path(root).resolve())
+        title, name, docs = store_names(root)
+        return title, name, shell_path(Path(root).resolve()), docs
     return None
 
 
-def _store_login(root: Path, screen: Any, printer: Any, title: str, name: str) -> bool:
+def _store_login(root: Path, screen: Any, printer: Any, title: str, name: str, docs: str) -> bool:
     """The walk's step for a store that waits for its login: asked hidden, kept under `name` once the store opens with
     it, and asked again, with the store's line, when it does not. False for Escape."""
-    from .connectors.postgres import address
+    from urllib.parse import urlsplit
+
     from .secrets import open_secrets
     from .store import error_line, open_store
 
     kept = open_secrets(trusting.settings_id(root), root=root)
     printer.line(printer.bold(title))
-    printer.line(printer.dim(f"Cerebro keeps this workspace in one {title} database you make first: see ")
-                 + printer.accent(f"docs/stores/{name}.md"))
+    printer.line(printer.dim(f"Cerebro keeps this workspace in one {title} database you make first"
+                             + (": see " if docs else ".")) + (printer.link(docs, docs) if docs else ""))
     while (value := screen.text("Connection string (hidden)", hidden=True)) not in (None, "", "\x1b"):
-        where = address(value)
-        screen.say(f"Validating connection to {name}" + (f" at {where}" if where else ""))
+        try:  # where it connects, as a URL names it: never its user or password
+            where = urlsplit(value)
+            where = f" at {where.hostname}{f':{where.port}' if where.port else ''}{where.path}" if where.hostname else ""
+        except ValueError:
+            where = ""
+        screen.say(f"Validating connection to {title}{where}")
         kept.set(name, value)
         try:
             open_store(root, {"store": trusting.store_of(root)}).close()
@@ -1060,7 +1066,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         from .store import StoreSettingsError, _named
 
         try:
-            _named(Path.cwd(), {"store": {"class": store}})
+            named = _named(Path.cwd(), {"store": {"class": store}})[0]
         except StoreSettingsError as error:
             raise click.ClickException(str(error).replace(f"settings.yaml store.class {store}", f"--store {store}", 1))
         if ((folder or root or Path.cwd()) / "settings.yaml").is_file():
@@ -1101,9 +1107,9 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
                                    "curator has a first run: add --template gtm, or drop --preview-days")
     if days is not None and store not in (None, "sqlite"):
-        raise click.ClickException(f"--preview-days starts the first run, which waits for the login of --store {store}: "
-                                   f"drop --preview-days, keep the login with cerebro secrets set, then run cerebro "
-                                   "serve --once")
+        raise click.ClickException(f"--preview-days needs the first run, which can't start until the "
+                                   f"{named.title or store} connection string is set: run init without --preview-days, "
+                                   f"then cerebro secrets set {named.login_name or store}, then cerebro serve --once")
     if _asking() and not _answered(click.get_current_context()):
         from . import guided
 
@@ -2527,7 +2533,21 @@ def secrets_set(name: str, root: Path | None) -> None:
     target = (root or Path.cwd()).resolve()  # its store is not opened: its own login may be what is set here
     if not (target / "settings.yaml").is_file():
         raise _Whole(f"{target} {NOT_A_WORKSPACE}: name the workspace's folder")
-    if not trusting.keeps_secrets(target):
+    # a record of this folder and store with the id its settings give, and the store, once it can be read, holding the
+    # record's own: a record from before records held the id cannot say whose secrets these are, and cerebro trust
+    # writes it anew
+    found = {entry["id"] for entry in trusting.recorded(target) if entry.get("settings") == trusting.settings_id(target)}
+    if not found:  # before the store, whose class an untrusted folder names, is imported
+        raise trusting.UntrustedWorkspace(trusting.refusal(target))
+    try:
+        held = trusting.workspace_id(target)
+    except CerebroError as error:  # a store that takes a login, unread for want of it or with a wrong one: set here
+        from .store import _named, login_unset
+
+        if not (login_unset(error) or _named(target, {"store": trusting.store_of(target)})[0].login_name):
+            raise trusting.UntrustedWorkspace(trusting.refusal(target)) from None
+        held = None
+    if held not in {None, *found}:
         raise trusting.UntrustedWorkspace(trusting.refusal(target))
     if not (workspace_id := trusting.settings_id(target)):
         raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "

@@ -77,6 +77,7 @@ class PostgresStore(Store):
 
     contract = 2
     title, login_name = "PostgreSQL", "postgres"  # the secret the connection string is kept under: the store's name
+    docs_url = "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md"
 
     def __init__(self, dsn: str, workspace: str):
         self.dsn, self.workspace = dsn, workspace

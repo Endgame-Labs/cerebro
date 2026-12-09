@@ -63,7 +63,7 @@ Make the database first, as above. Then name the store when you create the works
 $ cerebro init ~/wikis/team-wiki --store postgres
 ```
 
-At a terminal, init asks for the connection string at a hidden prompt once it writes the workspace. It checks that the string connects and asks again if it doesn't. Then it walks you through models, keys and sources as usual. Press Escape to set the string later.
+At a terminal, init asks for the connection string at a hidden prompt once it writes the workspace. It checks that the string connects and asks again if it doesn't. Then it walks you through models, keys and sources as usual. Escape at the prompt ends the whole walk: set the string later with `cerebro secrets set postgres`, then run `cerebro init` again to finish.
 
 With other options too, such as `--timezone`, init asks nothing. It ends with this line, and nothing runs until you set the string:
 

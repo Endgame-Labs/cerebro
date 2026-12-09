@@ -3,6 +3,7 @@ login is set, which the first command after it creates with the id trust made.""
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from typing import Any, ClassVar
@@ -85,7 +86,8 @@ def test_init_with_a_store_names_it_and_trusts_the_workspace_before_its_login_ke
 @pytest.mark.parametrize(("args", "says"), [
     (["--store", "shlef"], "--store shlef is not a store installed beside Cerebro: check its spelling"),
     (["--store", "shelf", "--template", "gtm", "--preview-days", "7"],
-     "--preview-days starts the first run, which waits for the login of --store shelf: drop --preview-days"),
+     ("--preview-days needs the first run, which can't start until the Shelf DB connection string is set: run init "
+      "without --preview-days, then cerebro secrets set shelf-login, then cerebro serve --once")),
     (["--store", "shelf"], "is already a workspace (it holds settings.yaml)"),  # one there keeps the store it has
 ])
 def test_init_with_a_store_it_cannot_use_yet_is_refused_and_writes_nothing(
@@ -118,13 +120,13 @@ def test_the_walks_login_step_asks_again_with_the_stores_line_until_the_store_op
     root = shelf(tmp_path, monkeypatch)
     made(root)
     screen = Script(["postgresql://u:wrong-password@db.example:5432/wiki", LOGIN])
-    assert _store_login(root, screen, Printer(plain=True), "Shelf DB", "shelf-login")
-    assert screen.said == ["Validating connection to shelf-login at db.example:5432/wiki",
-                           "the shelf does not open with that login", "Validating connection to shelf-login at wiki"]
+    assert _store_login(root, screen, Printer(plain=True), "Shelf DB", "shelf-login", "")
+    assert screen.said == ["Validating connection to Shelf DB at db.example:5432/wiki",
+                           "the shelf does not open with that login", "Validating connection to Shelf DB at wiki"]
     assert open_secrets(settings_id(root), root=root).get("shelf-login") == LOGIN
     open_secrets(settings_id(root), root=root).delete("shelf-login")
     screen = Script(["shelf://other", None])  # Escape after one that does not open: none is kept
-    assert not _store_login(root, screen, Printer(plain=True), "Shelf DB", "shelf-login")
+    assert not _store_login(root, screen, Printer(plain=True), "Shelf DB", "shelf-login", "")
     assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
 
 
@@ -155,7 +157,8 @@ def test_a_store_that_holds_another_workspaces_id_is_refused_and_keeps_it_though
     assert (other.state(ID_KEY), other.state(RELEASE)) == ("another-workspace", None)
 
 
-@pytest.mark.parametrize("swapped", ["of another id, its store waiting", "of the same id, its own store"])
+@pytest.mark.parametrize("swapped", ["of another id, its store waiting", "of the same id, its own store",
+                                     "of the same id, its store unreadable"])
 def test_another_workspace_put_where_a_trusted_one_was_is_refused_and_keeps_no_secret(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: str) -> None:
     root, other = shelf(tmp_path, monkeypatch), tmp_path / "other"
@@ -166,11 +169,15 @@ def test_another_workspace_put_where_a_trusted_one_was_is_refused_and_keeps_no_s
         for folder in (root, other):
             assert run("init", str(folder), *ANSWERS).exit_code == 0
         (other / "settings.yaml").write_text((root / "settings.yaml").read_text())
+        if "unreadable" in swapped:
+            (other / ".cerebro" / "cerebro.sqlite").write_text("not a cerebro store")
+    (other / "extensions.py").write_text(f"open({str(tmp_path / 'RAN')!r}, 'w').close()\n")
     shutil.move(root, tmp_path / "moved")
-    shutil.copytree(other, root)
-    for command in (["secrets", "set", "fireworks"], ["serve", "--once"]):
-        refused = run(*command, "--workspace", str(root), input="fw-swapped\n")
-        assert refused.exit_code == 1 and "is not a workspace you trust" in refused.output, (command, refused.output)
+    shutil.move(other, root)
+    refused = run("secrets", "set", "fireworks", "--workspace", str(root), input="fw-swapped\n")
+    assert refused.exit_code == 1 and "is not a workspace you trust" in refused.output, refused.output
+    assert run("serve", "--once", "--workspace", str(root)).exit_code == 1  # untrusted, or its store refuses it
+    assert not (tmp_path / "RAN").exists()
     assert not [kept for kept in secrets_dir().rglob("*") if kept.is_file() and b"fw-swapped" in kept.read_bytes()]
 
 
@@ -227,3 +234,16 @@ def test_a_store_new_to_a_trusted_workspace_holds_this_release_and_one_new_to_a_
         assert run("secrets", "set", "shelf-login", "--workspace", str(root), input=LOGIN + "\n").exit_code == 0
     status = run("status", "--workspace", str(root))
     assert status.exit_code == 0 and (READY in status.output) == clone, status.output
+
+
+def test_secrets_set_asks_a_folder_trusted_before_records_kept_its_id_to_be_trusted_again_and_nothing_else_does(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = shelf(tmp_path, monkeypatch)
+    assert run("init", str(root), *ANSWERS).exit_code == 0
+    path = secrets_dir().parent / "trusted.json"
+    path.write_text(json.dumps([{k: v for k, v in entry.items() if k != "settings"} for entry in records()]))
+    assert run("status", "--workspace", str(root)).exit_code == 0
+    refused = run("secrets", "set", "fireworks", "--workspace", str(root), input="fw-key\n")
+    assert refused.exit_code == 1 and f"cerebro trust {root}" in refused.output, refused.output
+    assert run("trust", str(root)).exit_code == 0
+    assert run("secrets", "set", "fireworks", "--workspace", str(root), input="fw-key\n").exit_code == 0

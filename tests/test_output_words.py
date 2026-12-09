@@ -1539,7 +1539,7 @@ def test_the_lines_init_says_of_a_store_and_its_login_say_no_section_brain_or_pa
     made(root)
     capsys.readouterr()
     screen = Script(["postgresql://u:pw-0123456@db.example/wiki", None])
-    _store_login(root, screen, Printer(plain=True), "PostgreSQL", "postgres")
+    _store_login(root, screen, Printer(plain=True), "PostgreSQL", "postgres", "https://example.com/stores/postgres")
     lines += [*screen.said, *capsys.readouterr().out.splitlines()]
     assert any("database you make first" in line for line in lines) and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 

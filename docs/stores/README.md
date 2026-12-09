@@ -91,7 +91,7 @@ class CustomStore(SQLiteStore):
 
 Then `settings.yaml` can set `class: custom`. Cerebro checks the contract and the releases as it loads the class, and refuses a store built for another Cerebro with what to install. For a name no installed package gives, it lists the names that are installed, so you can check the spelling.
 
-A person can then start a workspace on it with `cerebro init <folder> --store custom`. Set `title` on the class, such as `title = "PostgreSQL"`, for the name init shows. If your store needs a login, set `login_name` on the class, such as `login_name = "custom"`, and read the login with `login(root, cls.login_name)`. Init then asks for it, or says to set it with `cerebro secrets set custom`, and Cerebro masks each password in it. Without them, both are the store's name in `settings.yaml`.
+A person can then start a workspace on it with `cerebro init <folder> --store custom`. Set `title` on the class, such as `title = "PostgreSQL"`, for the name init shows. If your store needs a login, set `login_name` on the class, such as `login_name = "custom"`, and read the login with `login(root, cls.login_name)`. Init then asks for it, or says to set it with `cerebro secrets set custom`, and Cerebro masks each password in it. Set `docs_url` to the web address of a page that says how to make your store ready, and init links to it. Without them, both are the store's name in `settings.yaml`.
 
 ## What a store must do
 

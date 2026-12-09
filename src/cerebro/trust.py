@@ -278,50 +278,33 @@ def workspace_id(root: Path, make: bool = False, ours: bool = False) -> str | No
 
 
 def recorded(root: Path) -> list[dict[str, Any]]:
-    """The trust records of the folder at `root` whose store and model calls are as its settings name them now, read
-    without opening anything, so a store class a swapped workspace names is never imported."""
+    """The trust records of the folder at `root` whose store is as its settings name it now, read without opening
+    anything, so a store class a swapped workspace names is never imported."""
     real = Path(root).resolve()
-    store, pinned = _pinned_store(real), _calls(real)
-    return [entry for entry in _read(trusted_path()) if entry["path"] == str(real) and entry["store"] == store
-            and entry.get("providers", "") == pinned]
+    store = _pinned_store(real)
+    return [entry for entry in _read(trusted_path()) if entry["path"] == str(real) and entry["store"] == store]
 
 
 def trusted(root: Path) -> bool:
-    """Whether the person trusts the workspace at `root`: a record holds the folder's real path, the store its
-    settings named then, the id they gave then, and the id of the workspace, which that store must hold still. A record
-    made before its store could open, `pending`, trusts the folder while the store holds no id yet. A workspace whose settings name another store is not trusted, decided before anything is opened. A store
-    that does not open for want of its login says so, unless a record waits for it."""
-    own = settings_id(root)
-    found = [entry for entry in recorded(root) if entry.get("settings", own) == own]  # one from before holds no id
+    """Whether the person trusts the workspace at `root`: a record holds the folder's real path, the store and model
+    calls its settings named then, and the id of the workspace, which that store must hold still. A record made before
+    its store could open, `pending`, trusts the folder while the store holds no id yet and the settings give the id
+    they gave then. A workspace whose settings name another store is not trusted, decided before anything is opened. A
+    store that does not open for want of its login says so, unless a record waits for it."""
+    pinned, own = _calls(Path(root).resolve()), settings_id(root)
+    found = [entry for entry in recorded(root) if entry.get("providers", "") == pinned]
     if not found:
         return False
-    waiting = any(entry.get("pending") for entry in found)
+    waiting = any(entry.get("pending") and entry.get("settings") == own for entry in found)
     try:
         held = workspace_id(Path(root).resolve())
     except CerebroError as error:
         from .store import login_unset
 
-        if not (waiting and login_unset(error)):
+        if not (login_unset(error) and any(entry.get("pending") for entry in found)):
             raise
-        return True
+        return waiting  # another workspace put where one waits for its login is not that one
     return held in {entry["id"] for entry in found} or held is None and waiting
-
-
-def keeps_secrets(root: Path) -> bool:
-    """Whether `cerebro secrets set` keeps a secret for the folder at `root`: a trust record of its path and its store
-    holds the id its settings give, and the store, once it can be read, holds the record's own id. Where model calls
-    go is not asked, so a login is set whatever the settings say of them."""
-    real = Path(root).resolve()
-    store, own = _pinned_store(real), settings_id(real)
-    found = [entry for entry in _read(trusted_path()) if entry["path"] == str(real) and entry["store"] == store
-             and entry.get("settings", own) == own]  # a record from before records held the id: its store's id holds
-    if not found:
-        return False
-    try:
-        held = workspace_id(real)
-    except CerebroError:  # a store that cannot be read yet, for want of its login or with a wrong one
-        return True
-    return held is None or held in {entry["id"] for entry in found}
 
 
 def adopt(root: Path, store: Any) -> None:
@@ -331,8 +314,7 @@ def adopt(root: Path, store: Any) -> None:
     from . import __version__
     from .store import RELEASE
 
-    own = settings_id(root)
-    entry = next((entry for entry in recorded(root) if entry.get("pending") and entry.get("settings") == own), None)
+    entry = next((entry for entry in recorded(root) if entry.get("pending")), None)
     if entry is None:
         return
     with store.exclusive():
