@@ -46,6 +46,7 @@ import re
 import secrets
 import signal
 import socket
+import sys
 import threading
 import time
 import typing
@@ -286,6 +287,11 @@ def _decisions(entries: list[str | Entry] | None) -> list[str | Decision] | None
     if entries is None:
         return None
     return [e if isinstance(e, str) else Decision(e.id, e.reason) for e in entries]
+
+
+class _Failed(Refusal):
+    """A tool call that a fault ended, not a refusal: the client reads its line, and the JSON API answers it as
+    internal."""
 
 
 class UnknownArgument(Refusal):
@@ -892,7 +898,7 @@ class _Surface:
             refusal = Refusal(STOPPED_WROTE if self.calls.has_written(key) else STOPPED_NOTHING)
         except Exception as error:
             self._log(name, caller, args, None, via, client)
-            if (safe := masked_error(error, mask)) is error:  # the server's own log prints it, with its causes
+            if (safe := masked_error(error, mask)) is error:  # said in one line, as `_Masking` says a fault
                 raise
             raise safe from None
         finally:
@@ -976,13 +982,18 @@ class _Masking(MCPServer):
         try:
             return await super().call_tool(name, arguments, context)
         except Refusal as error:
-            if isinstance(error, (UnexpectedToolError, UnknownArgument)):
+            if isinstance(error, UnknownArgument):
                 raise
+            cause, fault = error.__cause__, isinstance(error, UnexpectedToolError)
             try:
-                line = _masked_wholly(self.every, str(error))
+                line = _masked_wholly(self.every, _line(f"{error}: {type(cause).__name__}: {cause}") if fault
+                                      else str(error))
             except CerebroError as failed:
                 line = hide_tokens(_line(str(failed)))
-            raise Refusal(line) from error.__cause__
+            if fault:  # one line on the server's own output, never a traceback that fills a pipe no one reads
+                print(f"cerebro: {line}", file=sys.stderr, flush=True)
+                raise _Failed(line) from cause
+            raise Refusal(line) from cause
 
     def checked(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """The arguments of a call to the tool `name` as `checked` takes them, the same for each surface: MCP, the
@@ -1468,7 +1479,7 @@ class ToolCalls:
                                        method="tools/call", request=Request(scope))
         try:
             result = await self.mcp.call_tool(name, arguments, Context(request_context=request, mcp_server=self.mcp))
-        except UnexpectedToolError:
+        except (UnexpectedToolError, _Failed):
             raise
         except UnknownArgument as error:
             line = f"{name}: {error.wrong}: send the arguments GET /api/v1 lists for {name}" if error.wrong else str(error)

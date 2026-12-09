@@ -1113,9 +1113,9 @@ class FactoidExtraction(Extraction):
 
     @contextmanager
     def _in(self) -> Iterator[Any]:
-        """Factoid's app made active, its store and index opened afresh first when a call in it failed, so a database
-        that dropped its connections is reached again by the next call. A failure the workspace's store can name, as
-        a lost connection, is said in the store's line."""
+        """Factoid's app made active, its store and index opened afresh first when a call in it failed, whatever
+        failed, so a database that dropped its connections is reached again by the next call. A failure the
+        workspace's store can name, as a lost connection, is said in the store's line, any other in one of its own."""
         if self._failed:
             fresh = self.store.facts_settings()
             with _lock:
@@ -1130,11 +1130,13 @@ class FactoidExtraction(Extraction):
             with _active(self.app) as app:
                 yield app
         except CerebroError:
+            self._failed = True
             raise
-        except Exception:
+        except Exception as error:
             self._failed = True
             self.store.cursor()  # a store whose database dropped its connection raises its own line here
-            raise
+            raise CerebroError(f"a facts call failed ({' '.join(str(error).split())}): the next call opens the facts "
+                               "store afresh") from error
 
     def _checked(self, post: Callable[..., Any]) -> Callable[..., Any]:
         """Factoid's client's `_post`, through which every model call goes, made to run the hooks of a call asked
@@ -1379,9 +1381,10 @@ class FactoidExtraction(Extraction):
         from factoid.runtime import stored_name
 
         named = {stored_name(k): kind_name(k) for k in self.classes}
-        rows = self.app.store.query(
-            "select d.uri, f.class, f.status, count(*) as n from facts f join documents d on d.id = f.document_id "
-            f"where f.status in ({', '.join('?' * len(LIVE))}) group by d.uri, f.class, f.status", LIVE)
+        with self._in() as app:
+            rows = app.store.query(
+                "select d.uri, f.class, f.status, count(*) as n from facts f join documents d on d.id = f.document_id "
+                f"where f.status in ({', '.join('?' * len(LIVE))}) group by d.uri, f.class, f.status", LIVE)
         held: Counter[tuple[str, str, str, str]] = Counter()
         for row in rows:
             held[(*_origin_of(row["uri"]), named.get(row["class"]) or _snake(row["class"]), row["status"])] += row["n"]

@@ -172,6 +172,66 @@ def test_a_backup_label_names_a_copy_and_is_never_read_as_sql(store: PostgresSto
     assert store.state("kept") == 1 and store._held([f"cerebro@{hostile}"]) == []
 
 
+def dropped(dsn: str, *programs: str) -> None:
+    """Each connection the named programs hold to the database cut, as a restart of its server cuts them."""
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and "
+                   "application_name = any(%s)", (list(programs or [APPLICATION]),))
+
+
+@pytest.mark.parametrize("way", ["write", "read", "snapshot", "facts_settings", "backup"])
+def test_each_way_into_the_store_says_a_dropped_connection_in_its_line_and_the_next_call_connects_again(
+        store: PostgresStore, dsn: str, way: str) -> None:
+    call = {"write": lambda: store.set_state("n", 1), "read": lambda: store.state("n"),
+            "snapshot": lambda: store.article("things/a"), "facts_settings": store.facts_settings,
+            "backup": lambda: store.backup("0.1.11-20261209-100000")}[way]
+    dropped(dsn)
+    with pytest.raises(StoreError, match="^the connection to the store's database was lost"):
+        call()
+    call()
+
+
+def test_a_write_a_dropped_connection_cut_off_is_never_carried_on_over_a_new_connection(
+        store: PostgresStore, dsn: str) -> None:
+    with pytest.raises(StoreError, match="^the connection to the store's database was lost"), store.exclusive():
+        store.set_state("a", 1)
+        dropped(dsn)
+        with pytest.raises(StoreError):
+            store.set_state("b", 1)
+        store.set_state("c", 1)
+    assert (store.state("a"), store.state("c")) == (None, None)
+
+
+def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afresh_and_closes_the_old(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsn: str) -> None:
+    from cerebro import Cerebro
+    from cerebro.errors import CerebroError
+
+    def held() -> int:
+        with psycopg.connect(dsn, autocommit=True) as db:
+            return db.execute("select count(*) from pg_stat_activity where datname = current_database() and "
+                              "application_name = 'factoid'").fetchone()[0]
+
+    def broken(*args: Any) -> Any:
+        raise RuntimeError("not a connection")
+
+    workspace(tmp_path / "wiki", monkeypatch, dsn)
+    with Cerebro(tmp_path / "wiki", trusted=True) as cerebro:
+        facts = cerebro.extraction
+        facts.counts(), facts.app.index.bm25("facts", "alder", 1)
+        before = held()
+        dropped(dsn, "factoid")
+        with pytest.raises(CerebroError, match=r"^a facts call failed \(terminating connection due to administrator "
+                                                 r"command\): the next call opens the facts store afresh$"):
+            facts.counts()  # the failed call, never tried again
+        facts.counts(), facts.app.index.bm25("facts", "alder", 1)
+        monkeypatch.setattr(facts.app.store, "query", broken)
+        with pytest.raises(CerebroError, match="not a connection"):
+            facts.counts()
+        facts.counts(), facts.app.index.bm25("facts", "alder", 1)
+        assert held() == before
+
+
 def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_call_connects_again(
         tmp_path: Path, dsn: str) -> None:
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")} | {
