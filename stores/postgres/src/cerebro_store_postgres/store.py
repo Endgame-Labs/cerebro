@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import re
+import secrets
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
@@ -128,8 +129,10 @@ class PostgresStore(Store):
         """Make the tables in a new database, and refuse one that holds another program's, another layout or another
         workspace. A store made already is only read, so an open never waits behind another process's write."""
         made = {"application": APPLICATION, "layout": LAYOUT, "workspace": self.workspace}
-        if self._meta() == made:
+        if (found := self._meta()) == made:
             return
+        if found is None:
+            self._unshared()
         with self.brief_wait(OPEN_WAIT), self._tx() as db:
             db.execute("create schema if not exists cerebro")
             if (meta := self._meta()) is None:
@@ -146,6 +149,27 @@ class PostgresStore(Store):
             elif meta.get("workspace") != self.workspace:
                 raise SchemaError(f"the store's database holds the workspace {meta.get('workspace')}, not this one, "
                                   f"{self.workspace}: give each workspace a database of its own")
+
+    def _unshared(self) -> None:
+        """Refuse a pooler that hands this connection's session to another client, as one in transaction mode does:
+        tables made in one session would not be found from the next. A pooler may not hand it on, so this can pass."""
+        mark = secrets.token_hex(8)
+        self._all("select set_config('cerebro.session', %s, false)", (mark,))
+        with connected(self.dsn) as other:
+            if other.execute("select current_setting('cerebro.session', true)").fetchone()[0] == mark:
+                raise self._pooled()
+
+    def _pooled(self) -> SchemaError:
+        return SchemaError(f"the {self.title} store can't find its tables, likely because the connection string goes "
+                           "through a pooler in transaction mode: use the database's direct address, see "
+                           f"{self.docs_url}#connection-poolers")
+
+    def _missing(self, error: psycopg.Error) -> SchemaError:
+        """A table the store did not find: its session lost the search path, or the table is gone."""
+        if self._all("select current_setting('search_path')")[0][0] != "cerebro":
+            return self._pooled()
+        return SchemaError(f"the {self.title} store is missing one of its tables ({error.diag.message_primary}): "
+                           f"restore the database from a backup, or see {self.docs_url}#troubleshooting")
 
     def _meta(self) -> dict[str, str] | None:
         if not self._all("select to_regclass('cerebro.meta') is not null")[0][0]:
@@ -258,10 +282,10 @@ class PostgresStore(Store):
                     self.conn = connected(self.dsn)
                     self.conn.execute("set search_path to cerebro")
                 yield self.conn
-            except errors.UndefinedTable:  # the session's search_path lost, as a pooler in transaction mode loses it
-                raise SchemaError(f"the {self.title} store can't find its tables, likely because the connection string "
-                                  "goes through a pooler in transaction mode: use the database's direct address, see "
-                                  f"{self.docs_url}#connection-poolers") from None
+            except errors.UndefinedTable as error:
+                if self._depth:  # said once the write is rolled back, where the session can be asked
+                    raise
+                raise self._missing(error) from None
             except psycopg.OperationalError as error:
                 if not self.conn.broken:
                     raise

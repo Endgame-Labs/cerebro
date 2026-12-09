@@ -159,14 +159,41 @@ def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made
     PostgresStore(dsn, "wiki-2").close()  # another workspace, once it can be made, takes the database
 
 
-def test_a_store_that_cannot_find_its_tables_says_to_use_the_databases_direct_address(store: PostgresStore) -> None:
+def test_a_store_that_cannot_find_a_table_says_whether_its_session_lost_the_schema_or_the_table_is_gone(
+        store: PostgresStore) -> None:
+    docs = "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md"
     store.conn.execute("set search_path to public")  # as a pooler in transaction mode hands over another connection
     with pytest.raises(SchemaError) as refused:
         store.state("n")
     assert str(refused.value) == (
         "the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in "
-        "transaction mode: use the database's direct address, see "
-        "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers")
+        f"transaction mode: use the database's direct address, see {docs}#connection-poolers")
+    store.conn.execute("set search_path to cerebro; drop table state")
+    with pytest.raises(SchemaError) as refused:
+        store.set_state("n", 1)
+    assert str(refused.value) == ('the PostgreSQL store is missing one of its tables (relation "state" does not '
+                                  f"exist): restore the database from a backup, or see {docs}#troubleshooting")
+
+
+def test_a_new_database_behind_a_pooler_that_shares_its_session_is_refused_before_any_table_is_made(
+        dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import nullcontext
+
+    from cerebro_store_postgres import store as module
+
+    first: list[psycopg.Connection[Any]] = []
+
+    def sharing(dsn: str) -> Any:  # as a pooler in transaction mode hands the next client the session one left
+        if first:
+            return nullcontext(first[0])
+        first.append(module.psycopg.connect(dsn, autocommit=True))
+        return first[0]
+
+    monkeypatch.setattr(module, "connected", sharing)
+    with pytest.raises(SchemaError, match="^the PostgreSQL store can't find its tables, likely because"):
+        PostgresStore(dsn, "wiki-1")
+    with psycopg.connect(dsn, autocommit=True) as db:
+        assert db.execute("select to_regnamespace('cerebro')").fetchone() == (None,)
 
 
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(

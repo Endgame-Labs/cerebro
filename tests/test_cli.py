@@ -149,13 +149,19 @@ def test_mcp_whose_store_refuses_its_first_read_answers_the_client_with_the_stor
             raise SchemaError("the store can't find its tables")
 
     (tmp_path / "settings.yaml").write_text("{}\n")
-    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(
-        tmp_path, trusted=True, store=Lost(), extraction=FakeExtraction(), secrets=FakeSecrets()))
+    def lost() -> Cerebro:
+        return Cerebro(tmp_path, trusted=True, store=Lost(), extraction=FakeExtraction(), secrets=FakeSecrets())
+
+    opened, closed = lost(), []
+    monkeypatch.setattr(opened, "close", lambda: closed.append(Cerebro.close(opened)))
+    opens = iter([opened])  # the first open, then a fresh one for each call that opens it again
+    monkeypatch.setattr(cli, "open_workspace", lambda root: next(opens, None) or lost())
     done: list[Result] = []
     replies = over_stdio(monkeypatch, lambda: done.append(CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)])),
                          [call(2, "find", '{"name":"x"}')], {"hello", 2})
     assert replies[2]["result"] == {"content": [{"type": "text", "text": "the store can't find its tables"}],
                                     "isError": True}, done
+    assert closed, "the workspace that refused was left open"
 
 
 def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_nothing_and_fails_loud(

@@ -1041,17 +1041,20 @@ def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no
     def failing(*args: Any) -> None:
         raise psycopg.OperationalError("server closed the connection unexpectedly")
 
-    def tables_lost(*args: Any) -> None:
-        raise psycopg.errors.UndefinedTable('relation "state" does not exist')
-
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     store, lines = object.__new__(PostgresStore), []
     store.dsn, store._lock, store._depth = "postgresql://u:pw-0123456@db.example/wiki", threading.RLock(), 1
-    for execute in (failing, tables_lost, lambda *args: SimpleNamespace(fetchone=lambda: ("extensions",))):
+    for execute in (failing, lambda *args: SimpleNamespace(fetchone=lambda: ("extensions",))):
         store.conn = SimpleNamespace(execute=execute, broken=False)
         with pytest.raises(Exception) as refused:
             store.facts_settings()
         lines.append(str(refused.value))
+    store._depth = 0
+    for path in ("public", "cerebro"):  # a session that lost the store's schema, and a table gone
+        store.conn = SimpleNamespace(execute=lambda *args, path=path: SimpleNamespace(fetchall=lambda: [(path,)]),
+                                     broken=False)
+        lines.append(str(store._missing(psycopg.errors.UndefinedTable('relation "state" does not exist'))))
+    store._depth = 1
     store.conn = SimpleNamespace(execute=failing, broken=True)
     for docs in (PostgresStore.docs_url, ""):  # a store with no page of its own, as SQLite
         store.docs_url = docs
