@@ -6,6 +6,7 @@ Keep a workspace in one Postgres database instead of SQLite files: its articles,
 
 - [Install](#install)
 - [Run Postgres](#run-postgres)
+  - [Speed on a hosted database](#speed-on-a-hosted-database)
 - [Start a new workspace on Postgres](#start-a-new-workspace-on-postgres)
 - [Set the connection string](#set-the-connection-string)
 - [Connection poolers](#connection-poolers)
@@ -67,6 +68,10 @@ $ sudo -u postgres psql -d team_wiki -c "create extension vector schema public"
 ### Other systems
 
 On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` instead. On a server you already run, create the role and the database the same way, and have a superuser run `create extension vector schema public` in the database.
+
+### Speed on a hosted database
+
+Cerebro is slower on a hosted database than on one beside it, as each command makes many small calls to the server. Expect several seconds per command and about a second per MCP call, more the farther the database is from you. Pick the region nearest you.
 
 ### Neon
 
