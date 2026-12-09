@@ -145,6 +145,7 @@ Each of these has a default that works. Override one when your store can do bett
 | `writer()` | Returns this store | Return a second connection, for the thread that logs requests after it answers them |
 | `search_index()` | An index in memory, built again at each start | Return a `DurableIndex` your store keeps |
 | `facts_settings()` | Factoid keeps its own files under `.cerebro/factoid/` | Return Factoid's `store` and `search` settings, so Factoid keeps its data beside yours |
+| `facts_failed(error)` | Says nothing | Raise your own line for a facts call that failed in the place `facts_settings()` gave, when you can say why |
 | `drop_backup(label)` | Does nothing | Delete the copy `backup(label)` made, when an upgrade stops early. The default suits a copy kept in the upgrade's backup folder, which Cerebro deletes |
 | `migrate_layout(dry_run)` | Returns no steps | Bring your tables up to date, and return a line for each step. With `dry_run`, return the lines and change nothing. While it returns a step, Cerebro refuses to run and says to run `cerebro upgrade` |
 

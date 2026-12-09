@@ -1050,8 +1050,8 @@ def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no
             store.facts_settings()
         lines.append(str(refused.value))
     store._depth = 0
-    for path in ("public", "cerebro"):  # a session that lost the store's schema, and a table gone
-        store.conn = SimpleNamespace(execute=lambda *args, path=path: SimpleNamespace(fetchall=lambda: [(path,)]),
+    for stands in (True, None):  # a table that stands, found from a session that lost the schema, and one gone
+        store.conn = SimpleNamespace(execute=lambda *args, stands=stands: SimpleNamespace(fetchall=lambda: [(stands,)]),
                                      broken=False)
         lines.append(str(store._missing(psycopg.errors.UndefinedTable('relation "state" does not exist'))))
     store._depth = 1

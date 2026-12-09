@@ -1018,27 +1018,38 @@ def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.Monke
 
 def test_a_refusal_that_names_another_programs_command_accents_it_at_a_terminal_and_plain_keeps_it_plain(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import io
     import sys
 
     import click
 
-    from cerebro.errors import CerebroError
     from cerebro.output import Styles
+    from cerebro.store import SchemaError
 
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
     monkeypatch.setattr("click.utils.should_strip_ansi", lambda *a, **k: False)  # a terminal keeps the styles
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.delenv("COLORFGBG", raising=False)
-    error = CerebroError("the thing is missing: run make thing as its owner")
+    error = SchemaError("the thing is missing: run make thing as its owner")
     error.commands = ("make thing",)
-    for plain in (False, True):
-        with click.Context(cli.status).scope() as ctx:
-            ctx.meta[cli.PLAIN] = plain
-            cli._refusal(error, None).show()
-        said = capsys.readouterr().err
-        key = Styles("256", True).paint("key", "make thing")
-        assert said == f"Error: {str(error) if plain else str(error).replace('make thing', key)}\n", said
+
+    def piped() -> click.ClickException:  # as init reads a store's login from standard input
+        monkeypatch.setattr(sys, "stdin", io.StringIO("postgresql://cerebro@db/wiki"))
+        with pytest.raises(click.ClickException) as refused:
+            cli._piped_login(Path("wiki"), "Thing", "thing")
+        return refused.value
+
+    monkeypatch.setattr(cli, "_asking", lambda: False)
+    monkeypatch.setattr(cli, "_kept_login", lambda *args: (_ for _ in ()).throw(error))
+    for refuse in (lambda: cli._refusal(error, None), piped):
+        for plain in (False, True):
+            with click.Context(cli.status).scope() as ctx:
+                ctx.meta[cli.PLAIN] = plain
+                refuse().show()
+            said = capsys.readouterr().err
+            key = Styles("256", True).paint("key", "make thing")
+            assert said == f"Error: {str(error) if plain else str(error).replace('make thing', key)}\n", said
 
 
 def test_status_and_reviews_lines_accent_each_command_they_name_and_plain_keeps_them_plain(

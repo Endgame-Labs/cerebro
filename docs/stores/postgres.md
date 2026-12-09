@@ -82,7 +82,7 @@ create extension vector schema public;
 
 In your Supabase project, click **Connect**. Copy one of these strings:
 
-- **Session pooler**, on port 5432, with a host that ends in `pooler.supabase.com`. It works over IPv4 too.
+- **Session pooler**, on port 5432, with a host that ends in `pooler.supabase.com`. It works over IPv4 too, as [Supabase's IPv4 page](https://supabase.com/docs/guides/platform/ipv4-address) says.
 - **Direct connection**, with the host `db.<project>.supabase.co`. It works only from a network with IPv6, unless you buy the IPv4 add-on, as [Supabase's IPv4 page](https://supabase.com/docs/guides/platform/ipv4-address) says.
 
 Don't use the **Transaction pooler** on port 6543: see [Connection poolers](#connection-poolers).
@@ -255,10 +255,15 @@ Save the database's direct address, or a pooler in session mode, as [Connection 
 ### A table is missing
 
 ```text
-Error: the PostgreSQL store is missing one of its tables (relation "state" does not exist): restore the database from a backup, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
+Error: the PostgreSQL store is missing one of its tables (relation "state" does not exist): see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
 ```
 
-Something other than Cerebro dropped one of the store's tables. Restore the database from a backup.
+Check these before you restore anything:
+
+- The connection string goes to the database's direct address, or to a pooler in session mode, as [Connection poolers](#connection-poolers) says.
+- The table is there: run `psql team_wiki -c "\dt cerebro.*"` and look for the name in the line.
+
+If the table is gone, something other than Cerebro dropped it. Restore the database from a backup.
 
 ### The `vector` extension is missing
 

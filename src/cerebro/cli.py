@@ -913,7 +913,7 @@ def _store_login(root: Path, screen: Any, title: str, name: str, docs: str) -> b
     from urllib.parse import urlsplit
 
     from .keys import typed, view
-    from .output import Mark
+    from .output import Mark, accent_commands
 
     intro = [f"Cerebro keeps this workspace in one {title} database you make first"
              + (f": see {docs}" if docs else ".")]
@@ -935,7 +935,7 @@ def _store_login(root: Path, screen: Any, title: str, name: str, docs: str) -> b
                 try:
                     _kept_login(root, name, value)
                 except CerebroError as error:
-                    step.fail(_login_refused(error, value))
+                    step.fail(accent_commands(screen.printer.key, _login_refused(error, value), error.commands))
                     screen.note("")  # a blank line before the prompt asks again
                     continue
                 step.done(STORE_KEPT.format(title))
