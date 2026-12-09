@@ -143,6 +143,8 @@ Accepted p_49e21e748ccb. projects/vega is a new article in the working set.
 
 A yes makes the articles at once, and the next pass reads the sources for them and writes them. An article you reject in `cerebro review` stays out until something new names it.
 
+Reject the whole list, and the first run is done with nothing built. The next pass reads all your sources, and your curators run again on their heartbeat.
+
 At a terminal, `cerebro review` opens the same tree for what waits. What links to an article you have sits under it.
 
 Archives, merges and splits are lines of their own, each saying what it would change, and never come ticked. Press `r` on a line to reject it with a reason. What you leave unticked waits.

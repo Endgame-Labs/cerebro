@@ -21,7 +21,6 @@ from .store import Store, own_key, update_state
 
 __all__ = [
     "BUILDING",
-    "DECLINED",
     "FIRST_RUN_KEY",
     "FIRST_RUN_PASSED",
     "OWN_SIDE",
@@ -46,7 +45,6 @@ __all__ = [
 
 OWN_SIDE = "of_this_workspaces_own_side"  # the mark of a name a record lists as the workspace's own
 FIRST_RUN_KEY = own_key("first-run")  # the workspace's first run, as `first_run` keeps it: its status and its pile
-DECLINED = "declined"  # a session whose list a person declined whole: the next run begins a new one
 BUILDING = "building"  # a session whose build began: only it reads, and a stopped one goes on at the next pass
 # When a run went past the workspace's first run: kept apart from the session row,
 # so a workspace that loses that row is still past it.
@@ -84,10 +82,9 @@ def passed_first_run(store: Store) -> bool:
 
 
 def first_run_open(store: Store) -> bool:
-    """Whether the workspace's first run has begun and is not decided yet: a list a person declined whole is
-    decided, and the next run begins a new one."""
+    """Whether the workspace's first run has begun and is not decided yet."""
     session = store.state(FIRST_RUN_KEY)
-    return isinstance(session, dict) and session.get("status") not in ("done", DECLINED)
+    return isinstance(session, dict) and session.get("status") != "done"
 
 
 def pinned(store: Store) -> set[str] | None:

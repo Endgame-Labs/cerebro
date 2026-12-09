@@ -73,7 +73,6 @@ from .curate import (
 from .errors import CerebroError
 from .held import (
     BUILDING,
-    DECLINED,
     PREVIEW_DAYS,
     own_names,
     own_side,
@@ -367,7 +366,7 @@ class LocalApproval(Approval):
                 applied.notes |= said.notes
             offer(self.workspace, [rows[id] for id in choices.leave if id in rows])
             if not self.late and not any(articles) and self._list_declined():
-                _declined_whole(self.workspace)  # clearing its session is part of the same write
+                _done(self.workspace)  # ending its session is part of the same write
         applied.refused = {id: applied.notes.get(id, answer) for id, answer in answers.items() if answer != "decided"}
         applied.accepted = [id for id, answer in answers.items() if answer == "decided"]
         return applied
@@ -376,7 +375,7 @@ class LocalApproval(Approval):
         """Whether the first run's list stands declined whole: its session is under way, a person accepted nothing of
         it since it began, and no row of it waits."""
         session = _state(self.workspace) or {}
-        return session.get("status") not in (None, "done", DECLINED) \
+        return session.get("status") not in (None, "done") \
             and not _decided_since(self.workspace, str(session.get("at") or ""))[0] and not self._waiting(session)
 
     def _not_compiling(self, collections: list[str]) -> None:
@@ -640,9 +639,9 @@ def begin(workspace: Cerebro, days: int = PREVIEW_DAYS) -> dict[str, Any] | None
     """The first run's session, begun when the workspace is in its first run and has none yet, to preview `days`, or
     None."""
     session = _state(workspace)
-    if session is not None and session.get("status") != DECLINED:
+    if session is not None:
         return session if session.get("status") != "done" else None
-    if session is None and not in_first_run(workspace):
+    if not in_first_run(workspace):
         return None
     session = {"status": "discovering", "at": stamp(workspace.clock()), "days": days, "read": False, "todo": None,
                "runs": [], "lists": {}, "unfinished": [], "raised": 0.0, "stopped": "", "cut": []}
@@ -698,15 +697,9 @@ def _decided_since(workspace: Cerebro, since: str) -> tuple[bool, list[str]]:
     return accepted, declined
 
 
-def _declined_whole(workspace: Cerebro) -> None:
-    """End a first run whose list a person declined whole: nothing is built,
-    and the next run begins a new one and asks the curators again. What was declined stays rejected, so a curator's
-    admit of it again is marked as asked again."""
-    _save(workspace, {"status": DECLINED, "at": stamp(workspace.clock())})
-    workspace.store.set_state(FAILED, None)  # a first run that ran to a list ends the failures in a row
-
-
 def _done(workspace: Cerebro) -> None:
+    """End the first run: the next pass reads every record. A list a person declined whole ends it too, with nothing
+    built. What was declined stays rejected."""
     session = _state(workspace)
     if session is not None and session.get("status") != "done":
         session["cut"] = sorted(set(session.get("cut") or []) | set(session.get("unfinished") or []))
@@ -1134,8 +1127,8 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
         capped = any(listed.state == "budget" for listed in pile.lists)
         if declined or shown or capped:  # nothing waits and nothing of this list was
             # approved, however it was declined, at the list, through review or decide, or cut at the cap, so
-            # nothing is built and the next run starts afresh
-            _declined_whole(workspace)
+            # nothing is built and the first run is done
+            _done(workspace)
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",
                                        *held_lines(workspace)], next=form)
