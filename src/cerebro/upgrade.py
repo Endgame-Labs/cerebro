@@ -192,7 +192,7 @@ def offers(root: Path, plan: Plan) -> None:
                     plan.offered[path] = (None, after)
             elif after is None:
                 plan.gone.append(path)
-            else:
+            elif mine:  # an empty or unreadable file came from no release text, so none is offered for it
                 lines = mine.splitlines()
                 before = max([*dict.fromkeys(past.get(path, [])), after], key=lambda text: difflib.SequenceMatcher(
                     None, text.splitlines(), lines, autojunk=False).ratio())
@@ -201,8 +201,8 @@ def offers(root: Path, plan: Plan) -> None:
 
 
 def _text(path: Path) -> str | None:
-    """A file's text, None when there is no file, and "" when it cannot be read as UTF-8, which matches no release:
-    loading the workspace says what to do with it."""
+    """A file's text, None when there is no file, and "" when it cannot be read as UTF-8: loading the workspace says
+    what to do with it."""
     try:
         return path.read_text(encoding="utf-8") if path.is_file() else None
     except (OSError, UnicodeDecodeError):

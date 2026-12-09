@@ -665,6 +665,7 @@ def test_status_and_the_upgrade_of_a_workspace_with_a_file_not_in_utf_8_say_what
     (root / EDITED).write_bytes((root / EDITED).read_bytes() + b"\n\xe9\n")
     said = CliRunner().invoke(main, ["status", "--workspace", str(root)], prog_name="cerebro")
     assert said.exit_code == 0 and f"{EDITED}: cannot be read as UTF-8 text" in said.output, said.output
+    assert not [line for line in upgrade.upgrade(root, dry_run=True) if EDITED in line]
     upgrade.upgrade(root)
 
 
