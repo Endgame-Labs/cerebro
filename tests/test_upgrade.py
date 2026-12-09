@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -404,17 +405,24 @@ def test_nothing_opens_the_workspace_while_undo_runs_and_undo_still_ends_exact(t
     assert _held(root) == before
 
 
+LATER = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {},
+         "io.modelcontextprotocol/clientInfo": {"name": "pipe", "version": "1"}}  # what each request of that era carries
 
-def test_an_mcp_session_started_while_an_upgrade_runs_answers_once_the_upgrade_ends(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+
+@pytest.mark.parametrize("meta", [{}, LATER], ids=["handshake", "listen"])
+def test_an_mcp_session_started_while_an_upgrade_runs_answers_once_the_upgrade_ends_with_an_open_sessions_tools(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, meta: dict[str, Any]) -> None:
     import fcntl
 
+    import anyio
     from mcp.server.stdio import stdio_server
-    from test_mcp_unreadable import Pipe, call
+    from test_mcp_unreadable import Pipe
 
     import cerebro.mcp
 
     root = scaffold.init(tmp_path / "ws", environ={}).root
+    notes = Path(__file__).resolve().parents[1] / "apps" / "notes"
+    (root / "extensions.py").write_text(f"from cerebro import load_app\n\nnotes = load_app({str(notes)!r})\n")
     lock = os.open(root / ".cerebro" / "upgrade.lock", os.O_RDWR | os.O_CREAT)
     fcntl.flock(lock, fcntl.LOCK_EX)  # as an upgrade holds it, from its start to its end
     pipe = Pipe()
@@ -422,19 +430,37 @@ def test_an_mcp_session_started_while_an_upgrade_runs_answers_once_the_upgrade_e
     monkeypatch.setattr("cerebro.cli.open_workspace", _opens)
     served = threading.Thread(target=CliRunner().invoke, args=(main, ["mcp", "--workspace", str(root)]), daemon=True)
     served.start()
-    pipe.lines.put('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",'
-                   '"capabilities":{},"clientInfo":{"name":"pipe","version":"1"}}}\n')
-    pipe.lines.put('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-    replies = [pipe.replies.get(timeout=10)]
-    pipe.lines.put(call(2, "query", '{"from":"agent-runs"}') + "\n")
-    replies.append(pipe.replies.get(timeout=10))
+
+    def asked(id: int, method: str, **params: Any) -> list[dict[str, Any]]:
+        """What the session sends once asked, up to its reply."""
+        params = {**params, "_meta": meta} if meta else params
+        pipe.lines.put(json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params}) + "\n")
+        sent = [pipe.replies.get(timeout=10)]
+        while sent[-1].get("id") != id and method != "subscriptions/listen":  # which answers with a notice alone
+            sent.append(pipe.replies.get(timeout=10))
+        return sent
+
+    if meta:
+        hello = asked(1, "subscriptions/listen", notifications={"toolsListChanged": True})
+    else:
+        hello = asked(1, "initialize", protocolVersion="2025-06-18", capabilities={},
+                      clientInfo={"name": "pipe", "version": "1"})
+        pipe.lines.put('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+    refused = asked(2, "tools/call", name="query", arguments={"from": "agent-runs"}) + asked(3, "tools/list")
     os.close(lock)  # the upgrade ends
-    pipe.lines.put(call(3, "query", '{"from":"agent-runs"}') + "\n")
-    replies.append(pipe.replies.get(timeout=10))
+    opened = asked(4, "tools/call", name="query", arguments={"from": "agent-runs"}) + asked(5, "tools/list")
     pipe.lines.put(None)
     served.join(10)
-    assert replies[1]["result"]["content"][0]["text"] == "cerebro upgrade is running on this workspace: try again once it ends"
-    assert not replies[2]["result"].get("isError"), replies[2]
+    with _opens(root) as workspace:
+        normal = [tool.model_dump(by_alias=True, mode="json", exclude_none=True)
+                  for tool in anyio.run(workspace.mcp_server().list_tools)]
+    assert meta or hello[0]["result"]["capabilities"]["tools"] == {"listChanged": True}
+    assert refused[0]["result"]["content"][0]["text"] == "cerebro upgrade is running on this workspace: try again once it ends"
+    assert "note" not in [tool["name"] for tool in refused[1]["result"]["tools"]]
+    assert [said.get("method") or said["id"] for said in opened] == ["notifications/tools/list_changed", 4, 5], opened
+    assert not opened[1]["result"].get("isError") and opened[2]["result"]["tools"] == normal, opened
+    assert "note" in [tool["name"] for tool in normal]
+
 
 def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
