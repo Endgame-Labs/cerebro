@@ -659,6 +659,15 @@ def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_
         assert waiting not in workspace.status()["notices"]
 
 
+def test_status_and_the_upgrade_of_a_workspace_with_a_file_not_in_utf_8_say_what_they_say_and_do_not_crash(
+        tmp_path: Path) -> None:
+    root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
+    (root / EDITED).write_bytes((root / EDITED).read_bytes() + b"\n\xe9\n")
+    said = CliRunner().invoke(main, ["status", "--workspace", str(root)], prog_name="cerebro")
+    assert said.exit_code == 0 and f"{EDITED}: cannot be read as UTF-8 text" in said.output, said.output
+    upgrade.upgrade(root)
+
+
 def test_a_template_file_the_person_deleted_is_not_offered_and_one_the_release_added_is(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root

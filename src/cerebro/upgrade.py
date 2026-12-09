@@ -181,8 +181,7 @@ def offers(root: Path, plan: Plan) -> None:
         for files in releases[name].values():
             for path, sha in files.items():
                 past.setdefault(path, []).append(texts[sha])
-    have = {path: (root / path).read_text(encoding="utf-8") if (root / path).is_file() else None
-            for path in {*past, *(path for files in new.values() for path in files)}}
+    have = {path: _text(root / path) for path in {*past, *(path for files in new.values() for path in files)}}
     used = [name for name in new if name == "base" or any(have[path] in [*past.get(path, []), text]
                                                          for path, text in new[name].items())]
     for name in used:
@@ -199,6 +198,15 @@ def offers(root: Path, plan: Plan) -> None:
                     None, text.splitlines(), lines, autojunk=False).ratio())
                 if before != after:
                     plan.offered[path] = (before, after)
+
+
+def _text(path: Path) -> str | None:
+    """A file's text, None when there is no file, and "" when it cannot be read as UTF-8, which matches no release:
+    loading the workspace says what to do with it."""
+    try:
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def _lay_out(root: Path, plan: Plan) -> None:
