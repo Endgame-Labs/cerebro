@@ -402,15 +402,15 @@ def untrust(path: str) -> bool:
 def trust(root: Path, ours: bool = False) -> Path:
     """Trust the workspace at `root`: keep its folder's real path with the workspace's id, made now if its store
     holds none, in place of any record of that path, with where its model calls go and what they carry. `ours` says
-    the folder holds this release's files, as init lays them down, or as a folder trusted before as this workspace on
-    another store holds them. A store that cannot open yet for want of its login is trusted `pending`, with an id made now. Gives the
-    path."""
+    the folder holds this release's files, as init lays them down, as a record waiting for its store says, or as a
+    folder trusted before as this workspace on another store holds them. A store that cannot open yet for want of its
+    login is trusted `pending`, with an id made now. Gives the path."""
     real, path = Path(root).resolve(), trusted_path()
     own = settings_id(real)
     # trusted here before as the workspace of the same id, on another store: the store is the one it moved to, made by
     # this release, where a store made again for the same settings is a clone's, whose files may be older
     ours = ours or any(entry["path"] == str(real) and entry.get("settings", own) == own
-                       and entry["store"] != _pinned_store(real) for entry in _read(path))
+                       and (entry["store"] != _pinned_store(real) or entry.get("release")) for entry in _read(path))
     later = False
     try:
         id = workspace_id(real, make=True, ours=ours)

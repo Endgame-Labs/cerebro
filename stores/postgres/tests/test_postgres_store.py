@@ -75,7 +75,8 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
     settings = workspace(tmp_path / "wiki", monkeypatch, None)
     with pytest.raises(StoreError) as refused:
         open_store(tmp_path / "wiki", settings)
-    assert str(refused.value) == "no login is kept for the store: run cerebro secrets set postgres"
+    assert str(refused.value) == ("no login is kept for the store: run cerebro secrets set postgres --workspace "
+                                  f"{(tmp_path / 'wiki').resolve()}")
     (tmp_path / "wiki" / "settings.yaml").write_text("store:\n  class: postgres\n")
     with pytest.raises(StoreError) as refused:
         open_store(tmp_path / "wiki", {"store": {"class": "postgres"}})
