@@ -502,7 +502,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     (root / "local" / "notes.md").write_text("A note to read.\n")
     claude_file = home / ".claude.json"
     answers = [
-        "Rowan Vale", "Rowan@Quillmoor.example",           # you: the name and email profile.md lacks
+        "  Rowan Vale ", "Rowan@Quillmoor.example",        # you: the name and email profile.md lacks
         ENTER, 2, 1, 0, DONE,                              # models: as they are; compilation, the first provider, its first model
         0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", DONE,  # keys: each proven, then kept; Done
         0, 0, 1, 1, None, DONE,                            # clients: Claude Desktop written; Claude Code shown
@@ -514,6 +514,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert [prompt for prompt, _, _ in screen.asked] == ["Your name [Enter to skip]", "Your work email [Enter to skip]",
                                                          "Fireworks API key", "Typesafe API key", guided.PREVIEW]
     assert front(root / "profile.md")["identity"] == {"name": "Rowan Vale", "email": ["Rowan@quillmoor.example"]}
+    assert "you       Rowan Vale, added to profile.md" in screen.said
     assert "domains   none in workspace.md: people at your own domains count as your side once its identity: " \
            "domains: lists them" in screen.said
     chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"]
