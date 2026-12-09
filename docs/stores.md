@@ -6,6 +6,8 @@ A store keeps everything Cerebro makes for a workspace: articles, records, logs 
 
 The Postgres store keeps the workspace and the facts Factoid reads from it in one Postgres database, which you back up as you back up any other. It's early. Run one `cerebro serve` for each workspace, as with SQLite.
 
+A workspace you already have keeps its data in its SQLite file. Named for it, the Postgres store starts empty.
+
 Install it beside Cerebro. Give the same `--with` each time you run `uv tool install` for Cerebro.
 
 ```text
@@ -126,15 +128,21 @@ A package can give its store a short name, as `cerebro-store-postgres` gives `po
 shared = "shared_store:SharedStore"
 ```
 
-On the class, say which store contract it keeps, `cerebro.store.CONTRACT`, and which Cerebro releases it runs on, from the first up to the one it doesn't run on:
+Say which Cerebro releases it runs on in the package's requirement on `cerebro-core`, from the first up to the one it doesn't run on:
+
+```toml
+[project]
+dependencies = ["cerebro-core>=0.1.11,<0.2"]
+```
+
+On the class, say which store contract it keeps, `cerebro.store.CONTRACT`:
 
 ```python
 class SharedStore(SQLiteStore):
     contract = 1
-    releases = ("0.1.11", "0.2")
 ```
 
-Then `settings.yaml` names it as `class: shared`. Cerebro checks both as it loads the class, and refuses a store made for another Cerebro with what to install. A name no installed package gives is refused with the package to install, `cerebro-store-<name>`.
+Then `settings.yaml` names it as `class: shared`. Cerebro checks both as it loads the class, and refuses a store made for another Cerebro with what to install. A name no installed package gives is refused with the names that are installed, so you can check its spelling.
 
 ## What a store must do
 
@@ -155,21 +163,24 @@ A few rules hold for every store:
 - **`exclusive()` holds off every other writer,** in this process and in every other process that uses the store. A block that raises leaves nothing written, and blocks nest.
 - **`changed_since` lists every write,** with kinds `article`, `record`, `log` and `state`.
 
-These helpers in `cerebro.store` do the parts every store shares:
+Import what your store needs from `cerebro.store`. What it lists in `__all__` is the store contract, which `CONTRACT` numbers. These helpers there do the parts every store shares:
 
 | Helper | Use it to |
 |---|---|
 | `check_id(id)` | Refuse an article id that could name a path outside its folder, in `create` |
 | `check_value(where, name, value)` | Refuse a field or state value that isn't JSON data |
 | `compares(value, op, want)` | Match a query's predicate, or a log filter with `=` |
+| `comparable(value)` | Turn a value into what a query compares: a number, lower-case text, or None |
 | `order_key(value)` | Sort by a field: numbers before text, and no value last |
 | `utc(at, article, field)` | Turn a time into UTC text that sorts as it should |
 | `made_unique(record, unique, others)` | Free the values `keep(unique=...)` names, inside the write that keeps the record |
 | `footnoted(quoted)` | Make the lines `write_compilation` gives for changed quotes |
+| `login(root)` | Read the workspace's id and the login its secrets store keeps for its store as `store`, such as a connection string |
+| `error_line(error, login)` | Say an error on one line, with each part of the login masked |
 
 ## Defaults you can override
 
-These six work as they are. Override one when your store can do better.
+These seven work as they are. Override one when your store can do better.
 
 | Method | Default | Override it to |
 |---|---|---|
@@ -178,6 +189,7 @@ These six work as they are. Override one when your store can do better.
 | `writer()` | This store | Give a second connection for the thread that logs requests after their answers |
 | `search_index()` | An index in memory, built again at each start | Give a `DurableIndex` your store keeps |
 | `facts_settings()` | Factoid keeps its own files under `.cerebro/factoid/` | Give Factoid's `store` and `search` settings, to keep its data beside yours |
+| `drop_backup(label)` | No step | Remove the copy `backup(label)` made, which an upgrade that changed nothing leaves, when you keep it outside the upgrade's backup folder |
 | `migrate_layout(dry_run)` | No step | Bring your own tables up to date, unless `dry_run`, with a line for each step. Cerebro runs on no store that gives one, and says to run `cerebro upgrade` |
 
 ## Backup and restore
