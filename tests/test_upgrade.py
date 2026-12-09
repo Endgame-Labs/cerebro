@@ -93,6 +93,9 @@ def test_the_upgrade_command_upgrades_undoes_with_no_next_step_on_a_store_it_run
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
+    upgrade.upgrade(root)  # one that replaces no file
+    undone = CliRunner().invoke(main, ["upgrade", "--undo", "--workspace", str(root)], prog_name="cerebro")
+    assert undone.output == f"undone    the upgrade to {cerebro.__version__}: the store and the facts are as they were\n"
     history = json.loads((scaffold.TEMPLATES / "history.json").read_text())  # its guide as the first release had it
     first = history["releases"][min(history["releases"], key=release)]["base"]["AGENTS.md"]
     (root / "AGENTS.md").write_text(history["texts"][first])
@@ -388,15 +391,16 @@ def test_nothing_opens_the_workspace_while_undo_runs_and_undo_still_ends_exact(t
     upgrade.upgrade(root)
     real, said = upgrade._factoid_back, []
 
-    def opened_meanwhile(*args: object) -> None:  # a command, and an MCP client's session, as Factoid's files go back
-        for command in (["status"], ["mcp"]):
+    def opened_meanwhile(*args: object) -> None:  # each command that opens or writes it, as Factoid's files go back
+        for command in (["status"], ["mcp"], ["agents", "new", "things/curator"], ["sources", "new", "papers"],
+                        ["prompts", "eject", "rules"], ["trust"], ["init"]):
             said.append(CliRunner().invoke(main, [*command, "--workspace", str(root)], prog_name="cerebro"))
         real(*args)  # type: ignore[arg-type]
 
     monkeypatch.setattr(upgrade, "_factoid_back", opened_meanwhile)
     upgrade.undo(root)
     assert [(r.exit_code, r.output) for r in said] == [
-        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 2
+        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 7
     assert _held(root) == before
 
 
@@ -590,12 +594,13 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
     assert [line for line in upgrade.upgrade(root) if line.startswith("merge")] == [merge]
 
 
-def test_an_upgrade_or_its_dry_run_of_a_store_that_cannot_back_itself_up_refuses_alike_and_leaves_nothing(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("lacks", ["backup", "restore"])
+def test_an_upgrade_or_its_dry_run_of_a_store_without_backup_or_restore_refuses_alike_and_leaves_nothing(
+        lacks: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
-    monkeypatch.setattr(SQLiteStore, "backup", store_module.Store.backup)
+    monkeypatch.setattr(SQLiteStore, lacks, getattr(store_module.Store, lacks))
     for dry_run in (True, False):
         with pytest.raises(NotImplementedError, match="cannot back itself up, so cerebro upgrade changed nothing"):
             upgrade.upgrade(root, dry_run=dry_run)

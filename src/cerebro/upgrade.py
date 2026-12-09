@@ -370,9 +370,9 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
                         if waiting else [])
             return None
         folder = folder or root / BACKUPS / f"{plan.since}-{now():%Y%m%d-%H%M%S}"
+        if type(store).backup is Store.backup or type(store).restore is Store.restore:  # undo needs both
+            Store.backup(store, folder.name)  # refuses, with the line that says so
         if dry_run:
-            if type(store).backup is Store.backup:  # refused with the line the upgrade itself gives
-                store.backup(folder.name)
             said.extend([f"backup    {folder.relative_to(root)}/", *_detail(plan, _notices(root, plan)),
                          "dry run   nothing was changed: run cerebro upgrade to make these changes"])
             return None
@@ -525,8 +525,8 @@ def _cleared(root: Path, folder: Path, manifest: dict[str, Any], store: Store) -
     shutil.rmtree(folder)
     since = f" from {manifest['from']}" if release(manifest["from"]) is not None else ""
     files = len(manifest["files"])
-    said = [(f"undone    the upgrade{since} to {manifest['to']}: the store, the facts and {files} "
-             f"file{'s' * (files != 1)} are as they were")]
+    back = f"the store, the facts and {files} file{'s' * (files != 1)}" if files else "the store and the facts"
+    said = [f"undone    the upgrade{since} to {manifest['to']}: {back} are as they were"]
     if not behind_line(store, _ours()):
         return said
     if not since:
