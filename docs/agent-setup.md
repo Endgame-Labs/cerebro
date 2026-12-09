@@ -169,6 +169,8 @@ command = "<full path to cerebro>"
 args = ["mcp", "--workspace", "<folder>"]
 ```
 
+If the printed lines carry `-e` settings and an `env` entry, such as `CEREBRO_SECRETS_STORE=file`, keep them. In Codex's table they go on one line, as `env = { CEREBRO_SECRETS_STORE = "file" }`.
+
 **Check:** `cerebro tools find --json '{"name": "Atlas"}' --workspace <folder>` prints the article id under `matches`. That is what their agent gets. A `pending` entry means the article is not written yet. Once step 7 has run, they restart the client and ask it about their subject, such as "Where does the Atlas launch stand?"
 
 ## 9. Keep it current
