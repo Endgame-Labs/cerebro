@@ -117,10 +117,11 @@ def test_a_store_that_is_not_installed_or_was_made_for_no_contract_is_refused_wi
 
     from cerebro.store import StoreSettingsError, open_store
 
-    installed(tmp_path, "bare", "httpx", {"bare": "UnmarkedShelfStore"})
+    installed(tmp_path, "bare", "httpx", {"bare": "UnmarkedShelfStore", "unranged": "ShelfStore"})
+    installed(tmp_path, "uncontracted", "cerebro-core<99,>=0.0.1", {"uncontracted": "UnmarkedShelfStore"})
     monkeypatch.syspath_prepend(str(tmp_path))
     lines = []
-    for name in ("bare", "shlef"):
+    for name in ("bare", "unranged", "uncontracted", "shlef"):
         with pytest.raises(StoreSettingsError) as refused:
             open_store(tmp_path, {"store": {"class": name}})
         lines.append(str(refused.value))

@@ -17,7 +17,7 @@ from typing import ClassVar
 
 import pytest
 
-from cerebro import Cerebro
+from cerebro import Cerebro, __version__
 from cerebro.article import Compilation, Identity, Property
 from cerebro.caller import Caller
 from cerebro.connector import Record
@@ -273,6 +273,8 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
     installed(tmp_path, "shelf", "cerebro-core<99,>=0.0.1", {"shelf": "ShelfStore", "older": "OlderShelfStore"})
     installed(tmp_path, "later", "cerebro-core>=98,<99", {"later": "ShelfStore"})
     installed(tmp_path, "bare", "httpx", {"bare": "UnmarkedShelfStore"})
+    installed(tmp_path, "uncontracted", "cerebro-core<99,>=0.0.1", {"uncontracted": "UnmarkedShelfStore"})
+    installed(tmp_path, "unranged", "cerebro-core", {"unranged": "ShelfStore"})
     spellings = ("cerebro_core>=0.0.1,<99", "Cerebro-Core~=0.1", "cerebro.core>0.0.1",
                  "cerebro-core[postgres] (>=0.0.1) ; python_version >= '3'", "cerebro-core==0.1.*")
     for n, spelt in enumerate(spellings):
@@ -286,19 +288,39 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
             ("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1", "shelf"),
             ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later"),
             (f"{__name__}:OlderShelfStore", f"made for store contract {CONTRACT - 1}", "version of it"),
-            (named, f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later"),
-            ("bare", "bare 0.1.0, made for no store contract and no cerebro-core version", "bare")):
+            (named, f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later")):
         if name == named:
             (tmp_path / "later-0.1.0.dist-info" / "top_level.txt").write_text(f"{__name__}\n")
         with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is {made}, and this is "
                                                      f"Cerebro .* install a {then} made for it$"):
             open_store(tmp_path, {"store": {"class": name}})
+    for name, unstated in (("bare", "store contract or cerebro-core version"), ("uncontracted", "store contract"),
+                           ("unranged", "cerebro-core version")):
+        with pytest.raises(StoreSettingsError) as refused:
+            open_store(tmp_path, {"store": {"class": name}})
+        assert str(refused.value) == (f"settings.yaml store.class {name} is {name} 0.1.0, which states no {unstated}: "
+                                      f"install a {name} made for Cerebro {__version__}")
     with pytest.raises(StoreSettingsError, match="^settings.yaml store.class shlef is not a store installed beside "
                                                  "Cerebro: check its spelling, or install the package that gives it "
                                                  r"beside Cerebro, as uv tool install cerebro-core --with <package>\. "
                                                  "Stores installed: bare, later, older, .*shelf, spelt0, spelt1, "
-                                                 "spelt2, spelt3, spelt4$"):
+                                                 "spelt2, spelt3, spelt4, uncontracted, unranged$"):
         open_store(tmp_path, {"store": {"class": "shlef"}})
+
+
+def test_a_store_that_names_no_login_keeps_it_under_its_name_in_settings(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.secrets import open_secrets
+    from cerebro.store import login
+
+    installed(tmp_path, "shelf", "cerebro-core<99,>=0.0.1", {"shelf": "ShelfStore"})
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
+    (tmp_path / "settings.yaml").write_text("id: wiki-1\nstore:\n  class: shelf\n")
+    with pytest.raises(StoreError, match="^the shelf connection string isn't set: run cerebro secrets set shelf "):
+        login(tmp_path)
+    open_secrets("wiki-1", root=tmp_path).set("shelf", "shelf://wiki")
+    assert login(tmp_path) == ("wiki-1", "shelf://wiki")
 
 
 @pytest.mark.parametrize(("block", "says"), [

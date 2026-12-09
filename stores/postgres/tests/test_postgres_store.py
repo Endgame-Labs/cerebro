@@ -75,7 +75,8 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
     settings = workspace(tmp_path / "wiki", monkeypatch, None)
     with pytest.raises(StoreError) as refused:
         open_store(tmp_path / "wiki", settings)
-    assert str(refused.value) == ("no login is kept for the store: run cerebro secrets set postgres --workspace "
+    assert str(refused.value) == ("the PostgreSQL connection string isn't set: run cerebro secrets set postgres "
+                                  "--workspace "
                                   f"{(tmp_path / 'wiki').resolve()}")
     (tmp_path / "wiki" / "settings.yaml").write_text("store:\n  class: postgres\n")
     with pytest.raises(StoreError) as refused:
@@ -99,10 +100,11 @@ def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the
 
     monkeypatch.setattr(store, "dsn", make_conninfo(store.dsn, password="hunter2-k3y"))
     monkeypatch.setattr(store, "conn", SimpleNamespace(execute=refuse, broken=False))
-    with pytest.raises(StoreError, match="has no vector extension, which Factoid's search needs") as refused:
+    with pytest.raises(StoreError, match="^the PostgreSQL database has no vector extension, which search needs") \
+            as refused:
         store.facts_settings()
     assert "hunter2" not in str(refused.value) and "[secret]" in str(refused.value)
-    assert str(refused.value).endswith(": have a superuser run create extension vector schema public in it")
+    assert str(refused.value).endswith(": connect as a superuser and run create extension vector schema public")
 
 
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
@@ -187,14 +189,14 @@ def test_each_way_into_the_store_says_a_dropped_connection_in_its_line_and_the_n
             "snapshot": lambda: store.article("things/a"), "facts_settings": store.facts_settings,
             "backup": lambda: store.backup("0.1.11-20261209-100000")}[way]
     dropped(dsn)
-    with pytest.raises(StoreError, match="^the connection to the store's database was lost"):
+    with pytest.raises(StoreError, match="^lost the connection to the PostgreSQL database"):
         call()
     call()
 
 
 def test_a_write_a_dropped_connection_cut_off_is_never_carried_on_over_a_new_connection(
         store: PostgresStore, dsn: str) -> None:
-    with pytest.raises(StoreError, match="^the connection to the store's database was lost"), store.exclusive():
+    with pytest.raises(StoreError, match="^lost the connection to the PostgreSQL database"), store.exclusive():
         store.set_state("a", 1)
         dropped(dsn)
         with pytest.raises(StoreError):
@@ -226,7 +228,7 @@ def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afres
         before = held()
         dropped(dsn, "factoid")
         with pytest.raises(CerebroError, match=r"^a facts call failed \(terminating connection due to administrator "
-                                                 r"command\): the next call opens the facts store afresh$"):
+                                                 r"command\): try again, or see https://.*#troubleshooting$"):
             facts.counts()  # the failed call, never tried again
         facts.counts(), facts.app.index.bm25("facts", "alder", 1)
         monkeypatch.setattr(facts.app.store, "query", broken)
@@ -274,6 +276,7 @@ def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_c
         _, err = server.communicate(timeout=30)
     assert [reply["result"].get("isError", False) for reply in replies] == [False, True, False]
     assert replies[1]["result"]["content"][0]["text"] == (
-        "Error executing tool query: the connection to the store's database was lost (terminating connection due to "
-        "administrator command): what was under way did not finish, and the next try connects again")
+        "Error executing tool query: lost the connection to the PostgreSQL database (terminating connection due to "
+        "administrator command): try again, or see "
+        "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting")
     assert "Traceback" not in err, err

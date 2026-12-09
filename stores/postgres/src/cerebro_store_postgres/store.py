@@ -34,6 +34,7 @@ from cerebro.store import (
     Store,
     StoreBusy,
     StoreError,
+    StoreLost,
     Where,
     busy_line,
     comparable,
@@ -95,12 +96,12 @@ class PostgresStore(Store):
 
     @classmethod
     def from_settings(cls, root: Path) -> PostgresStore:
-        workspace, dsn = login(root, cls.login_name)
+        workspace, dsn = login(root)
         return cls(dsn, workspace)
 
     @classmethod
     def exists(cls, root: Path) -> bool:
-        with connected(login(root, cls.login_name)[1]) as db:
+        with connected(login(root)[1]) as db:
             return db.execute("select to_regclass('cerebro.meta') is not null").fetchone()[0]
 
     def _stamp(self) -> None:
@@ -150,9 +151,9 @@ class PostgresStore(Store):
             with self._connection() as db:
                 db.execute("create extension if not exists vector schema public")
         except psycopg.Error as error:
-            raise StoreError(f"the store's database has no vector extension, which Factoid's search needs "
-                             f"({error_line(error, self.dsn)}): have a superuser run create extension vector schema "
-                             "public in it") from None
+            raise StoreError(f"the {self.title} database has no vector extension, which search needs "
+                             f"({error_line(error, self.dsn)}): connect as a superuser and run create extension vector "
+                             "schema public") from None
         return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
 
     # -- transactions: a write under the advisory lock, and a read of one snapshot
@@ -232,8 +233,8 @@ class PostgresStore(Store):
             except psycopg.OperationalError as error:
                 if not self.conn.broken:
                     raise
-                raise StoreError(f"the connection to the store's database was lost ({error_line(error, self.dsn)}): "
-                                 "what was under way did not finish, and the next try connects again") from None
+                raise StoreLost(f"lost the connection to the {self.title} database ({error_line(error, self.dsn)})",
+                                self.docs_url) from None
 
     # -- articles
     @staticmethod

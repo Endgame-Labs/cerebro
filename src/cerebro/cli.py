@@ -45,7 +45,7 @@ from .budget import stop as stop_calls
 from .caller import KIND_WORDS, Caller
 from .compile import Compiled, could_not_show, fixed, keep_grounding, left_alone, out_of_working_set, targets
 from .connector import one_line
-from .errors import CerebroError
+from .errors import CerebroError, Dropped
 from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
 from .models import INCLUDED, PROVIDERS, ModelSpec
 from .reach import reads_line
@@ -4317,7 +4317,8 @@ def _failed_pass(workspace: Cerebro, error: BaseException) -> str:
     """The line a pass that raised is logged with, masked of every value the workspace's secrets store holds and of
     any token's shape. Cerebro's own error is its line alone, which says what to do."""
     named = "" if isinstance(error, CerebroError) else f"{type(error).__name__}: "
-    return f"failed    the pass: {named}{workspace.mask_every()(str(error))}"
+    said = error.retry("the next pass tries again") if isinstance(error, Dropped) else str(error)
+    return f"failed    the pass: {named}{workspace.mask_every()(said)}"
 
 
 def _settings_first(root: Path | None) -> dict[str, Any] | None:

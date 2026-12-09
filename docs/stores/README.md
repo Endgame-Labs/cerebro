@@ -91,7 +91,7 @@ class CustomStore(SQLiteStore):
 
 Then `settings.yaml` can set `class: custom`. Cerebro checks the contract and the releases as it loads the class, and refuses a store built for another Cerebro with what to install. For a name no installed package gives, it lists the names that are installed, so you can check the spelling.
 
-A person can then start a workspace on it with `cerebro init <folder> --store custom`. Set `title` on the class, such as `title = "PostgreSQL"`, for the name init shows. If your store needs a login, set `login_name` on the class, such as `login_name = "custom"`, and read the login with `login(root, cls.login_name)`. Init then asks for it, or says to set it with `cerebro secrets set custom`, and Cerebro masks each password in it. Set `docs_url` to the web address of a page that says how to make your store ready, and init links to it. Without them, both are the store's name in `settings.yaml`.
+A person can then start a workspace on it with `cerebro init <folder> --store custom`. Set `title` on the class, such as `title = "PostgreSQL"`, for the name init shows. If your store needs a login, set `login_name` on the class, such as `login_name = "custom"`, and read the login with `login(root)`. Init then asks for it, or says to set it with `cerebro secrets set custom`, and Cerebro masks each password in it. Set `docs_url` to the web address of a page that says how to make your store ready, and init links to it. Without them, both are the store's name in `settings.yaml`. Give that page a `## Troubleshooting` heading, since a line that says to try again links to it.
 
 ## What a store must do
 
@@ -118,7 +118,7 @@ Every store must also follow these rules:
 - **Record every write for `changed_since`,** with the kind `article`, `record`, `log` or `state`.
 - **Sort `_query` results by `order_key`:** a list by its least item, numbers before text, and an article with no value last.
 
-Import only from `cerebro.store`. Its `__all__` is the store contract, numbered by `CONTRACT`. It holds `Store`, `SQLiteStore` to build on, the data your store keeps (`Article`, `Compilation`, `Identity`, `Property`, `Record`, `LogRow`, `Where`), `DurableIndex` and `Hit` for a search index of your own, and the errors Cerebro reads (`StoreError`, `SchemaError`, `StoreBusy`, `StoreUnwritable`). It also holds these helpers:
+Import only from `cerebro.store`. Its `__all__` is the store contract, numbered by `CONTRACT`. It holds `Store`, `SQLiteStore` to build on, the data your store keeps (`Article`, `Compilation`, `Identity`, `Property`, `Record`, `LogRow`, `Where`), `DurableIndex` and `Hit` for a search index of your own, and the errors Cerebro reads (`StoreError`, `SchemaError`, `StoreBusy`, `StoreLost`, `StoreUnwritable`). Raise `StoreLost` when your connection drops under a call, as `StoreLost("lost the connection to the database (reason)", self.docs_url)`, and Cerebro adds how to try again. It also holds these helpers:
 
 | Helper | Use it to |
 |---|---|
@@ -128,7 +128,7 @@ Import only from `cerebro.store`. Its `__all__` is the store contract, numbered 
 | `stands(field)` | Check whether a field's value stands. A protected field's never does, so don't index it for `_query` |
 | `utc_text(at)` | Turn a record's time into UTC text, to order `unread` |
 | `identity_from`, `compilation_from`, `property_from`, `record_from` | Read back a value you stored as JSON from `asdict` |
-| `login(root, name)` | Return the workspace's id and the login its secrets hold under `name`, your store's `login_name`, such as a connection string |
+| `login(root)` | Return the workspace's id and the login its secrets hold under your store's `login_name`, else its name in `settings.yaml`, such as a connection string |
 | `error_line(error, login)` | Return an error's message on one line, with each part of the login masked |
 | `busy_line(path)` | Return the line to raise `StoreBusy` with |
 | `OPEN_WAIT` | Bound how long an open that must write waits for another writer. It's `brief_wait`'s default |

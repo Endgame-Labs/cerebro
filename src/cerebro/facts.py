@@ -58,7 +58,7 @@ import httpx
 from .bridge import EMBEDDING, REFUSED, Refused
 from .clock import stamp, system_clock
 from .connector import Record
-from .errors import CerebroError
+from .errors import CerebroError, Dropped
 from .models import DEFAULTS, PROVIDERS, ModelSpec, advice_for
 from .private import make_folder, owner_only
 from .search import Hit
@@ -1135,8 +1135,7 @@ class FactoidExtraction(Extraction):
         except Exception as error:
             self._failed = True
             self.store.cursor()  # a store whose database dropped its connection raises its own line here
-            raise CerebroError(f"a facts call failed ({' '.join(str(error).split())}): the next call opens the facts "
-                               "store afresh") from error
+            raise Dropped(f"a facts call failed ({' '.join(str(error).split())})", self.store.docs_url) from error
 
     def _checked(self, post: Callable[..., Any]) -> Callable[..., Any]:
         """Factoid's client's `_post`, through which every model call goes, made to run the hooks of a call asked

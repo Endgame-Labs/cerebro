@@ -20,7 +20,7 @@ from cerebro import Cerebro, cli, runner
 from cerebro.cli import main
 from cerebro.fakes import MemoryStore
 from cerebro.mcp import STOP_WAIT, http_server
-from cerebro.store import StoreError
+from cerebro.store import StoreError, StoreLost
 
 
 def workspace_folder(tmp_path: Path) -> Path:
@@ -155,6 +155,8 @@ def test_a_failed_pass_is_logged_on_standard_output_with_every_other_line(
     def failing(**kwargs: Any) -> None:
         kwargs["on_error"](RuntimeError("the store went away"))
         kwargs["on_error"](StoreError("the store went away: the next try connects again"))
+        kwargs["on_error"](StoreLost("lost the connection to the database (gone)", "https://example.com/store"))
+        kwargs["on_error"](StoreLost("lost the connection to the database (gone)", ""))
 
     monkeypatch.setattr(cli, "run_forever", failing)
     monkeypatch.setattr("cerebro.mcp.serve", lambda *a, **k: None)
@@ -163,6 +165,10 @@ def test_a_failed_pass_is_logged_on_standard_output_with_every_other_line(
     assert result.exit_code == 0, result.output
     assert "failed    the pass: RuntimeError: the store went away" in result.stdout.splitlines()
     assert "failed    the pass: the store went away: the next try connects again" in result.stdout.splitlines()
+    assert set(result.stdout.splitlines()) >= {
+        ("failed    the pass: lost the connection to the database (gone): the next pass tries again, or see "
+         "https://example.com/store#troubleshooting"),
+        "failed    the pass: lost the connection to the database (gone): the next pass tries again"}
     assert result.stderr == ""
 
 

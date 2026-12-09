@@ -1028,6 +1028,36 @@ def test_a_busy_stores_line_and_the_search_behind_note_say_no_section_brain_or_p
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
+def test_a_lost_connection_a_failed_facts_call_and_a_missing_vector_extension_say_no_section_brain_or_page() -> None:
+    import threading
+    from types import SimpleNamespace
+
+    psycopg = pytest.importorskip("psycopg")
+    from cerebro_store_postgres.store import PostgresStore
+
+    from cerebro.cli import _failed_pass
+    from cerebro.errors import Dropped
+
+    def failing(*args: Any) -> None:
+        raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    store, lines = object.__new__(PostgresStore), []
+    store.dsn, store._lock, store._depth = "postgresql://u:pw-0123456@db.example/wiki", threading.RLock(), 1
+    store.conn = SimpleNamespace(execute=failing, broken=False)
+    with pytest.raises(Exception) as refused:
+        store.facts_settings()
+    lines.append(str(refused.value))
+    store.conn.broken = True
+    for docs in (PostgresStore.docs_url, ""):  # a store with no page of its own, as SQLite
+        store.docs_url = docs
+        with pytest.raises(Dropped) as lost:
+            store.state("n")
+        for error in (lost.value, Dropped("a facts call failed (a timeout)", docs)):
+            lines += [str(error), _failed_pass(SimpleNamespace(mask_every=lambda: str), error)]
+    assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
 def test_a_cut_reply_and_a_search_its_limit_cut_say_no_section_brain_or_page(tmp_path: Path) -> None:
     """The lines that say how to ask for the rest: a cut read, a read's facts since written past the most it gives, a
     cut search across everything, and an evidence line whose limit kept the best of a search."""
@@ -1548,7 +1578,7 @@ def test_the_lines_init_says_of_a_store_and_its_login_say_no_section_brain_or_pa
     (secrets_dir().parent / "trusted.json").write_text(json.dumps([{k: v for k, v in entry.items() if k != "settings"}
                                                                    for entry in records()]))  # as an older Cerebro kept it
     lines.append(CliRunner().invoke(main, ["secrets", "set", "fireworks", "--workspace", str(root)], input="k\n").output)
-    assert "no login is kept" in lines[-2] and "trusted by an older Cerebro" in lines[-1], lines[-2:]
+    assert "connection string isn't set" in lines[-2] and "trusted by an older Cerebro" in lines[-1], lines[-2:]
     assert any("database you make first" in line for line in lines) and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 

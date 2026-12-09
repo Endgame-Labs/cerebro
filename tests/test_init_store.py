@@ -37,13 +37,13 @@ class ShelfStore(MemoryStore):
 
     @classmethod
     def from_settings(cls, root: Path) -> ShelfStore:
-        if login(root, cls.login_name)[1] != LOGIN:
+        if login(root)[1] != LOGIN:
             raise StoreError("the shelf does not open with that login")
         return cls.held.setdefault(root.resolve(), cls())
 
     @classmethod
     def exists(cls, root: Path) -> bool:
-        if login(root, cls.login_name)[1] != LOGIN:  # as a server that refuses the login is asked
+        if login(root)[1] != LOGIN:  # as a server that refuses the login is asked
             raise StoreError("the shelf does not open with that login")
         return root.resolve() in cls.held
 
@@ -223,7 +223,7 @@ def test_a_store_that_does_not_open_says_its_own_line_runs_none_of_its_code_and_
     assert run("status", "--workspace", str(root)).exit_code == 0
     assert open_secrets(settings_id(root), root=root).delete("shelf-login")  # the login gone from a store that opened
     unset = run("status", "--workspace", str(root))
-    assert unset.exit_code == 1 and "no login is kept for the store: run cerebro secrets set shelf-login" in \
+    assert unset.exit_code == 1 and "the Shelf DB connection string isn't set: run cerebro secrets set shelf-login" in \
         unset.output, unset.output
 
 

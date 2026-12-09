@@ -69,7 +69,7 @@ from packaging.utils import canonicalize_name
 from .article import Article, Citation, Compilation, Identity, Property, joined, stands
 from .caller import Caller
 from .connector import Record
-from .errors import CerebroError
+from .errors import CerebroError, Dropped
 from .private import make_file, make_folder
 from .search import DurableIndex, Hit, Index
 from .window import utc_text
@@ -77,7 +77,8 @@ from .window import utc_text
 # What a store may use, the store contract that `CONTRACT` numbers: the data it keeps, its errors, and its helpers.
 __all__ = [
     "CONTRACT", "OPEN_WAIT", "Article", "Compilation", "DurableIndex", "Hit", "Identity", "LogRow", "Property",
-    "Record", "SQLiteStore", "SchemaError", "Store", "StoreBusy", "StoreError", "StoreUnwritable", "Where", "busy_line",
+    "Record", "SQLiteStore", "SchemaError", "Store", "StoreBusy", "StoreError", "StoreLost", "StoreUnwritable", "Where",
+    "busy_line",
     "comparable", "compares", "compilation_from", "error_line", "identity_from", "login", "order_key", "property_from",
     "record_from", "stands", "utc_text",
 ]
@@ -110,6 +111,11 @@ class SchemaError(StoreError):
 class StoreBusy(StoreError):
     """Another process holds the store's write lock, as a pass or `serve` does while it writes: the store is sound,
     and a try a moment later goes through."""
+
+
+class StoreLost(StoreError, Dropped):
+    """The store's connection dropped under a call: nothing the call was writing is kept, and the same call tried again
+    connects anew. Raise it with what was lost, such as the connection to the database, and the store's `docs_url`."""
 
 
 class StoreUnwritable(StoreError):
@@ -317,7 +323,9 @@ class Store:
     contract: int | None = None
     title = ""  # the name a person reads for the store, such as PostgreSQL: its name in settings.yaml when it gives none
     login_name = ""  # the secret `login` reads its login under: its name in settings.yaml when it gives none
-    docs_url = ""  # the web address of the page that says how to make the store ready, which init's walk links to
+    # the web address of the page that says how to make the store ready, which init's walk links to: a line that says
+    # to try again links to its part headed Troubleshooting
+    docs_url = ""
 
     def __init_subclass__(cls, **options: Any) -> None:
         """Refuse a store that defines one of `CHECKED` itself, which would keep what Cerebro never masked."""
@@ -727,9 +735,9 @@ def behind_line(store: Store, ours: str) -> str:
 
 
 # -- A store's login, which its workspace's secrets store keeps
-def login(root: Path, name: str) -> tuple[str, str]:
+def login(root: Path) -> tuple[str, str]:
     """The id `settings.yaml` gives the workspace at `root`, which opens its secrets store, and the login that store
-    keeps for the workspace's store under `name`, the store's own name, as `settings.yaml` names it."""
+    keeps for the workspace's store under the secret `store_names` gives."""
     from .secrets import SecretNotFound, open_secrets
     from .trust import settings_id
 
@@ -737,12 +745,13 @@ def login(root: Path, name: str) -> tuple[str, str]:
     if not workspace:
         raise StoreError("settings.yaml has no id, and the store finds its login by it: add a line such as id: "
                          "team-wiki")
+    title, name, _ = store_names(root)
     try:
         return workspace, open_secrets(workspace, root=root).get(name)
     except SecretNotFound as missing:
         from .shown import shell_path
 
-        raise StoreError(f"no login is kept for the store: run cerebro secrets set {name} --workspace "
+        raise StoreError(f"the {title} connection string isn't set: run cerebro secrets set {name} --workspace "
                          f"{shell_path(Path(root).resolve())}") from missing
 
 
@@ -842,12 +851,16 @@ def _supported(found: type[Store], name: str, package: Distribution | None) -> N
         except InvalidRequirement:
             needs = []
         spec = next((need.specifier for need in needs if canonicalize_name(need.name) == "cerebro-core"), None)
+    unstated = [what for what, said in (("store contract", found.contract is not None), ("cerebro-core version", spec))
+                if not said]
+    if package is not None and unstated:
+        raise StoreSettingsError(f"settings.yaml store.class {name} is {package.name} {package.version}, which states "
+                                 f"no {' or '.join(unstated)}: install a {package.name} made for Cerebro {__version__}")
     if found.contract != CONTRACT or (package is not None and (
             not spec or (release(__version__) and not spec.contains(__version__)))):
         made = f"made for {'no store contract' if found.contract is None else f'store contract {found.contract}'}"
         if package is not None:
-            core = f"cerebro-core{spec}" if spec else "no cerebro-core version"
-            made = f"{package.name} {package.version}, {made} and {core}"
+            made = f"{package.name} {package.version}, {made} and cerebro-core{spec}"
         raise StoreSettingsError(f"settings.yaml store.class {name} is {made}, and this is Cerebro {__version__} with "
                                  f"store contract {CONTRACT}: install a "
                                  f"{package.name if package is not None else 'version of it'} made for it")
