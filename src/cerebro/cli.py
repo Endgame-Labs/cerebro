@@ -1225,6 +1225,12 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
 
         with open_workspace(done.root) as workspace:
             first_run.begin(workspace, days)
+    waits, refused = _store_waits(done.root), None
+    try:  # the store's own line first, where it is seen; once it refuses, no next line assumes it opens
+        piped = waits is not None and _piped_login(done.root, *waits[:2])
+    except click.ClickException as error:
+        refused, piped = _refusal(error, done.root), False
+        refused.show()
     _init_summary(done, timezone)
     if line := _public_mail(email, org, domains):
         _echo(f"check     {line}")
@@ -1236,13 +1242,16 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         for line in unready([ModelSpec(provider, "")]):
             _echo(f"plan      {line}")
     entry = done.mcp
-    command = " ".join(shell_path(word) for word in [entry["command"], *entry["args"]])
+    env = [word for name, value in entry["env"].items() for word in ("-e", f"{name}={value}")]
+    command = " ".join(shell_path(word) for word in [*env, "--", entry["command"], *entry["args"]])
     _echo("mcp       add the workspace to an MCP client. For Claude Code:")
-    _echo(f"            claude mcp add --scope user {entry['name']} -- {command}", cap=None)
+    _echo(f"            claude mcp add --scope user {entry['name']} {command}", cap=None)
     _echo("          or, in a client's JSON config, such as Claude Desktop's or Cursor's:")
-    snippet = {"mcpServers": {entry["name"]: {"command": entry["command"], "args": entry["args"]}}}
+    snippet = {"mcpServers": {entry["name"]: {key: entry[key] for key in ("command", "args", "env") if entry[key]}}}
     for line in json.dumps(snippet, indent=2).splitlines():
         _echo(f"            {line}", cap=None)
+    if refused is not None:
+        raise click.exceptions.Exit(refused.exit_code)
     where = "" if done.root == Path.cwd().resolve() else f" --workspace {shell_path(done.root)}"
     if template is None:
         _echo(f"next      write a first context agent: cerebro agents new <collection>/<name>{where}", cap=None)
@@ -1251,7 +1260,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         _echo(f"next      put notes as .md files in local/, then cerebro serve --once{where}", cap=None)
     _echo(f"next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name>"
                f"{where}", cap=None)
-    if (waits := _store_waits(done.root)) is not None and not _piped_login(done.root, *waits[:2]):
+    if waits is not None and not piped:
         click.get_current_context().meta[ACCENT] = True  # its command in the accent, as the upgrade notice's
         _echo(STORE_LOGIN.format(*waits), cap=None)
 

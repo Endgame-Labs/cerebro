@@ -738,6 +738,7 @@ class Walk:
     checks: list[str] = field(default_factory=list)
     next: str = ""
     left: bool = field(default=False, init=False)  # Escape on the first step left the walk
+    kept_open: list[Any] | None = field(default=None, init=False)  # while the walk runs, its one workspace once opened
 
     def all(self) -> tuple[list[str], str]:
         """Every step in turn, those that draw on one screen apart, then what still waits and what to run next. Done
@@ -747,26 +748,53 @@ class Walk:
 
         for step in [] if self.new else [self.you, self.domains]:
             step()
-        steps = (*([self.store] if self.store else []), self.models, self.keys, self.sources, self.clients)
+        login = (lambda: self._close() or self.store()) if self.store else None  # what opens next takes its login
+        steps = (*([login] if login else []), self.models, self.keys, self.sources, self.clients)
         at, way = 0, 1
         starts = [(0, 0)] * len(steps)
-        with self._apart():
-            while 0 <= at < len(steps):
-                held = getattr(self.screen, "held", None) or []
-                starts[at] = (len(held), len(self.checks))
-                try:
-                    gone = steps[at]()
-                except KeyboardInterrupt:  # Ctrl-C at a menu leaves the walk, its screen's choice unwritten
-                    raise click.exceptions.Exit(130) from None
-                way = way if gone is None else 1 if gone else -1
-                at += way
-                if 0 <= at and way < 0:
-                    del held[starts[at][0]:], self.checks[starts[at][1]:]
-        if at < 0:
-            self.left = True
+        self.kept_open = []
+        try:
+            with self._apart():
+                while 0 <= at < len(steps):
+                    held = getattr(self.screen, "held", None) or []
+                    starts[at] = (len(held), len(self.checks))
+                    try:
+                        gone = steps[at]()
+                    except KeyboardInterrupt:  # Ctrl-C at a menu leaves the walk, its screen's choice unwritten
+                        raise click.exceptions.Exit(130) from None
+                    way = way if gone is None else 1 if gone else -1
+                    at += way
+                    if 0 <= at and way < 0:
+                        del held[starts[at][0]:], self.checks[starts[at][1]:]
+            if at < 0:
+                self.left = True
+                return self.checks, self.next
+            self.run()
             return self.checks, self.next
-        self.run()
-        return self.checks, self.next
+        finally:
+            self._close()
+            self.kept_open = None
+
+    @contextmanager
+    def _workspace(self) -> Iterator[Any]:
+        """The workspace a step reads. While the walk runs, its one, opened at first use, after the store's own step,
+        so its store connects once; outside it, as `secrets` runs the keys lobby, one opened for this read alone."""
+        if self.kept_open is None:
+            with self.open_workspace(self.root) as workspace:
+                yield workspace
+            return
+        if not self.kept_open:
+            self.kept_open.append(self.open_workspace(self.root))
+        try:
+            yield self.kept_open[0]
+        except Exception as error:  # masked as closing a workspace masks the error that ends it
+            if (safe := self.kept_open[0].safe_error(error)) is not error:
+                raise safe from None
+            raise
+
+    def _close(self) -> None:
+        while self.kept_open:
+            self.kept_open.pop().close()
 
     def _escaped(self, got: object) -> bool:
         """Whether a menu's None is Escape, not input that ended, which asks nothing more and goes on."""
@@ -916,7 +944,7 @@ class Walk:
 
         from .subscription import ProgramMissing, find, unready
 
-        with self.open_workspace(self.root) as workspace:
+        with self._workspace() as workspace:
             kept = workspace.secrets.names() if workspace.secrets is not None else []
         setups = [s for group in SETUPS.values() for s in group]
         programs = [s["compilation"].provider for s in setups if PROVIDERS[s["compilation"].provider].program]
@@ -983,13 +1011,13 @@ class Walk:
         stored = [""]
 
         def read() -> list[key_lobby.KeyRow]:
-            with self.open_workspace(self.root) as workspace:
+            with self._workspace() as workspace:
                 kept = workspace.secrets.names() if workspace.secrets is not None else []
                 stored[0] = key_lobby.stored_where(workspace.secrets, self.system)
             return key_lobby.key_rows(self._specs(), kept, self.environ)
 
         def keep(provider: str, value: str) -> None:
-            with self.open_workspace(self.root) as workspace:
+            with self._workspace() as workspace:
                 if workspace.secrets is None:
                     raise CerebroError("settings.yaml has no id, so no secrets store is open")
                 workspace.secrets.set(provider, value)
@@ -999,7 +1027,7 @@ class Walk:
                 self.prove(row, value)
                 return
             job, spec = row.jobs[0]
-            with self.open_workspace(self.root) as workspace:
+            with self._workspace() as workspace:
                 workspace.prove_key(job, spec, value)
 
         read()
@@ -1016,7 +1044,7 @@ class Walk:
             from .subscription import unready
 
             self.screen.say(NO_KEYS)
-            with self.open_workspace(self.root) as workspace:
+            with self._workspace() as workspace:
                 plans = unready(self._specs().values(), workspace.mask_every())
             for line in plans:
                 self.screen.say(f"plan      {line}")
@@ -1059,13 +1087,14 @@ class Walk:
         False for Escape."""
         if self._asking() and not self.lobby() and self._asking():
             return False
+        self._close()  # the lobby may add a source, and a workspace reads its sources as it opens
         if not self._drawn():
             return True
         from .connect import places
         from .connect_screen import ATTENTION, CONNECTED, NO_LOGIN
         from .output import Mark
 
-        with self.open_workspace(self.root) as workspace:
+        with self._workspace() as workspace:
             rows = places(workspace)
         titles = [p.title or p.name for p in rows if p.state in (CONNECTED, NO_LOGIN)]
         attention = [p for p in rows if p.state == ATTENTION]
@@ -1122,8 +1151,8 @@ class Walk:
         opens its steps by hand alone. False for Escape."""
         from .output import Mark
 
-        made = scaffold.mcp_entry(self.root, self.command)
-        entry = mcp_clients.Entry(made["name"], made["command"], tuple(made["args"]))
+        made = scaffold.mcp_entry(self.root, self.command, self.environ)
+        entry = mcp_clients.Entry(made["name"], made["command"], tuple(made["args"]), tuple(made["env"].items()))
         listed = mcp_clients.clients(self.home, self.system, self.environ)
         mark = self.mark or (lambda m: m.symbol(False))
         printer = getattr(self.screen, "printer", None) if self._drawn() else None
@@ -1184,7 +1213,7 @@ class Walk:
         from .connect import places
         from .connect_screen import CONNECTED
 
-        with self.open_workspace(self.root) as workspace:
+        with self._workspace() as workspace:
             if any(place.state == CONNECTED for place in places(workspace)):
                 return False
         local = self.root / "local"
@@ -1193,7 +1222,7 @@ class Walk:
     def _first_run_waits(self) -> bool:
         """Whether the first run has not run: no article of a curated collection,
         or of any collection when none is curated, is written yet."""
-        with self.open_workspace(self.root) as workspace:
+        with self._workspace() as workspace:
             curated = sorted({agent.target for agent in workspace.agents if agent.role == "curator"})
         folder = self.root / "articles"
         if not folder.is_dir():
@@ -1244,6 +1273,7 @@ class Walk:
             if drawn:
                 self._ready()
             said = ask(self.screen, PREVIEW, scaffold.check_days, str(PREVIEW_DAYS))
+            self._close()  # the first run opens the workspace its own way, for as long as it runs
             self.first_run(int(said) if said else PREVIEW_DAYS)
             # Done after discovery writes nothing: the first run waits, and serve --once comes back to it; once it
             # built, its own last line says what runs next

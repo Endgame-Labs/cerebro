@@ -7,7 +7,7 @@ notice    made inside the git repository at <repository>: a workspace usually li
 key       FIREWORKS_API_KEY is not set: keep the key in the workspace's secrets store with cerebro secrets set fireworks, or export FIREWORKS_API_KEY=<your key> in the shell that runs cerebro
 key       TYPESAFE_API_KEY is not set: keep the key in the workspace's secrets store with cerebro secrets set typesafe, or export TYPESAFE_API_KEY=<your key> in the shell that runs cerebro
 mcp       add the workspace to an MCP client. For Claude Code:
-            claude mcp add --scope user cerebro-wiki -- <cerebro> mcp --workspace <root>
+            claude mcp add --scope user cerebro-wiki -e XDG_CONFIG_HOME=<config> -e CEREBRO_SECRETS_STORE=file -- <cerebro> mcp --workspace <root>
           or, in a client's JSON config, such as Claude Desktop's or Cursor's:
             {
               "mcpServers": {
@@ -17,7 +17,11 @@ mcp       add the workspace to an MCP client. For Claude Code:
                     "mcp",
                     "--workspace",
                     "<root>"
-                  ]
+                  ],
+                  "env": {
+                    "XDG_CONFIG_HOME": "<config>",
+                    "CEREBRO_SECRETS_STORE": "file"
+                  }
                 }
               }
             }
