@@ -1,6 +1,6 @@
 """A curator's authority: a file with no `authority:` line, or a kind its line leaves out, does nothing of that kind on
-its own, and what it would have done waits for a person. After its first run a curator is shown what it filed that
-waits for the person, so it does not file it again."""
+its own, and what it would have done waits for a person. A curator is shown what it filed that waits for the person,
+so it does not file it again."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.evidence import Evidence
 from cerebro.fakes import FakeExtraction, ScriptedRun
-from cerebro.records import Proposal, proposals
+from cerebro.records import Proposal, proposals, propose
 from cerebro.run import Run
 
 CURATOR = """\
@@ -172,11 +172,18 @@ def test_after_its_first_run_a_curator_is_shown_what_waits_and_an_admit_of_it_is
     assert "'proposed'" in reply and len(space.rows()) == filed + 1
 
 
-def test_a_curator_in_its_first_run_is_shown_nothing_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_curator_in_its_first_run_is_shown_every_admit_it_filed_that_waits(tmp_path: Path,
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     space = Workspace(tmp_path, monkeypatch)
     space.curate(("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
                             "reason": "Alder came up in two notes"}))  # filed in proposal mode
     assert [row["target"] for row in space.waiting()] == ["things/alder"]
+    with Cerebro(space.root, extraction=FakeExtraction()) as opened:  # 60 filed after it, so it is the oldest
+        for n in range(60):
+            propose(opened.store, Proposal(f"p_birch_{n}", "article.admit", f"things/birch-{n}",
+                                           Caller("things/curator", "agent"), space.clock().isoformat(),
+                                           payload={"frontmatter": {"title": f"Birch {n}"}}))
     space.later()
     space.curate()
-    assert "Waiting for a caller" not in space.model.prompts[-1]
+    waiting = space.model.prompts[-1].partition("## Waiting for a caller")[2]
+    assert "Alder" in waiting and "- Birch 59, filed " in waiting
