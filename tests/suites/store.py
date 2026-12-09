@@ -527,7 +527,7 @@ def test_every_text_a_store_keeps_reads_back_with_a_secrets_value_masked(store: 
     store.create(Identity("projects/made", "projects", f"Made {secret}", {"email": [f"{secret}@x.example"]},
                           aliases=[f"m {secret}"]))
     store.create(Identity("projects/renamed", "projects", "Renamed"))
-    store.set_identity(Identity("projects/renamed", "projects", f"Renamed {secret}"))
+    store.set_identity(Identity("projects/renamed", "projects", f"Renamed {secret}", admitted_reason=f"as {secret}"))
     store.write_compilation(Compilation("projects/made", f"About {secret}", f"It holds {secret} [^f_1].", by="w",
                                         citations=[Citation("fact", "f_1", "memo-1", f"said {secret}")]))
     store.set_field("projects/made", "note", Property({"said": [f"a {secret}"]}, YOU, T1))
