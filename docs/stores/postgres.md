@@ -63,9 +63,23 @@ Make the database first, as above. Then name the store when you create the works
 $ cerebro init ~/wikis/team-wiki --store postgres
 ```
 
-At a terminal, init asks for the connection string at a hidden prompt once it writes the workspace. It checks that the string connects and asks again if it doesn't. Then it walks you through models, keys and sources as usual. Escape at the prompt ends the whole walk: set the string later with `cerebro secrets set postgres`, then run `cerebro init` again to finish.
+At a terminal, init asks for the connection string at a hidden prompt once it writes the workspace. It checks that the string connects, and if it doesn't, it says why and asks again. Then it walks you through models, keys and sources as usual.
 
-With other options too, such as `--timezone`, init asks nothing. It ends with this line, and nothing runs until you set the string:
+To give init the string in the same command, read it from a file or pipe it in. Init asks nothing, takes the default budgets and your machine's time zone, and checks that the string connects:
+
+```text
+$ cerebro init ~/wikis/team-wiki --store postgres < pg-url.txt
+$ printf '%s' "$DATABASE_URL" | cerebro init ~/wikis/team-wiki --store postgres
+$ op read "op://Private/team-wiki-db/connection string" | cerebro init ~/wikis/team-wiki --store postgres
+```
+
+The last one reads the string from 1Password. Each ends with this line:
+
+```text
+store     PostgreSQL connection verified, connection string added to secrets store
+```
+
+If you press Escape at the prompt, or give init no string, it ends with this line instead. Nothing runs until you set the string:
 
 ```text
 store     add a PostgreSQL connection string to secrets: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki and provide the connection string when prompted
@@ -151,14 +165,20 @@ Nothing half-written is kept: each write lands whole or not at all. Try the call
 A command that opens the workspace stops with this line:
 
 ```text
-Error: the store's database does not open (connection failed: connection to server at "127.0.0.1", port 5432 failed: Connection refused Is the server running on that host and accepting TCP/IP connections?): check that the server is up, or keep the right connection string with cerebro secrets set postgres
+Error: no PostgreSQL server answers at the host and port in the connection string: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki
 ```
 
-Start the server, such as with `docker start cerebro-db`, then run the command again.
+Start the server, such as with `docker start cerebro-db`, then run the command again. If the server is up, the host or port in the string is wrong: save the right string as below.
 
 ### The password is wrong
 
-The same line names the cause, as `password authentication failed for user "cerebro"`. Save the right string with one command, and the next command uses it:
+A command that opens the workspace stops with this line:
+
+```text
+Error: PostgreSQL refused the user name or password in the connection string: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki
+```
+
+Save the right string with one command, and the next command uses it:
 
 ```text
 $ cerebro secrets set postgres --workspace ~/wikis/team-wiki

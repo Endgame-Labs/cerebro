@@ -743,7 +743,7 @@ def login(root: Path) -> tuple[str, str]:
 
     workspace = settings_id(root)
     if not workspace:
-        raise StoreError("settings.yaml has no id, and the store finds its login by it: add a line such as id: "
+        raise StoreSettingsError("settings.yaml has no id, and the store finds its login by it: add a line such as id: "
                          "team-wiki")
     title, name, _ = store_names(root)
     try:
@@ -870,13 +870,30 @@ def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
     """Open the store a workspace's settings name: the SQLite store under `root` by default, or the class named in
     `store.class`, given the block's other keys."""
     cls, options = _named(root, settings)
-    return cls.from_settings(Path(root), **options)
+    with _login_fix(root, cls):
+        return cls.from_settings(Path(root), **options)
 
 
 def store_exists(root: Path, settings: dict[str, Any] | None = None) -> bool:
     """Whether the store a workspace's settings name exists yet, as its class tells without making it."""
     cls, options = _named(root, settings)
-    return cls.exists(Path(root), **options)
+    with _login_fix(root, cls):
+        return cls.exists(Path(root), **options)
+
+
+@contextmanager
+def _login_fix(root: Path, cls: type[Store]) -> Iterator[None]:
+    """A plain `StoreError` from a store that takes a login, which says it does not open with the one kept, said with
+    the command that keeps another."""
+    try:
+        yield
+    except StoreError as error:
+        if type(error) is not StoreError or not cls.login_name or login_unset(error):
+            raise
+        from .shown import shell_path
+
+        raise StoreError(f"{error}: run cerebro secrets set {cls.login_name} --workspace "
+                         f"{shell_path(Path(root).resolve())}") from None
 
 
 def _named(root: Path, settings: dict[str, Any] | None) -> tuple[type[Store], dict[str, Any]]:
@@ -1177,6 +1194,8 @@ class SQLiteStore(Store):
     processes on one file never see half a write, and every number a write derives, a record's place,
     a part's position, is read inside it. Each read of several tables reads one snapshot.
     """
+
+    title = "SQLite"
 
     def __init__(self, path: Path | None = None, *, timeout: float = 30.0):
         self.path, self.timeout = path, timeout

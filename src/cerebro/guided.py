@@ -145,6 +145,14 @@ def _modes() -> Any:
         return None
 
 
+def _drop_typed_ahead() -> None:
+    """Keys typed before a screen is drawn, as an Enter pressed while a step works, answer nothing on it."""
+    if _modes() is not None:
+        import termios
+
+        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+
+
 def _restore(modes: Any) -> None:
     if modes is None:
         return
@@ -181,6 +189,7 @@ class TerminalScreen:
 
         if self.alt.on:
             self.alt.take()  # each menu of a step apart draws from the top of a clear screen
+            _drop_typed_ahead()
         got = choose(menu, self.printer, cursor)
         return None if got == MENU_DONE else got
 
@@ -194,10 +203,7 @@ class TerminalScreen:
                 self.alt.take()
             yield
             return
-        if _modes() is not None:  # a key typed ahead at the questions before answers no screen of the step unseen
-            import termios
-
-            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        _drop_typed_ahead()
         self.held = []
         try:
             self.alt.take()
@@ -727,6 +733,7 @@ class Walk:
     run_tool: Callable[[Sequence[str]], tuple[int, str]] | None = None
     prove: Callable[[key_lobby.KeyRow, str], None] | None = None  # a key's proof call; the app's own when None
     mark: Callable[[Any], str] | None = None  # a mark as the menu's stream draws it
+    store: Callable[[], bool | None] | None = None  # the step for the store's login, the first while it waits for one
     new: bool = False
     checks: list[str] = field(default_factory=list)
     next: str = ""
@@ -740,7 +747,8 @@ class Walk:
 
         for step in [] if self.new else [self.you, self.domains]:
             step()
-        steps, at, way = (self.models, self.keys, self.sources, self.clients), 0, 1
+        steps = (*([self.store] if self.store else []), self.models, self.keys, self.sources, self.clients)
+        at, way = 0, 1
         starts = [(0, 0)] * len(steps)
         with self._apart():
             while 0 <= at < len(steps):

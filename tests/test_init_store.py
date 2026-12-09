@@ -3,6 +3,7 @@ login is set, which the first command after it creates with the id trust made.""
 
 from __future__ import annotations
 
+import io
 import json
 import shutil
 from pathlib import Path
@@ -13,12 +14,13 @@ from click.testing import CliRunner
 
 from cerebro import __version__
 from cerebro.app import Cerebro
-from cerebro.cli import FIRST_WAITS, STORE_LOGIN, _store_login, main
+from cerebro.cli import FIRST_WAITS, STORE_KEPT, STORE_LOGIN, _store_login, main
 from cerebro.fakes import MemoryStore
-from cerebro.output import Printer
+from cerebro.guided import TerminalScreen
+from cerebro.output import Printer, strip_escapes
 from cerebro.secrets import open_secrets, secrets_dir
 from cerebro.shown import shell_path
-from cerebro.store import CONTRACT, RELEASE, StoreError, login
+from cerebro.store import CONTRACT, RELEASE, SchemaError, StoreError, login
 from cerebro.trust import ID_KEY, records, settings_id
 
 pytestmark = pytest.mark.untrusted  # each workspace here is trusted as init or cerebro trust trusts it, and no other way
@@ -88,7 +90,8 @@ def test_init_with_a_store_names_it_and_trusts_the_workspace_before_its_login_ke
     (["--store", "shelf", "--template", "gtm", "--preview-days", "7"],
      ("--preview-days needs the first run, which can't start until the Shelf DB connection string is set: run init "
       "without --preview-days, then cerebro secrets set shelf-login, then cerebro serve --once")),
-    (["--store", "shelf"], "is already a workspace (it holds settings.yaml)"),  # one there keeps the store it has
+    (["--store", "shelf"], ("already keeps its data in SQLite: to move it to Shelf DB, set store: in its "
+                            "settings.yaml, then run cerebro trust")),  # one there keeps the store it has
 ])
 def test_init_with_a_store_it_cannot_use_yet_is_refused_and_writes_nothing(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], says: str) -> None:
@@ -102,32 +105,130 @@ def test_init_with_a_store_it_cannot_use_yet_is_refused_and_writes_nothing(
     assert sorted(tmp_path.rglob("*")) == before
 
 
+@pytest.mark.parametrize(("store", "piped"), [([], LOGIN), (["--store", "shelf"], None)],
+                         ids=["init, its login piped", "init --store"])
 def test_off_a_terminal_the_walk_on_a_workspace_whose_store_waits_for_its_login_says_so_and_runs_nothing(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: list[str], piped: str | None) -> None:
     root = shelf(tmp_path, monkeypatch)
     made(root)
     (root / "local" / "kickoff.md").write_text("The launch moved to March 3.\n")
-    done = run("init", str(root))  # the walk, shown with nothing asked
+    done = run("init", str(root), *store, input=piped)  # the walk, shown with nothing asked: only --store reads one
     assert done.exit_code == 0, done.output
     assert done.output.splitlines()[-1] == FIRST_WAITS.format("Shelf DB", "shelf-login", shell_path(root.resolve()))
     assert not ShelfStore.held.get(root.resolve()) and not (root / ".cerebro" / "cerebro.sqlite").exists()
 
 
+def test_init_with_a_store_reads_its_login_from_standard_input_and_keeps_it_once_the_store_opens(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = shelf(tmp_path, monkeypatch)
+    refused = run("init", str(root), "--store", "shelf", input="shelf://other\n")  # no answer: the defaults
+    assert refused.exit_code == 1 and refused.output.endswith(
+        f"Error: the shelf does not open with that login: run cerebro secrets set shelf-login --workspace "
+        f"{shell_path(root.resolve())} with the right string\n"), refused.output
+    assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
+    done = run("init", str(root), "--store", "shelf", input=LOGIN + "\n")  # on the workspace it wrote, the walk
+    assert done.exit_code == 0 and STORE_KEPT.format("Shelf DB") in done.output, done.output
+    assert "connection string" not in done.output.replace(STORE_KEPT.format("Shelf DB"), ""), done.output
+    assert open_secrets(settings_id(root), root=root).get("shelf-login") == LOGIN and ShelfStore.held[root.resolve()]
+
+
+class Typed(TerminalScreen):
+    """The walk's own screen, drawn on a styled printer kept in memory, each hidden line answered in turn, then input
+    that ends."""
+
+    def __init__(self, answers: list[str]) -> None:
+        self.drawing = io.StringIO()
+        printer = Printer(self.drawing, self.drawing, terminal=lambda stream: True, dark=True, width=lambda: 100,
+                          getenv=lambda name: None)
+        super().__init__(printer, lambda line: self.drawing.write(line + "\n"))
+        self.answers = list(answers)
+
+    def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
+        return self.answers.pop(0) if self.answers else None
+
+    def lines(self) -> list[str]:
+        return [line.rstrip() for line in strip_escapes(self.drawing.getvalue()).splitlines()]
+
+
 def test_the_walks_login_step_asks_again_with_the_stores_line_until_the_store_opens_and_keeps_only_that_login(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from test_guided_init import Script
-
     root = shelf(tmp_path, monkeypatch)
     made(root)
-    screen = Script(["postgresql://u:wrong-password@db.example:5432/wiki", LOGIN])
-    assert _store_login(root, screen, Printer(plain=True), "Shelf DB", "shelf-login", "")
-    assert screen.said == ["Validating connection to Shelf DB at db.example:5432/wiki",
-                           "the shelf does not open with that login", "Validating connection to Shelf DB at wiki"]
+    screen = Typed(["postgresql://u:wrong-password@db.example:5432/wiki", LOGIN])
+    assert _store_login(root, screen, "Shelf DB", "shelf-login", "")
+    said = [line for line in screen.lines() if line]
+    assert said[:2] == ["Shelf DB", "Cerebro keeps this workspace in one Shelf DB database you make first."], said
+    assert [line.rsplit("  ", 1)[0] for line in said if line.startswith(("  ✗", "  ✓"))] == [
+        "  ✗ the shelf does not open with that login", f"  ✓ {STORE_KEPT.format('Shelf DB')}"], said
+    assert said[-1] == f"✓ {STORE_KEPT.format('Shelf DB')}", said  # the step's summary, for the main screen
     assert open_secrets(settings_id(root), root=root).get("shelf-login") == LOGIN
-    open_secrets(settings_id(root), root=root).delete("shelf-login")
-    screen = Script(["shelf://other", None])  # Escape after one that does not open: none is kept
-    assert not _store_login(root, screen, Printer(plain=True), "Shelf DB", "shelf-login", "")
-    assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
+    assert not _store_login(root, Typed(["shelf://other"]), "Shelf DB", "shelf-login", "")  # back at the view
+    real = ShelfStore.from_settings
+
+    def interrupted(root: Path) -> ShelfStore:  # Ctrl-C while a new one is tried
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(ShelfStore, "from_settings", classmethod(lambda cls, root: interrupted(root)))
+    with pytest.raises(KeyboardInterrupt):
+        _store_login(root, Typed(["shelf://slow"]), "Shelf DB", "shelf-login", "")
+    monkeypatch.setattr(ShelfStore, "from_settings", real)
+    assert open_secrets(settings_id(root), root=root).get("shelf-login") == LOGIN  # the one that opened stays
+
+
+@pytest.mark.parametrize("password", ["2024/Secret", "12/cd", "pass?word12", "pass#word12", "p@ss:word12",
+                                      "pass%2Fword12"])
+def test_the_stores_view_never_shows_a_password_however_the_string_writes_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, password: str) -> None:
+    root = shelf(tmp_path, monkeypatch)
+    made(root)
+    screen = Typed([f"postgresql://admin:{password}@db.example:5432/wiki"])
+    _store_login(root, screen, "Shelf DB", "shelf-login", "")
+    drawn = "\n".join(screen.lines())
+    assert "Validating connection to Shelf DB" in drawn and password not in drawn and "word12" not in drawn, drawn
+    assert "Secret" not in drawn and "2024" not in drawn, drawn
+
+
+def test_at_a_terminal_the_stores_view_is_drawn_apart_its_failed_try_said_until_the_next_and_escape_goes_back_to_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The walk on a pseudo-terminal, twice: Escape at the view, its failed try said there, leaves no line of it on the
+    main screen, then the store's line; init --store again carries on at the view, a failed try's line gone once the
+    next is tried, then an Enter typed before Model provider draws answers nothing, and Escape there goes back to the
+    view."""
+    import os
+    import re
+
+    from test_output import on_a_pty
+
+    from cerebro.output import strip_escapes
+
+    root = shelf(tmp_path, monkeypatch)
+    code = (f"import sys\nsys.path[:0] = [{str(tmp_path / 'packages')!r}, {str(Path(__file__).parent)!r}]\n"
+            f"import cerebro.cli\ncerebro.cli.main(['init', {str(root)!r}, '--store', 'shelf'], prog_name='cerebro')\n")
+    env = {"HOME": str(tmp_path), "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "TERM": "xterm-256color",
+           "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file", "COLORTERM": "truecolor",
+           "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring", "TZ": "UTC",
+           "CEREBRO_CLAUDE": "/nonexistent/stand-in", "CEREBRO_CODEX": "/nonexistent/stand-in"}
+    step, answer, wrong = 0.5, b"\x1b]11;rgb:0000/0000/0000\x1b\\", b"shelf://other\r"
+    asked = [(b" select", 2, b"\r", step), (b"Your name", 1, b"Ada Lovelace\r", step),
+             (b"Your work email", 1, b"ada@quillmoor.example\r", step)] + [
+        (marker, 1, b"\r", step) for marker in (b"Team or organization name", b"Team or organization web domain",
+                                                b"fact extraction", b"article compilation", b"Time zone")]
+    text = on_a_pty(code, env, answer=answer, seconds=40, keys=(
+        *asked, (b"Connection string", 1, wrong, step), (b"that login", 1, b"\x1b", step))).decode("utf-8", "replace")
+    main = strip_escapes(re.sub(r"\x1b\[\?1049h.*?\x1b\[\?1049l", "", text, flags=re.DOTALL))
+    view = text[text.rfind("\x1b[?1049h"):text.rfind("\x1b[?1049l")]
+    assert "Connection string" in view and "that login" in view and "Connection string" not in main, main
+    assert "that login" not in main and main.rstrip().endswith(shell_path(root.resolve()) + " and provide the "
+                                                                "connection string when prompted"), main
+    text = on_a_pty(code, env, answer=answer, seconds=40, keys=(
+        (b"Connection string", 1, wrong, step), (b"that login", 1, LOGIN.encode() + b"\r", step),
+        (b"connection verified", 1, b"\r"), (b"Model provider", 1, b"\x1b", step),
+        (b"Connection string", 3, b"\x1b", step))).decode("utf-8", "replace")
+    tried = text.find("Validating", text.find("that login"))
+    assert text.rfind("\x1b[H", 0, tried) > text.find("that login"), text[-3000:]  # the view drawn anew, its line gone
+    assert "Choose a provider and model" not in text  # the Enter typed early chose nothing
+    assert text.find("Connection string", text.find("Model provider")) > 0, text[-3000:]  # back at the view
+    assert strip_escapes(text).rstrip().endswith("Setup stopped. Run cerebro init again to finish."), text[-2000:]
 
 
 def test_once_its_login_is_set_the_first_command_creates_the_store_with_the_id_trust_made_and_status_asks_no_upgrade(
@@ -151,6 +252,24 @@ def test_trusting_again_a_new_workspace_whose_store_waits_for_its_login_keeps_it
     assert run("secrets", "set", "shelf-login", "--workspace", str(root), input=LOGIN + "\n").exit_code == 0
     status = run("status", "--workspace", str(root))
     assert status.exit_code == 0 and READY not in status.output, status.output
+
+
+def test_init_and_trust_refuse_a_store_the_facts_layer_cannot_open_beside_with_the_stores_own_line(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = shelf(tmp_path, monkeypatch)
+
+    def no_search(self: ShelfStore) -> dict[str, Any]:  # as a database with no vector extension
+        raise SchemaError("the Shelf DB database has no vector extension, which search needs")
+
+    monkeypatch.setattr(ShelfStore, "facts_settings", no_search)
+    refused = run("init", str(root), "--store", "shelf", input=LOGIN + "\n")  # another string is not the fix
+    assert refused.exit_code == 1, refused.output
+    assert refused.output.endswith("Error: the Shelf DB database has no vector extension, which search needs\n")
+    assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
+    assert run("secrets", "set", "shelf-login", "--workspace", str(root), input=LOGIN + "\n").exit_code == 0
+    refused = run("trust", str(root))
+    assert refused.exit_code == 1, refused.output
+    assert refused.output.endswith("Error: the Shelf DB database has no vector extension, which search needs\n")
 
 
 def test_a_store_that_holds_another_workspaces_id_is_refused_and_keeps_it_though_trust_waited_for_its_login(
@@ -216,7 +335,9 @@ def test_a_store_that_does_not_open_says_its_own_line_runs_none_of_its_code_and_
     (root / "extensions.py").write_text(f"open({str(tmp_path / 'RAN')!r}, 'w').close()\n")
     assert run("secrets", "set", "shelf-login", "--workspace", str(root), input="shelf://other\n").exit_code == 0
     broken = run("serve", "--once", "--workspace", str(root))  # trust waits for a login, and this one fails another way
-    assert broken.exit_code == 1 and broken.output == "Error: the shelf does not open with that login\n"
+    assert broken.exit_code == 1 and broken.output == ("Error: the shelf does not open with that login: run cerebro "
+                                                       "secrets set shelf-login --workspace "
+                                                       f"{shell_path(root.resolve())}\n"), broken.output
     assert not (tmp_path / "RAN").exists()
     (root / "extensions.py").unlink()
     assert run("secrets", "set", "shelf-login", "--workspace", str(root), input=LOGIN + "\n").exit_code == 0

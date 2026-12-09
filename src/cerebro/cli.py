@@ -767,7 +767,8 @@ def _run_tool(argv: Sequence[str]) -> tuple[int, str]:
 def _guided_init(folder: Path | None, printer: Any, asking: bool = True, store: str | None = None) -> None:
     """init at a terminal that draws, with no option: a new workspace from a blank start or a template, then the
     walk; a workspace already there, the walk alone, which shows what is set and offers the rest. Not `asking`, on a
-    workspace there off a terminal or under --plain, the walk shows what is set and asks nothing."""
+    workspace there off a terminal or under --plain, the walk shows what is set and asks nothing. `store` is what
+    --store names: a new workspace's store, and off a terminal the one whose login standard input gives."""
     from . import guided
     from .connect_screen import accented
 
@@ -831,16 +832,23 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True, store: 
             first_run.begin(workspace, days)
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
-    if (waits := _store_waits(target)) is not None and not (asking and _store_login(target, screen, printer, waits[0], waits[1], waits[3])):
+    waits = _store_waits(target)
+    if waits is not None and not asking and not (store and _piped_login(target, *waits[:2])):
         ctx.meta[ACCENT] = True  # its commands in the accent, as the upgrade notice's
-        _echo((STORE_LOGIN if asking else FIRST_WAITS).format(*waits), cap=None)  # nothing runs until the store opens
+        _echo(FIRST_WAITS.format(*waits), cap=None)  # nothing runs until the store opens
         return
     apart = getattr(screen, "alt", None) if drawn else None  # the walk's one screen apart, the lobby's too
     walk = guided.Walk(target, screen, open_workspace, lobby=lambda: _lobby(target, printer, False, apart),
                        first_run=first, home=_client_home(), command=_own_command(), environ=_client_environ(),
-                       run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new, checks=checks)
+                       run_tool=_claude(), prove=_prove_on(target), mark=printer.mark, new=new, checks=checks,
+                       store=functools.partial(_store_login, target, screen, *waits[:2], waits[3])
+                       if waits and asking else None)
     _, then = walk.all()
     if ran:  # the first run ended the command with its own last line
+        return
+    if walk.left and (waits := _store_waits(target)) is not None:  # Escape at the store's view
+        ctx.meta[ACCENT] = True
+        _echo(STORE_LOGIN.format(*waits), cap=None)
         return
     for line in checks:  # what still waits, as the command's last line says it
         printer.check(accented(printer, line))
@@ -861,6 +869,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True, store: 
 
 STORE_LOGIN = ("store     add a {} connection string to secrets: run cerebro secrets set {} --workspace {} and provide "
                "the connection string when prompted")
+STORE_KEPT = "{} connection verified, connection string added to secrets store"
 FIRST_WAITS = ("next      first run requires a {} connection string added to secrets: run cerebro secrets set {} "
                "--workspace {} and provide the connection string when prompted, then run cerebro serve --once")
 
@@ -880,33 +889,93 @@ def _store_waits(root: Path) -> tuple[str, str, str, str] | None:
     return None
 
 
-def _store_login(root: Path, screen: Any, printer: Any, title: str, name: str, docs: str) -> bool:
-    """The walk's step for a store that waits for its login: asked hidden, kept under `name` once the store opens with
-    it, and asked again, with the store's line, when it does not. False for Escape."""
+def _store_login(root: Path, screen: Any, title: str, name: str, docs: str) -> bool:
+    """The walk's view for a store that waits for its login, drawn as a model key's view: asked hidden, kept under
+    `name` once the store opens with it, and asked again under the store's line when it does not. False for Escape."""
     from urllib.parse import urlsplit
 
+    from .keys import typed, view
+    from .output import Mark
+
+    intro = [f"Cerebro keeps this workspace in one {title} database you make first"
+             + (f": see {docs}" if docs else ".")]
+    with screen.apart():
+        view(screen, title, intro, docs, True)
+        while (got := screen.text("Connection string (hidden)", hidden=True)) is not None:
+            value, escaped = typed(got)
+            if escaped or not (value := value.strip()):
+                return False
+            try:  # where it connects, as a URL names it, and nowhere when it reads oddly, as a password with a / does
+                url = urlsplit(value)
+                odd = not url.hostname or "@" in url.path + url.query + url.fragment
+                where = "" if odd else f" at {url.hostname}{f':{url.port}' if url.port else ''}{url.path}"
+            except ValueError:
+                where = ""
+            with screen.apart():  # each try drawn from the top, the last one's line gone
+                view(screen, title, intro, docs, True)
+                step = screen.step(f"Validating connection to {title}{where}")
+                try:
+                    _kept_login(root, name, value)
+                except CerebroError as error:
+                    step.fail(_login_refused(error, value))
+                    screen.note("")  # a blank line before the prompt asks again
+                    continue
+                step.done(STORE_KEPT.format(title))
+                screen.summary(Mark.DONE, STORE_KEPT.format(title))
+                return True
+    return False
+
+
+def _kept_login(root: Path, name: str, value: str) -> None:
+    """Keep `value` under `name` as the login of the store of the workspace at `root` once the store, and the facts
+    layer beside it, open with it, else raise why not, and by any way out keep the login kept before, if any."""
     from .secrets import open_secrets
-    from .store import error_line, open_store
+    from .store import _named
 
     kept = open_secrets(trusting.settings_id(root), root=root)
-    printer.line(printer.bold(title))
-    printer.line(printer.dim(f"Cerebro keeps this workspace in one {title} database you make first"
-                             + (": see " if docs else ".")) + (printer.link(docs, docs) if docs else ""))
-    while (value := screen.text("Connection string (hidden)", hidden=True)) not in (None, "", "\x1b"):
-        try:  # where it connects, as a URL names it: never its user or password
-            where = urlsplit(value)
-            where = f" at {where.hostname}{f':{where.port}' if where.port else ''}{where.path}" if where.hostname else ""
-        except ValueError:
-            where = ""
-        screen.say(f"Validating connection to {title}{where}")
-        kept.set(name, value)
+    before = kept.get(name) if name in kept.names() else None
+    kept.set(name, value)
+    try:  # the store's own line, which open_store would end with the command that keeps another login
+        cls, options = _named(root, {"store": trusting.store_of(root)})
+        store = cls.from_settings(root, **options)
         try:
-            open_store(root, {"store": trusting.store_of(root)}).close()
-            return True
-        except CerebroError as error:
+            store.facts_settings()
+        finally:
+            store.close()
+    except BaseException:
+        if before is None:
             kept.delete(name)
-            screen.say(error_line(error, value))
-    return False
+        else:
+            kept.set(name, before)
+        raise
+
+
+def _login_refused(error: BaseException, login: str) -> str:
+    """Why a store does not open with `login`, on one line with each part of the login masked, and whole: a store's
+    own line, as the one that says how to add a missing extension, runs longer than `error_line` keeps."""
+    from .connector import one_line
+    from .secrets import Scrubber
+    from .store import login_parts
+
+    return one_line(Scrubber.of(login_parts(login))(str(error)), limit=1000)
+
+
+def _piped_login(root: Path, title: str, name: str) -> bool:
+    """Off a terminal, the login of the workspace's store read from standard input, as cerebro secrets set reads a
+    value, and kept once the store opens with it: False for empty input, and the store's line when it does not open,
+    with the command that keeps another where another string is the fix: not for a database that is not ready."""
+    from .store import SchemaError
+
+    if _asking() or not (value := sys.stdin.read().strip()):
+        return False
+    try:
+        _kept_login(root, name, value)
+    except CerebroError as error:
+        fix = "" if isinstance(error, SchemaError) else (f": run cerebro secrets set {name} --workspace "
+                                                         f"{shell_path(root)} with the right string")
+        raise click.ClickException(_login_refused(error, value) + fix) from None
+    _echo("store     " + STORE_KEPT.format(title))
+    return True
 
 
 def _public_mail(email: str, org: str, domains: Sequence[str]) -> str:
@@ -1069,8 +1138,16 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
             named = _named(Path.cwd(), {"store": {"class": store}})[0]
         except StoreSettingsError as error:
             raise click.ClickException(str(error).replace(f"settings.yaml store.class {store}", f"--store {store}", 1))
-        if ((folder or root or Path.cwd()) / "settings.yaml").is_file():
-            scaffold.check_init(folder or root or Path.cwd())  # a workspace there keeps the store it has
+        there = (folder or root or Path.cwd()).resolve()
+        if (there / "settings.yaml").is_file() and (held := trusting.store_of(there)["class"]) != store:
+            title = held
+            if ":" not in held and "." not in held:  # an installed store's, never a module an untrusted folder names
+                with contextlib.suppress(StoreSettingsError):
+                    title = _named(there, {"store": {"class": held}})[0].title or held
+            raise click.ClickException(
+                f"{shell_path(there)} already keeps its data in {title}: to move it to {named.title or store}, "
+                + (f"follow the steps at {named.docs_url}" if named.docs_url else
+                   f"set store: in its settings.yaml, then run cerebro trust {shell_path(there)}"))
     # an option, --plain among them, means plain lines: no printer is built, so nothing is sent to the terminal
     if not _flagged(click.get_current_context()) and (printer := _drawing(False)) is not None:
         _guided_init(folder, printer, store=store)
@@ -1083,11 +1160,12 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         # nothing, so `cerebro init` there is always the way back to the steps a terminal offers
         from .output import Printer
 
-        _guided_init(given, Printer(plain=True), asking=False)
+        _guided_init(given, Printer(plain=True), asking=False, store=store)
         return
-    if not _asking() and not _answered(click.get_current_context()) and not (given / "settings.yaml").is_file():
-        # off a terminal it asks nothing, so a new workspace needs an answer for each
-        # question, named in one line, exit 2, and nothing is written, not even the folder
+    if not _asking() and not _answered(click.get_current_context()) and store is None \
+            and not (given / "settings.yaml").is_file():
+        # off a terminal it asks nothing, so a new workspace needs an answer for each question, named in one line,
+        # exit 2, and nothing is written, not even the folder; --store takes the defaults, its login piped in
         where = "" if folder is None and root is None else f" {shell_path(given)}"
         raise _Waits(f"init needs an answer for each question it would ask: run it in a terminal to be asked, or pass "
                      f"each of --extraction-daily-usd <dollars> and --compilation-daily-usd <dollars> or --no-cap, and "
@@ -1155,7 +1233,7 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
         _echo(f"next      put notes as .md files in local/, then cerebro serve --once{where}", cap=None)
     _echo(f"next      to read a source that needs a login, write sources/<name>.yaml, then cerebro connect <name>"
                f"{where}", cap=None)
-    if (waits := _store_waits(done.root)) is not None:
+    if (waits := _store_waits(done.root)) is not None and not _piped_login(done.root, *waits[:2]):
         click.get_current_context().meta[ACCENT] = True  # its command in the accent, as the upgrade notice's
         _echo(STORE_LOGIN.format(*waits), cap=None)
 

@@ -1555,22 +1555,30 @@ def test_the_refusal_of_a_store_that_defines_a_method_cerebro_masks_through_says
 
 def test_the_lines_init_says_of_a_store_and_its_login_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
-    from test_guided_init import Script
-    from test_init_store import made, shelf
+    import psycopg
+    from cerebro_store_postgres.store import refused
+    from test_init_store import Typed, made, shelf
 
-    from cerebro.cli import FIRST_WAITS, STORE_LOGIN, _store_login
-    from cerebro.output import Printer
+    from cerebro.cli import FIRST_WAITS, STORE_KEPT, STORE_LOGIN, _store_login
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     lines = [line.format("PostgreSQL", "postgres", "/home/you/wikis/team-wiki") for line in (STORE_LOGIN, FIRST_WAITS)]
+    lines += [STORE_KEPT.format("PostgreSQL"), *(str(refused(psycopg.OperationalError(driver), "")) for driver in (
+        "password authentication failed", "Connection refused", 'database "wiki" does not exist', "SSL required")),
+              str(refused(psycopg.ProgrammingError('missing "=" after "x"'), ""))]
     root = shelf(tmp_path, monkeypatch)
     for args in (["--store", "shlef"], ["--store", "shelf", "--template", "gtm", "--preview-days", "7"]):
         lines.append(CliRunner().invoke(main, ["init", str(tmp_path / "refused"), *args, "--no-cap"]).output)
     made(root)
+    assert CliRunner().invoke(main, ["init", str(tmp_path / "on-sqlite"), "--no-cap"]).exit_code == 0
+    for there, store in ((root, "sqlite"), (tmp_path / "on-sqlite", "postgres")):  # a workspace init doesn't move
+        lines.append(CliRunner().invoke(main, ["init", str(there), "--store", store]).output)
+    assert "already keeps its data in SQLite: to move it to PostgreSQL, follow the steps at" in lines[-1], lines[-1]
+    lines.append(CliRunner().invoke(main, ["init", str(root), "--store", "shelf"], input="shelf://other").output)
     capsys.readouterr()
-    screen = Script(["postgresql://u:pw-0123456@db.example/wiki", None])
-    _store_login(root, screen, Printer(plain=True), "PostgreSQL", "postgres", "https://example.com/stores/postgres")
-    lines += [*screen.said, *capsys.readouterr().out.splitlines()]
+    screen = Typed(["postgresql://u:pw-0123456@db.example/wiki"])
+    _store_login(root, screen, "PostgreSQL", "postgres", "https://example.com/stores/postgres")
+    lines += [*screen.lines(), *capsys.readouterr().out.splitlines()]
     lines.append(CliRunner().invoke(main, ["status", "--workspace", str(root)]).output)  # its login not set yet
     from cerebro.secrets import secrets_dir
     from cerebro.trust import records
