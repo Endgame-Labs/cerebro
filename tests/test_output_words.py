@@ -1511,6 +1511,18 @@ def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice
     assert all(seen) and not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
+def test_the_refusal_of_a_store_that_defines_a_method_cerebro_masks_through_says_no_section_brain_or_page() -> None:
+    from cerebro.store import Store, StoreError
+
+    words, lines = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE), []
+    for names in (["append"], ["append", "create"]):
+        try:
+            type("Own", (Store,), dict.fromkeys(names, lambda self: None))
+        except StoreError as error:
+            lines.append(str(error))
+    assert len(lines) == 2 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
 def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: Path) -> None:
     from types import SimpleNamespace
 

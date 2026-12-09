@@ -106,6 +106,8 @@ Subclass `cerebro.store.Store` and implement every method below. For each method
 
 Cerebro calls each method without its underscore, such as `append`, which checks and masks the data, then calls yours. Store what you're given as it is, and mask nothing. `_append` returns the `LogRow` it wrote. `_write_compilation` and `_keep` return nothing.
 
+Don't define the names Cerebro calls, such as `append`, in your class. A class that defines one is refused as soon as it's defined, with a line that says what to rename it to, such as `_append`.
+
 Every store must also follow these rules:
 
 - **Raise `StoreError` for an article that isn't there** when `_write_compilation` or `_set_field` writes to it, and for a taken id in `_create`.
