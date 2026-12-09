@@ -1195,12 +1195,15 @@ class FactoidExtraction(Extraction):
         return "\n".join([body, *[details] * parts])
 
     def close(self) -> None:
-        """Stop Factoid's worker threads, and drop this app from Factoid's list of apps."""
+        """Stop Factoid's worker threads, close its store and index, and drop this app from Factoid's list of apps."""
         from factoid import runtime
 
         with _lock:
             runtime._global[:] = [other for other in runtime._global if other is not self.app]
             self.app.close()
+            self.app.store.close()
+            if (close := getattr(self.app.index, "close", None)) is not None:  # Factoid's own file index has none
+                close()
         if self.bridge is not None:
             self.bridge.close()
 

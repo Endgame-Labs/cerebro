@@ -202,7 +202,7 @@ def test_a_write_a_dropped_connection_cut_off_is_never_carried_on_over_a_new_con
     assert (store.state("a"), store.state("c")) == (None, None)
 
 
-def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afresh_and_closes_the_old(
+def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afresh_and_each_close_closes_them(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsn: str) -> None:
     from cerebro import Cerebro
     from cerebro.errors import CerebroError
@@ -214,6 +214,9 @@ def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afres
 
     def broken(*args: Any) -> Any:
         raise RuntimeError("not a connection")
+
+    def refused(*args: Any) -> Any:  # as a model call that failed inside a facts call is said
+        raise CerebroError("a model call failed")
 
     workspace(tmp_path / "wiki", monkeypatch, dsn)
     with Cerebro(tmp_path / "wiki", trusted=True) as cerebro:
@@ -230,6 +233,12 @@ def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afres
             facts.counts()
         facts.counts(), facts.app.index.bm25("facts", "alder", 1)
         assert held() == before
+        dropped(dsn, "factoid")
+        monkeypatch.setattr(facts.app.store, "query", refused)
+        with pytest.raises(CerebroError, match="^a model call failed$"):
+            facts.counts()
+        facts.counts()
+    assert held() == 0
 
 
 def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_call_connects_again(
