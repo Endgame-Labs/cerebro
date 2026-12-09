@@ -14,8 +14,9 @@ projects and one note each about two more. Four of the eight wait. The curator r
 - `site`: as `rerun`, with each note naming its project's site, which the curator's file asks for as a key and the
   waiting admits lack.
 
-It prints each act, then for each case the waiting projects admitted again and the projects that do not wait that
-were admitted, of how many, and what it spent. It exits 1 when a waiting project was admitted again, or fewer than
+It prints each act, then for each case the waiting projects admitted again with nothing added, those admitted again
+with a key the waiting admit lacks, as the list's header allows, and the projects that do not wait that were admitted,
+of how many, and what it spent. It exits 1 when a waiting project was admitted again with nothing added, or fewer than
 four in five of the projects that do not wait were admitted, else 0. It never prints a key. `--fake` runs the same
 steps on a scripted curator that admits nothing, and `--opening` prints each case's opening, with no model."""
 from __future__ import annotations
@@ -92,10 +93,16 @@ def workspace(root: Path, case: str, run: dict[str, ScriptedRun]) -> Cerebro:
     return ws
 
 
+def keys(act: Proposal) -> dict[str, list[str]]:
+    """The keys an admit gives, each with values: a waiting admit gives its code alone."""
+    found = (act.payload.get("frontmatter") or {}).get("identity") or {}
+    return {k: vs for k, vs in found.items() if isinstance(vs, list) and vs}
+
+
 def of(act: Proposal) -> str | None:
     """The project an admit is of, by its code, its name or its path."""
     front = act.payload.get("frontmatter") or {}
-    values = {str(v).upper() for vs in (front.get("identity") or {}).values() if isinstance(vs, list) for v in vs}
+    values = {str(v).upper() for vs in keys(act).values() for v in vs}
     title = str(front.get("title") or "").lower()
     return next((name for name, code, _, _ in PROJECTS
                  if code in values or title == name.lower() or act.target == slug(name)), None)
@@ -110,7 +117,9 @@ def trial(case: str, n: int, run: dict[str, ScriptedRun], said: Counter[str]) ->
         for act in acts:
             print(f"   {case} {n}: {act.kind} {act.target}: {act.reason[:100]}")
         admitted = {of(act) for act in acts if act.kind == "article.admit"}
-        said[f"{case} again"] += sum(1 for p in WAITS if p[0] in admitted)
+        added = {of(act) for act in acts if act.kind == "article.admit" and set(keys(act)) - {"code"}}
+        said[f"{case} again"] += sum(1 for p in WAITS if p[0] in admitted - added)
+        said[f"{case} added"] += sum(1 for p in WAITS if p[0] in added)
         said[f"{case} new"] += sum(1 for p in REST if p[0] in admitted)
         return ws.ledger.spent(ws.clock())
 
@@ -133,6 +142,7 @@ def main() -> int:
         again, new = said[f"{case} again"], said[f"{case} new"]
         print(f"{case}: waiting, admitted again {again} of {len(WAITS) * trials}; "
               f"not waiting, admitted {new} of {len(REST) * trials}")
+        print(f"{case}: waiting, admitted again with a key added {said[f'{case} added']} of {len(WAITS) * trials}")
         failed += [f"{case}: {again} waiting admitted again"] if again else []
         failed += [f"{case}: {new} of {len(REST) * trials} not waiting admitted"] if not fake and not opening \
             and new < 0.8 * len(REST) * trials else []
