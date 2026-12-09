@@ -96,16 +96,17 @@ def test_a_swapped_workspace_naming_another_store_class_is_refused_before_that_c
     from cerebro.cli import main
 
     root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    (root / "settings.yaml").write_text("id: wiki-x\n")
     trusting.trust(root)
     planted = tmp_path / "modules"
     planted.mkdir()
     (planted / "planted_store.py").write_text(f"open({str(tmp_path / 'IMPORTED')!r}, 'w').write('x')\nThing = 1\n")
     monkeypatch.syspath_prepend(str(planted))
-    (root / "settings.yaml").write_text("store:\n  class: planted_store:Thing\n")  # as a swapped workspace's says
+    (root / "settings.yaml").write_text("id: wiki-x\nstore:\n  class: planted_store:Thing\n")  # as a swapped one's says
     assert not trusting.trusted(root)
     assert "store     class planted_store:Thing" in trusting.allows(root)
     for command in (["status"], ["serve", "--once"], ["agents", "list"], ["tokens", "list"], ["mcp"],
-                    ["sources", "new", "x"]):
+                    ["sources", "new", "x"], ["secrets", "set", "x"]):
         CliRunner().invoke(main, [*command, "--workspace", str(root)])
     assert not (tmp_path / "IMPORTED").exists() and "planted_store" not in sys.modules
 
