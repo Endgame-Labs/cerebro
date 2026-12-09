@@ -156,7 +156,7 @@ def _ours() -> str:
 def _planned(root: Path, store: Store) -> Plan:
     held = store.state(RELEASE)
     plan = Plan(since=held or "older", layout=store.migrate_layout(dry_run=True), record=held != _ours())
-    offers(root, plan)
+    _offers(root, plan)
     return plan
 
 
@@ -168,7 +168,7 @@ def _template_texts() -> dict[str, dict[str, str]]:
                                     _bundled_files(name).items() if path not in base} for name in templates()}}
 
 
-def offers(root: Path, plan: Plan) -> None:
+def _offers(root: Path, plan: Plan) -> None:
     """Add to `plan` each file of a template the workspace uses that this release has a newer definition of, told by
     the files alone. A file is set beside the release text closest to it, this release's among them, the older on a
     tie, and offered unless that text is this release's: a file whose text matches no release is set beside the
