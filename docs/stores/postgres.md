@@ -81,7 +81,7 @@ Each way above gives this connection string:
 postgresql://cerebro:a-long-password@localhost:5432/team_wiki
 ```
 
-Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`. `secrets set` asks for the value at a hidden prompt:
+Use the server's direct address, not a connection pooler such as PgBouncer. Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`. `secrets set` asks for the value at a hidden prompt:
 
 ```text
 $ cerebro secrets set postgres --workspace ~/wikis/team-wiki
@@ -133,3 +133,47 @@ Once a workspace runs on Postgres, you can delete these files under `.cerebro/`:
 - `factoid/index.db`
 
 Keep `factoid/calls.db`. It's Factoid's log of model calls, and Cerebro still uses it.
+
+## Troubleshooting
+
+### The connection dropped
+
+A server restart or a network fault cuts off the call under way. Over MCP you see:
+
+```text
+Error executing tool query: lost the connection to the PostgreSQL database (terminating connection due to administrator command): try again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
+```
+
+Nothing half-written is kept: each write lands whole or not at all. Try the call again, and Cerebro connects anew. `cerebro serve` says `failed    the pass: lost the connection to the PostgreSQL database (...): the next pass tries again`, and the next pass does. A line that starts `a facts call failed` means the same for a call to the facts, and you try it again the same way.
+
+### The server is down
+
+A command that opens the workspace stops with this line:
+
+```text
+Error: the store's database does not open (connection failed: connection to server at "127.0.0.1", port 5432 failed: Connection refused Is the server running on that host and accepting TCP/IP connections?): check that the server is up, or keep the right connection string with cerebro secrets set postgres
+```
+
+Start the server, such as with `docker start cerebro-db`, then run the command again.
+
+### The password is wrong
+
+The same line names the cause, as `password authentication failed for user "cerebro"`. Save the right string with one command, and the next command uses it:
+
+```text
+$ cerebro secrets set postgres --workspace ~/wikis/team-wiki
+```
+
+### The `vector` extension is missing
+
+```text
+Error: the PostgreSQL database has no vector extension, which search needs (permission denied to create extension "vector" HINT: Must be superuser to create this extension.): connect as a superuser and run create extension vector schema public
+```
+
+Cerebro adds the extension itself only when its role is a superuser. Otherwise have a superuser run this in the workspace's database:
+
+```text
+$ psql team_wiki -c "create extension vector schema public"
+```
+
+Keep `schema public`, since search looks for the extension there. In any other schema, a search fails with `type "vector" does not exist`.
