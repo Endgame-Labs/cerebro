@@ -100,6 +100,8 @@ def test_a_refusal_that_quotes_a_secret_part_of_a_stored_login_is_printed_masked
     assert kept.exit_code == 0, kept.output
     (root / "sources" / "notes.yaml").write_text(file)
     settings = root / "settings.yaml"
+    if name == "postgres":  # the store the settings name, whose own login is kept under its name
+        settings.write_text(settings.read_text() + "store:\n  class: postgres\n")
     for said in secret:  # a timezone that is no zone, which the refusal quotes
         settings.write_text(re.sub(r"(?m)^timezone:.*\n", "", settings.read_text()) + f"timezone: {json.dumps(said)}\n")
         done = CliRunner().invoke(main, ["status", "--workspace", str(root)])

@@ -122,7 +122,6 @@ from .secrets import (
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
 from .store import (
     DEFAULT_PATH,
-    LOGIN,
     RELEASE,
     SchemaError,
     Store,
@@ -406,9 +405,12 @@ def environment_mask() -> Mask:
     return mask
 
 
-def logins_of(files: Iterable[SourceFile]) -> dict[str, Callable[[str], list[str]]]:
-    """Each source's login name, and how its kind reads the login kept under it, after the store's own login."""
-    return {LOGIN: login_parts, **{name: CONNECTORS[s.kind].login_secrets for s in files
+def logins_of(files: Iterable[SourceFile], settings: Mapping[str, Any]) -> dict[str, Callable[[str], list[str]]]:
+    """Each source's login name, and how its kind reads the login kept under it, after the store's own login, kept
+    under the store's name as `settings` give it."""
+    block = settings.get("store")
+    store = str(block.get("class", "sqlite")) if isinstance(block, dict) else "sqlite"
+    return {store: login_parts, **{name: CONNECTORS[s.kind].login_secrets for s in files
                                    if s.kind in CONNECTORS and (name := login_name(s))}}
 
 
@@ -463,7 +465,7 @@ class Cerebro:
         self._mcp: dict[str, McpClient] = {}
         self._mcp_lock = threading.Lock()
         sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
-        self._logins.update(logins_of(sources.files))
+        self._logins.update(logins_of(sources.files, self.settings))
         if self.every is not None:
             self.every.refresh()  # read again with each source's own parse
         self.connectors = self._masked_connectors(sources, connectors)

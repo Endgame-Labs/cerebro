@@ -223,7 +223,7 @@ def _every_value(root: Path | None) -> Callable[[str], str]:
         for path in sorted((folder / "sources").glob("*.yaml")):
             with contextlib.suppress(Exception):  # a file that does not read names no login
                 files.append(read_source(path))
-        parts = functools.partial(login_secrets, logins_of(files))
+        parts = functools.partial(login_secrets, logins_of(files, settings if isinstance(settings, dict) else {}))
     except Exception:  # noqa: BLE001 - no store to read: the refusal is printed as it is
         stores = []
     scrubbers = []

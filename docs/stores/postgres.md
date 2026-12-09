@@ -63,14 +63,14 @@ Each way above gives this connection string:
 postgresql://cerebro:a-long-password@localhost:5432/team_wiki
 ```
 
-Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `store`, before `settings.yaml` names the store. Cerebro opens the store before it runs any command on the workspace, so it needs the string first.
+Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`, before `settings.yaml` names the store. Cerebro opens the store before it runs any command on the workspace, so it needs the string first.
 
 `secrets set` asks for the value at a hidden prompt:
 
 ```text
-$ cerebro secrets set store --workspace ~/wikis/team-wiki
-Value of store:
-kept     store in the workspace's secrets store
+$ cerebro secrets set postgres --workspace ~/wikis/team-wiki
+Value of postgres:
+kept     postgres in the workspace's secrets store
 ```
 
 Off a terminal, it reads the value from standard input instead.
@@ -104,10 +104,10 @@ Cerebro creates its tables in the schema `cerebro`, and Factoid creates its own 
 
 ## Change the connection string
 
-Run `cerebro secrets set store` again while the old string still connects. Once the old one fails, Cerebro can't open the workspace to change it. Then:
+Run `cerebro secrets set postgres` again while the old string still connects. Once the old one fails, Cerebro can't open the workspace to change it. Then:
 
 1. Take `store:` out of `settings.yaml` and run `cerebro trust`.
-2. Run `cerebro secrets set store` with the new string.
+2. Run `cerebro secrets set postgres` with the new string.
 3. Put `store:` back and run `cerebro trust` again.
 
 ## Delete the old SQLite files

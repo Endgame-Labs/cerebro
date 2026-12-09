@@ -1,7 +1,7 @@
 """Cerebro's store in a Postgres database: the workspace's data in the schema `cerebro`, and Factoid's beside it.
 
 A workspace names it in `settings.yaml` as `store: { class: postgres }`, and keeps the connection string in its
-secrets store as `store`, never in a file. Each write takes one transaction-level advisory lock first, so writes from
+secrets store as `postgres`, never in a file. Each write takes one transaction-level advisory lock first, so writes from
 every process apply one at a time, as on SQLite, and each `seq` is drawn under that lock: a lower one always commits
 first, which `changed_since` and the ledger rely on. Reads take no lock.
 """
@@ -22,7 +22,6 @@ import psycopg
 from psycopg import errors, sql
 
 from cerebro.store import (
-    MEND,
     OPEN_WAIT,
     Article,
     Compilation,
@@ -43,6 +42,7 @@ from cerebro.store import (
     error_line,
     identity_from,
     login,
+    mend,
     property_from,
     record_from,
     stands,
@@ -51,6 +51,7 @@ from cerebro.store import (
 
 from .schema import APPLICATION, LAYOUT, SCHEMAS, TABLES, copied
 
+LOGIN = "postgres"  # the secret the connection string is kept under: the store's own name, as settings.yaml names it
 WAIT = 30.0  # seconds a write waits for another process's before it says the store is busy
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
 
@@ -62,7 +63,7 @@ def refused(error: psycopg.Error, dsn: str) -> StoreError:
     unread = isinstance(error, psycopg.ProgrammingError) and error.sqlstate is None
     said = "it does not read as one" if unread else error_line(error, dsn)
     return StoreError(f"the store's database does not open ({said}): check that the server is up, or keep the right "
-                      f"connection string: {MEND}")
+                      f"connection string: {mend(LOGIN)}")
 
 
 def connected(dsn: str) -> psycopg.Connection[Any]:
@@ -94,12 +95,12 @@ class PostgresStore(Store):
 
     @classmethod
     def from_settings(cls, root: Path) -> PostgresStore:
-        workspace, dsn = login(root)
+        workspace, dsn = login(root, LOGIN)
         return cls(dsn, workspace)
 
     @classmethod
     def exists(cls, root: Path) -> bool:
-        with connected(login(root)[1]) as db:
+        with connected(login(root, LOGIN)[1]) as db:
             return db.execute("select to_regclass('cerebro.meta') is not null").fetchone()[0]
 
     def _stamp(self) -> None:

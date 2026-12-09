@@ -48,7 +48,7 @@ def workspace(root: Path, monkeypatch: pytest.MonkeyPatch, dsn: str | None) -> d
     root.mkdir()
     (root / "settings.yaml").write_text("id: wiki-1\nstore:\n  class: postgres\n")
     if dsn is not None:
-        open_secrets("wiki-1", root=root).set("store", dsn)
+        open_secrets("wiki-1", root=root).set("postgres", dsn)
     return {"id": "wiki-1", "store": {"class": "postgres"}}
 
 
@@ -68,7 +68,7 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
     with pytest.raises(StoreError) as refused:
         open_store(tmp_path / "wiki", settings)
     assert str(refused.value) == ("no login is kept for the store: take store: out of settings.yaml and run cerebro "
-                                  "trust, run cerebro secrets set store, then put store: back and run cerebro trust "
+                                  "trust, run cerebro secrets set postgres, then put store: back and run cerebro trust "
                                   "again")
     (tmp_path / "wiki" / "settings.yaml").write_text("store:\n  class: postgres\n")
     with pytest.raises(StoreError) as refused:
@@ -78,8 +78,8 @@ def test_a_workspace_whose_secrets_keep_no_connection_string_or_a_wrong_one_is_t
     (tmp_path / "wiki" / "settings.yaml").write_text("id: wiki-1\nstore:\n  class: postgres\n")
     for wrong in ("postgresql://cerebro:hunter2-k3y@127.0.0.1:1/wiki", "postgres//cerebro:hunter2-k3y@127.0.0.1/wiki",
                   "host=127.0.0.1 port=1 password=hunter2-k3y tailX-of-it"):  # a password with a space, unquoted
-        open_secrets("wiki-1", root=tmp_path / "wiki").set("store", wrong)
-        with pytest.raises(StoreError, match="does not open .* cerebro secrets set store, then put") as refused:
+        open_secrets("wiki-1", root=tmp_path / "wiki").set("postgres", wrong)
+        with pytest.raises(StoreError, match="does not open .* cerebro secrets set postgres, then put") as refused:
             open_store(tmp_path / "wiki", settings)
         said = str(refused.value)
         assert "hunter2" not in said and "tailX" not in said and "\n" not in said

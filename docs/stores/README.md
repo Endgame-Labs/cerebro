@@ -126,10 +126,10 @@ Import only from `cerebro.store`. Its `__all__` is the store contract, numbered 
 | `stands(field)` | Check whether a field's value stands. A protected field's never does, so don't index it for `_query` |
 | `utc_text(at)` | Turn a record's time into UTC text, to order `unread` |
 | `identity_from`, `compilation_from`, `property_from`, `record_from` | Read back a value you stored as JSON from `asdict` |
-| `login(root)` | Return the workspace's id and the login its secrets hold as `store`, such as a connection string |
+| `login(root, name)` | Return the workspace's id and the login its secrets hold under `name`, your store's own name, such as a connection string |
 | `error_line(error, login)` | Return an error's message on one line, with each part of the login masked |
 | `busy_line(path)` | Return the line to raise `StoreBusy` with |
-| `MEND` | Tell a person how to set the store's login, in an error that says it's missing or wrong |
+| `mend(name)` | Tell a person how to set the login kept under `name`, in an error that says it's missing or wrong |
 | `OPEN_WAIT` | Bound how long an open that must write waits for another writer. It's `brief_wait`'s default |
 
 ## Defaults you can override
