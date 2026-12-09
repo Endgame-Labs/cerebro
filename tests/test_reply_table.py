@@ -33,6 +33,7 @@ from cerebro.agent import Agent, Budget
 from cerebro.budget import RoundCut
 from cerebro.run import (
     CUT_LATER,
+    CUT_NOTHING,
     REVIEW,
     TOOK_REPLY,
     WROTE_NOTHING,
@@ -139,6 +140,8 @@ ROWS = [
     Row("writer", "A,S", "none", "failed", None),
     Row("writer", "E", "none", "failed", None),
     Row("writer", "C", "none", "failed", None),
+    Row("writer", "C,U", "none", "failed", None, CUT_NOTHING),
+    Row("writer", "C", "budget@2", "failed", None, CUT_NOTHING),
     Row("writer", "HI", "none", "done", "## Summary\n\n" + U),
     Row("writer", "HG", "none", "done", HG),
     Row("writer", "N", "none", WROTE_NOTHING, None),

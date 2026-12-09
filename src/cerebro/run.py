@@ -755,10 +755,10 @@ class _Candidates:
 
     def ended(self, run: Run, mask: Callable[[str], str] | None, cut: bool = False, error: str = "") -> None:
         """End the run on its replies that handed in nothing: it lands its latest candidate that carries the mark,
-        else a hand-in it holds, and its note says when its last reply was cut. With none, the run fails, so it runs
-        again, but a curator's ends with what it decided, and a subagent's wrote nothing, so its part stands, but for
-        one whose room or calls were spent or whose reply was cut."""
-        cut = cut or bool(self.replies) and self.replies[-1].cut  # one asked for again may have been answered
+        else a hand-in it holds, and its note says when its last reply was cut. With none, the run fails, as cut when
+        any reply was, so it runs again, but a curator's ends with what it decided, and a subagent's wrote nothing, so
+        its part stands, but for one whose room or calls were spent or whose reply was cut."""
+        cut = cut or any(reply.cut for reply in self.replies)
         last = CUT_NOTHING if cut else "" if not self.replies or self.replies[0].offered else SPENT_NOTHING
         if (got := self.latest()) is not None:
             self.land(run, got)
@@ -775,7 +775,7 @@ class _Candidates:
                                               self.agent.id, mask(error) if mask is not None else error)
         else:
             run.status, run.note = "failed", last
-        if cut and run.result is not None:
+        if cut and run.result is not None and self.replies[-1].cut:  # one asked for again may have been answered
             run.note = f"{run.note}, and {CUT_LATER}" if run.note else CUT_LATER
 
     def spent(self, run: Run, why: str) -> None:
@@ -985,8 +985,10 @@ NO_CALLS = "not run: this run has made every tool call its budget allows. Hand i
 DECIDE_LEFT = f"Make each decision your evidence supports now, with its tool, then end with {LEFT_OUT}."
 NO_ROOM_DECIDING = f"not run: this run has no room left for another tool reply. {DECIDE_LEFT}"
 NO_CALLS_DECIDING = f"not run: this run has made every tool call its budget allows. {DECIDE_LEFT}"
-CUT_AGAIN = ("Your last reply reached the model's output limit and was cut, so none of it lands. Write it again "
-             "shorter, so the whole of it fits in one reply.")  # told a writer once, after its first cut reply
+CUT_AGAIN = ("Your last reply reached the model's output limit and was cut, so none of it lands. That limit holds "
+             "your thinking and your text together, and thinking can spend half of it or more. Write the whole text "
+             "again to fit in one reply: think briefly, write each row shorter or group rows, and say in your text "
+             "what you grouped.")  # told a writer once, after its first cut reply
 DECIDE_NOTE = ("This run's room is short. Decide now from what you have, with your tools: make each decision your "
                f"evidence supports with its tool, then end with {LEFT_OUT}. A decision named only in a reply is not "
                "kept.")  # told a curator once, ahead of a turn, while it still has its tools
@@ -1484,7 +1486,7 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
         if not asked.offered or takes.writes and cut or not _calls(response):
             written = "".join(p.content for p in response.parts if isinstance(p, TextPart)).strip()
             takes.replied(written, asked.offered, cut, _calls(response))
-        if takes.writes and cut and not asked.cut:  # a writer's first cut reply is asked for again, shorter
+        if takes.writes and cut and not asked.cut and not room.spent():  # a writer's first, while its room lasts
             asked.cut = True
             raise ModelRetry(CUT_AGAIN)
         if takes.writes and cut:

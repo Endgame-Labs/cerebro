@@ -283,6 +283,7 @@ def test_a_turn_cut_at_its_output_limit_is_asked_for_again_once_and_a_second_cut
         again = PydanticRun(_each(lambda n, cut=cut: ModelResponse(parts=cut, finish_reason="length") if n == 0
                                   else ModelResponse(parts=[TextPart(fits)]))).run(AGENT, EVIDENCE, [lookup], Budget())
         assert again.status == "done" and again.result is not None and again.result.text == fits
+        assert again.note == TOOK_REPLY
         assert again.usage.requests == 2
         twice = PydanticRun(_each(lambda n, cut=cut: ModelResponse(parts=cut, finish_reason="length"))).run(
             AGENT, EVIDENCE, [lookup], Budget())
