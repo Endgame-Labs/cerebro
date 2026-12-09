@@ -374,11 +374,10 @@ class LocalApproval(Approval):
 
     def _list_declined(self) -> bool:
         """Whether the first run's list stands declined whole: its session is under way, a person accepted nothing of
-        it since it began and rejected some of it, and no row of it waits."""
+        it since it began, and no row of it waits."""
         session = _state(self.workspace) or {}
-        accepted, declined = _decided_since(self.workspace, str(session.get("at") or ""))
-        return session.get("status") not in (None, "done", DECLINED) and not accepted and bool(declined) \
-            and not self._waiting(session)
+        return session.get("status") not in (None, "done", DECLINED) \
+            and not _decided_since(self.workspace, str(session.get("at") or ""))[0] and not self._waiting(session)
 
     def _not_compiling(self, collections: list[str]) -> None:
         """Refuse, before anything is decided, a batch that accepts an article of one of `collections` a compile is
@@ -645,6 +644,7 @@ def begin(workspace: Cerebro, days: int = PREVIEW_DAYS) -> dict[str, Any] | None
         return session if session.get("status") != "done" else None
     if session is None and not in_first_run(workspace):
         return None
+    days = int((session or {}).get("days") or days)  # a first run begun again keeps the days the person chose
     session = {"status": "discovering", "at": stamp(workspace.clock()), "days": days, "read": False, "todo": None,
                "runs": [], "lists": {}, "unfinished": [], "raised": 0.0, "stopped": "", "cut": []}
     _save(workspace, session)
@@ -1096,8 +1096,10 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
     seam = approval or LocalApproval(workspace)
     out = Outcome(pile)
     rest: list[str] = []
-    # once a person approved any of the list, what they approved is built, and a build a stop cut short goes on
-    if (pile.waiting() or pile.stopped) and session.get("status") != BUILDING:
+    # once a person approved any of the list, what they approved is built, and a build a stop cut short goes on; a
+    # stopped list a person declined whole, with nothing left to wait, ends below
+    stood = pile.stopped and not _decided_since(workspace, since)[1]
+    if (pile.waiting() or stood) and session.get("status") != BUILDING:
         stamp_shown(workspace)
         if choose is None and not _decided_since(workspace, since)[0]:  # off a terminal, with nothing approved yet
             said = [pile.stopped] if pile.stopped else []  # a stop at the cap is said first
@@ -1133,7 +1135,7 @@ def _run(workspace: Cerebro, choose: Callable[[Pile], Choices | None] | None, sa
             if declined or shown:
                 _done(workspace)
             else:
-                _save(workspace, {"status": DECLINED, "at": stamp(workspace.clock())})
+                _save(workspace, {"status": DECLINED, "at": stamp(workspace.clock()), "days": session.get("days")})
                 workspace.store.set_state(FAILED, None)  # a first run that ran to a list ends the failures in a row
             said = "Nothing approved" if declined or shown else "Nothing to propose"
             return replace(out, lines=[*out.lines, f"{said}: the wiki starts empty; add with {form}.",

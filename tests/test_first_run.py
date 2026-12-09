@@ -806,15 +806,36 @@ def test_a_first_run_begun_with_its_days_keeps_them_with_its_session(tmp_path: P
         assert workspace.store.state(KEY)["days"] == 7 and {f.record for f in workspace.extraction.facts()} == set()
 
 
-def test_a_first_run_the_cap_cut_with_nothing_proposed_begins_again_at_the_next_run(tmp_path: Path) -> None:
+def test_a_first_run_the_cap_cut_with_nothing_proposed_begins_again_at_the_next_run_with_its_days(
+        tmp_path: Path) -> None:
+    from cerebro.first_run import begin
+
     root = lay_out_workspace(tmp_path, budget="  first_run_usd: 0.001\n", knowledge=True)
     script = Script({"things/curator": []}, spend=200_000)  # its one run spends past the cap and proposes nothing
     with open_it(root, script) as workspace:
+        begin(workspace, 30)  # as init begins it, with the days it asked
         out = run(workspace, choose=Choices.starter)
         assert out is not None and any(line.startswith("Nothing to propose: the wiki starts empty") for line in out.lines)
         assert in_first_run(workspace) and script.ran == ["things/curator"]
+        workspace.run_once(agents=False)  # cerebro distill between the two runs
         run(workspace, choose=Choices.starter)
         assert len(script.ran) > 1  # a new first run asks its curators again
+        assert workspace.store.state(KEY)["days"] == 30
+
+
+def test_a_list_the_cap_cut_and_a_person_rejected_whole_ends_the_first_run_at_the_list_or_the_next_run(
+        tmp_path: Path) -> None:
+    for at_the_list in (True, False):
+        script = Script({"things/curator": list(ADMITS)}, spend=200_000)
+        with open_it(lay_out_workspace(tmp_path / str(at_the_list), budget="  first_run_usd: 0.001\n",
+                                       knowledge=True), script) as workspace:
+            run(workspace, choose=None)  # off a terminal: the list the cap cut waits
+            workspace.call(YOU, "decide", {"reject": [p.id for p in proposals(workspace.store, "waiting")]})
+            if at_the_list:  # cerebro review's screen, after the rows were rejected
+                LocalApproval(workspace).apply(Choices())
+            else:
+                assert run(workspace, choose=None) is not None
+            assert not in_first_run(workspace) and distill_line(workspace) == ""
 
 
 def test_a_curator_the_cap_cut_at_discovery_is_not_asked_after_the_decision(tmp_path: Path) -> None:

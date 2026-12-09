@@ -214,7 +214,7 @@ gives a clear winner, leave it out with that reason instead of guessing.
 - **`authority`** says what it may do on its own: `admit`, `archive`, `merge`, and `split`. An act within it lands at once. Anything set to `false` waits for you in `cerebro review`.
 - **When a curator carries out what you asked,** such as a tell, it acts on your authority, whatever its `authority:` line says.
 - A file with no `authority:` line does none of the four on its own, and a kind the line leaves out is `false`.
-- A curator's first list waits for you, even with `authority: { admit: true }`. Once you decide one of its admits, `authority` applies.
+- A curator's first list waits for you, even with `authority: { admit: true }`. Once you accept one of its admits, `authority` applies.
 - A curator never undoes your decision, yes or no, until a new fact or record about it arrives, whatever `authority` says.
 - A curator on `change` is not woken by its own acts, or by a decision you make on what it alone proposed: only by what else changes in what it reads. A record from a source, a tell, another agent's write, or a decision that covers other curators' proposals too, such as approving a first run's list, still wakes it, even while it runs.
 - A curator's `evidence:` is what it sifts to find the articles to admit. A change there wakes that curator, never a writer.
