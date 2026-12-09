@@ -4,8 +4,8 @@ it is no failure. A reply is taken for its parts under the headings the agent's 
 the text under its heading; the turn a spent run ends on is read so: an agent of one heading, or a subagent, takes
 the text under its first heading or all of it, and one that names none takes all of it. With nothing handed in and
 nothing to take, at a normal end or after the run's room or calls were spent, the run fails and runs again, but a
-subagent's normal end wrote nothing, so its part stands. A turn cut at its output limit lands none of it, and the run
-fails there."""
+subagent's normal end wrote nothing, so its part stands. A turn cut at its output limit lands none of it, and is asked
+for again once, shorter: a second cut fails the run there."""
 
 from __future__ import annotations
 
@@ -272,19 +272,23 @@ def test_a_final_reply_made_while_tools_were_offered_is_a_normal_end_whatever_it
     assert late.status == "done" and late.result is not None and late.result.text == said
 
 
-# -- a cut turn ends the run
+# -- a cut turn is asked for again once, then ends the run
 
 
-def test_a_turn_cut_at_its_output_limit_lands_none_of_it_and_the_run_fails_there() -> None:
+def test_a_turn_cut_at_its_output_limit_is_asked_for_again_once_and_a_second_cut_lands_none_of_it() -> None:
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 
-    said = "## Summary\n\nHere is the report: the review moved [^f_1] to Mar"
+    said, fits = "## Summary\n\nHere is the report: the review moved [^f_1] to Mar", "## Summary\n\nThe review moved."
     for cut, kept in (([TextPart(said)], [said]), ([ToolCallPart("write_article", '{"text": "The review mo')], [])):
-        run = PydanticRun(_each(lambda n, cut=cut: ModelResponse(parts=cut, finish_reason="length") if n == 0
-                                else ModelResponse(parts=[TextPart("Sorry, I'll keep it short.")]))).run(
+        again = PydanticRun(_each(lambda n, cut=cut: ModelResponse(parts=cut, finish_reason="length") if n == 0
+                                  else ModelResponse(parts=[TextPart(fits)]))).run(AGENT, EVIDENCE, [lookup], Budget())
+        assert again.status == "done" and again.result is not None and again.result.text == fits
+        assert again.note == TOOK_REPLY
+        assert again.usage.requests == 2
+        twice = PydanticRun(_each(lambda n, cut=cut: ModelResponse(parts=cut, finish_reason="length"))).run(
             AGENT, EVIDENCE, [lookup], Budget())
-        assert run.status == "failed" and run.result is None and run.note == CUT_NOTHING
-        assert run.usage.requests == 1 and [e.text for e in run.transcript if e.role == "model"] == kept
+        assert twice.status == "failed" and twice.result is None and twice.note == CUT_NOTHING
+        assert twice.usage.requests == 2 and [e.text for e in twice.transcript if e.role == "model"] == kept * 2
 
 
 # -- what a subagent takes from its last turn
