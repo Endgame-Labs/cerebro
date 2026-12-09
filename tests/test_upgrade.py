@@ -593,12 +593,13 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
     assert [line for line in upgrade.upgrade(root) if line.startswith("merge")] == [merge]
 
 
-def test_an_upgrade_or_its_dry_run_of_a_store_that_cannot_back_itself_up_refuses_alike_and_leaves_nothing(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("lacks", ["backup", "restore"])
+def test_an_upgrade_or_its_dry_run_of_a_store_without_backup_or_restore_refuses_alike_and_leaves_nothing(
+        lacks: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
-    monkeypatch.setattr(SQLiteStore, "backup", store_module.Store.backup)
+    monkeypatch.setattr(SQLiteStore, lacks, getattr(store_module.Store, lacks))
     for dry_run in (True, False):
         with pytest.raises(NotImplementedError, match="cannot back itself up, so cerebro upgrade changed nothing"):
             upgrade.upgrade(root, dry_run=dry_run)
