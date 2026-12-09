@@ -111,7 +111,7 @@ def test_the_upgrade_command_says_what_it_offers_linked_at_a_terminal_reverts_an
     ours, guide = cerebro.__version__, f".cerebro/upgrade/{cerebro.__version__}/AGENTS.md"
     said = [f"upgraded  to {ours}. cerebro upgrade --revert restores the previous store and facts",
             (f"notice    {ours} has 1 new agent definition: point your coding agent at {guide} for instructions on how "
-            "to bring them in")]
+            "to bring it in")]
 
     def run(*flags: str) -> str:
         done = CliRunner().invoke(main, ["upgrade", *flags, "--workspace", str(root)], prog_name="cerebro")
@@ -654,9 +654,13 @@ def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_
     with _opens(root) as workspace:
         assert waiting in workspace.status()["notices"]
     assert upgrade.upgrade(root)[1:] == [f"notice    {waiting}"]
-    shutil.rmtree(into)  # as the coding agent does once it brought them in
+    for path in changed[1:]:
+        (root / path).write_text(template[path].read_text())
+    shutil.rmtree(into)  # as the coding agent does once it brought in what it would
     with _opens(root) as workspace:
-        assert waiting not in workspace.status()["notices"]
+        notices = workspace.status()["notices"]
+    assert waiting not in notices
+    assert f"{ours} has 1 new agent definition: run cerebro upgrade to lay it out for your coding agent" in notices
 
 
 def test_status_and_the_upgrade_of_a_workspace_with_a_file_not_in_utf_8_say_what_they_say_and_do_not_crash(
