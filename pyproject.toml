@@ -14,6 +14,7 @@ dependencies = [
     "keyring>=25.7.0",
     "markdown-it-py==4.3.0",
     "mcp==2.3.0",
+    "packaging>=24.0",  # to read the releases of Cerebro a store package requires
     "pydantic-ai-slim[openai,anthropic]==2.69.0",
     "pyyaml==6.0.3",
     "textual>=8.2,<9",

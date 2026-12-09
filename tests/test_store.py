@@ -268,7 +268,7 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
     installed(tmp_path, "shelf", "cerebro-core<99,>=0.0.1", {"shelf": "ShelfStore", "older": "OlderShelfStore"})
     installed(tmp_path, "later", "cerebro-core>=98,<99", {"later": "ShelfStore"})
     spellings = ("cerebro_core>=0.0.1,<99", "Cerebro-Core~=0.1", "cerebro.core>0.0.1",
-                 "cerebro-core[postgres] (>=0.0.1) ; python_version >= '3'")
+                 "cerebro-core[postgres] (>=0.0.1) ; python_version >= '3'", "cerebro-core==0.1.*")
     for n, spelt in enumerate(spellings):
         installed(tmp_path, f"spelt{n}", spelt, {f"spelt{n}": "ShelfStore"})
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -276,13 +276,13 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
         with open_store(tmp_path, {"store": {"class": name}}) as store:
             assert type(store) is ShelfStore
     for name, made in (("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1"),
-                       ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core>=98,<99")):
+                       ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98")):
         with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is {made}, and this is "
                                                      f"Cerebro .* install a {made.split()[0]} made for it$"):
             open_store(tmp_path, {"store": {"class": name}})
     with pytest.raises(StoreSettingsError, match="^settings.yaml store.class shlef is not a store installed beside "
                                                  "Cerebro: check its spelling, or install the package that gives it. "
-                                                 "Installed: later, older, .*shelf, spelt0, spelt1, spelt2, spelt3$"):
+                                                 "Installed: later, older, .*shelf, spelt0, spelt1, spelt2, spelt3, spelt4$"):
         open_store(tmp_path, {"store": {"class": "shlef"}})
 
 

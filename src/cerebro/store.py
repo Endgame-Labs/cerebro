@@ -63,6 +63,9 @@ from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import Any, Self
 
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
+
 from .article import Article, Citation, Compilation, Identity, Property, joined, stands
 from .caller import Caller
 from .connector import Record
@@ -725,39 +728,22 @@ def _store_class(name: str) -> type[Store]:
     return found
 
 
-# A package's requirement on cerebro-core, its name in any spelling: the version spec, without extras or a marker.
-CEREBRO_CORE = re.compile(r"(?i)cerebro[-_.]+core\s*(?:\[[^\]]*\])?\s*\(?\s*([<>=!~][^;)]*)?\)?\s*(?:;.*)?")
-
-
 def _supported(found: type[Store], point: EntryPoint) -> None:
-    """Refuse a class a package gives by name unless it keeps this `CONTRACT` and its package's requirement on
-    cerebro-core takes this release."""
+    """Refuse a class a package gives by name unless it keeps this `CONTRACT` and its package's requirements read, with
+    one on cerebro-core that states a range holding this release. A Cerebro of no release, run from a tree, passes."""
     from . import __version__
 
     package = point.dist  # each point `entry_points` gives names the package it came in
-    spec = next((m[1] or "" for need in package.requires or [] if (m := CEREBRO_CORE.fullmatch(need))), "")
-    if found.contract != CONTRACT or not _takes(spec, __version__):
+    try:
+        needs = [Requirement(need) for need in package.requires or []]
+    except InvalidRequirement:
+        needs = []
+    spec = next((need.specifier for need in needs if canonicalize_name(need.name) == "cerebro-core"), None)
+    if found.contract != CONTRACT or not spec or (release(__version__) and not spec.contains(__version__)):
         raise StoreSettingsError(f"settings.yaml store.class {point.name} is {package.name} {package.version}, made "
-                                 f"for store contract {found.contract} and cerebro-core{spec}, and this is Cerebro "
-                                 f"{__version__} with store contract {CONTRACT}: install a {package.name} made for it")
-
-
-def _takes(spec: str, version: str) -> bool:
-    """Whether each clause of a version spec, such as >=0.1.11,<0.2, holds for `version`, by release numbers alone. A
-    spec with no clause, or one it cannot read, takes none, and a version of no release, as a tree's, any other."""
-    clauses = [re.fullmatch(r"\s*(~=|==|!=|<=|>=|<|>)\s*([\d.]+)\s*", clause) for clause in spec.split(",")]
-    if not all(clauses) or any(release(c[2]) is None for c in clauses):
-        return False
-    if (ours := release(version)) is None:
-        return True
-    for op, want in (c.groups() for c in clauses):
-        theirs = release(want)
-        width = max(len(ours), len(theirs))
-        a, b = ours + (0,) * (width - len(ours)), theirs + (0,) * (width - len(theirs))
-        if not {"==": a == b, "!=": a != b, "<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b,
-                "~=": a >= b and ours[:len(theirs) - 1] == theirs[:-1]}[op]:
-            return False
-    return True
+                                 f"for store contract {found.contract} and cerebro-core{spec or ''}, and this is "
+                                 f"Cerebro {__version__} with store contract {CONTRACT}: install a {package.name} made "
+                                 "for it")
 
 
 def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
