@@ -14,16 +14,42 @@ Install it beside Cerebro. Give the same `--with` each time you run `uv tool ins
 $ uv tool install cerebro-core --with cerebro-store-postgres
 ```
 
-Give each workspace a database of its own. Factoid's search needs the `vector` extension, from pgvector, and a superuser makes it once:
+### Run Postgres on your machine
 
-```sql
-create role cerebro login password 'a-long-password';
-create database team_wiki owner cerebro;
-\c team_wiki
-create extension vector;
+Give each workspace a database of its own, with the `vector` extension from pgvector, which Factoid's search needs. Each way below makes one.
+
+With Docker, run the image Cerebro's own tests use. Give it a few seconds to start, then make the extension:
+
+```text
+$ docker run -d --name cerebro-db -p 127.0.0.1:5432:5432 \
+    -e POSTGRES_USER=cerebro -e POSTGRES_PASSWORD=a-long-password -e POSTGRES_DB=team_wiki \
+    -v cerebro-db:/var/lib/postgresql/data \
+    pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87
+$ docker exec cerebro-db psql -U cerebro -d team_wiki -c "create extension vector"
 ```
 
-Use a password of 6 characters or more, so Cerebro can mask it. Put the connection string in a file, such as `url.txt`:
+With Homebrew on a Mac, use Postgres 18, since Homebrew's pgvector is built for Postgres 18 and 19:
+
+```text
+$ brew install postgresql@18 pgvector
+$ brew services start postgresql@18
+$ export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
+$ psql postgres -c "create role cerebro login password 'a-long-password'" -c "create database team_wiki owner cerebro"
+$ psql team_wiki -c "create extension vector"
+```
+
+On Ubuntu 24.04, use its own Postgres 16 and pgvector packages:
+
+```text
+$ sudo apt install postgresql postgresql-16-pgvector
+$ sudo service postgresql start
+$ sudo -u postgres psql -c "create role cerebro login password 'a-long-password'" -c "create database team_wiki owner cerebro"
+$ sudo -u postgres psql -d team_wiki -c "create extension vector"
+```
+
+On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` in place of the two packages above. On a server you run already, make the role and the database the same way, and have a superuser run `create extension vector` in it.
+
+Each way gives the same connection string. Use a password of 6 characters or more, so Cerebro can mask it. Put the connection string in a file, such as `url.txt`:
 
 ```text
 postgresql://cerebro:a-long-password@localhost:5432/team_wiki

@@ -14,7 +14,8 @@ import pytest
 from cerebro_store_postgres import PostgresStore
 from cerebro_store_postgres.store import WRITE
 from factoid.stores import Postgres
-from psycopg.conninfo import make_conninfo
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from cerebro.search import DurableIndex
 from cerebro.secrets import open_secrets
@@ -111,7 +112,8 @@ def test_a_database_another_program_layout_or_workspace_made_or_a_role_may_not_r
         PostgresStore(dsn, "wiki-2")
     role = f"reader_{make_conninfo(dsn).rpartition('cerebro_test_')[2][:12]}"
     with psycopg.connect(dsn, autocommit=True) as db:
-        db.execute(f"create role {role} login")
+        db.execute(sql.SQL("create role {} login password {}").format(  # the server's password, if it asks one
+            sql.Identifier(role), sql.Literal(conninfo_to_dict(dsn).get("password") or "unasked")))
     try:
         with pytest.raises(StoreError, match=r"does not open \(permission denied for schema cerebro\): check"):
             PostgresStore(make_conninfo(dsn, user=role), "wiki-1")
