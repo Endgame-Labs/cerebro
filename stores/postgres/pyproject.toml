@@ -1,16 +1,8 @@
 [project]
 name = "cerebro-store-postgres"
-version = "0.1.0"
-description = "Keeps a Cerebro workspace, and the facts Factoid reads from it, in one Postgres database. Early."
-readme = { content-type = "text/markdown", text = """\
-Keeps a [Cerebro](https://github.com/Endgame-Labs/cerebro) workspace, and the facts Factoid reads from it, in one \
-Postgres database. It's early.
-
-Install it beside Cerebro with `uv tool install cerebro-core --with cerebro-store-postgres`, then name it in the \
-workspace's `settings.yaml` as `store: { class: postgres }`. \
-[docs/stores.md](https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores.md#keep-a-workspace-in-postgres) says \
-how to set up the database and keep its connection string.
-""" }
+version = "0.1.12"
+description = "Stores a Cerebro workspace in Postgres, with Factoid's facts included."
+readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
 authors = [{ name = "Endgame Labs, Inc." }]
