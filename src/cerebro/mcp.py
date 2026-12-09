@@ -60,6 +60,7 @@ import anyio
 import uvicorn
 import yaml
 from mcp.server.context import ServerRequestContext
+from mcp.server.lowlevel import NotificationOptions
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as Refusal
 from mcp.server.mcpserver.exceptions import UnexpectedToolError
@@ -1916,12 +1917,16 @@ def serve_stdio(workspace: Cerebro) -> None:
 class _Refused(MCPServer):
     """A server for a workspace that refused to open: it answers a client and lists Cerebro's own tools as any server
     does, and each tool call opens the workspace again with `reopen`, so a refusal that has passed, such as an upgrade
-    under way, is answered as an open workspace answers. While it still refuses, a call returns the refusal's line,
+    under way, is answered as an open workspace answers. Once open, it lists the open workspace's tools, an app's
+    among them, and tells the client its list changed. While it still refuses, a call returns the refusal's line,
     so the person reads in their client what to run."""
 
     line = ""
     reopen: Callable[[], MCPServer] | None = None
     opened: MCPServer | None = None
+
+    async def list_tools(self) -> list[Any]:
+        return await (super().list_tools() if self.opened is None else self.opened.list_tools())
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if self.opened is None and self.reopen is not None:
@@ -1929,6 +1934,9 @@ class _Refused(MCPServer):
                 self.opened = await anyio.to_thread.run_sync(self.reopen)
             except Refusal as refused:
                 self.line = str(refused)
+            else:  # a client of the handshake era hears it on the session, one of 2026-07-28 on subscriptions/listen
+                await context.session.send_tool_list_changed()
+                await context.notify_tools_changed()
         if self.opened is None:
             raise Refusal(self.line)
         return await self.opened.call_tool(name, arguments, context)
@@ -1948,7 +1956,8 @@ async def _stdio(made: MCPServer) -> None:
     """The SDK's own run over standard input and output, with each request it cannot read answered."""
     async with stdio_server() as (read, write):
         low = made._lowlevel_server
-        await low.run(_Answering(read, write), write, low.create_initialization_options())
+        await low.run(_Answering(read, write), write, low.create_initialization_options(
+            NotificationOptions(tools_changed=True)))  # a refused session's tools change once a call opens it
 
 
 class _Answering:
