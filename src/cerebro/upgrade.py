@@ -1,8 +1,8 @@
 """`cerebro upgrade`: move a workspace's data forward to this release, after a backup that reverts it, and offer the
-release's newer agent definitions without changing a file of the person's.
+release's new or updated files without changing a file of the person's.
 
 An upgrade takes the store's own layout steps, if it has any, and records this release in the store. Each template
-file this release has a newer definition of, told by comparing the workspace's files with every release's texts, is
+file this release has a newer copy of, told by comparing the workspace's files with every release's texts, is
 laid out under `.cerebro/upgrade/<release>/`, with the text it came from where Cerebro can tell, and an `AGENTS.md`
 that tells a coding agent how to bring them in. Agent files are the person's, to change and to undo.
 
@@ -42,27 +42,28 @@ from .tokens import USED
 __all__ = ["UpgradeError", "revert", "upgrade"]
 
 BACKUPS = Path(".cerebro") / "backups"
-UPGRADE = Path(".cerebro") / "upgrade"  # this release's newer agent definitions, for a coding agent to bring in
+UPGRADE = Path(".cerebro") / "upgrade"  # this release's new or updated files, for a coding agent to bring in
 FACTOID_FILES = ("store.db", "store.db-wal", "index.db", "index.db-wal")  # its calls.db is a cache, and goes as it is
 
 
 RUNNING = "a cerebro process, such as serve, is running on this workspace: stop it, then try again"
 DRY_RUN = "dry run   nothing was changed: run cerebro upgrade to make these changes"
-GUIDE = """# Bring in Cerebro {release}'s agent definitions
+GUIDE = """# Bring in Cerebro {release}'s new or updated files
 
-`cerebro upgrade` changed none of this workspace's files. Cerebro {release} has newer definitions of the files listed
-below. Bring them in for the person:
+`cerebro upgrade` changed none of this workspace's files. Cerebro {release} has new or updated copies of the files
+listed below. Bring them in for the person:
 
 - `new/<path>` is the release's copy of the file at `<path>` in the workspace, the folder that holds `.cerebro/`.
 - `base/<path>`, where there is one, is the release's copy the person's file came from. What changed between the two
-  is the release's change. A file with no `base/` copy is a new definition.
+  is the release's change. A file with no `base/` copy is new.
 
 For each file:
 
-1. Fold the release's change into the person's file, and keep their own edits. Add a new definition as it is, unless
+1. Fold the release's change into the person's file, and keep their own edits. Add a new file as it is, unless
    the person has a file of their own in its place.
-2. Check every source the copy names, in a `source:` list or a line that asks a source for something, against the
-   files in `sources/`. Use the person's own source names, and leave out what reads a source they do not have.
+2. Where the release's copy names a source, as in `source: [local, slack]`, check that the person has it: their
+   sources are the files in `sources/`. Use their name for it. Where it names a source they lack, take out only that
+   source and keep the rest of the line.
 3. Skip a change that does not fit this workspace, and tell the person which and why.
 
 Then run `cerebro agents list` and fix what it says. Last, remove this folder, `.cerebro/upgrade/{release}/`.
@@ -153,8 +154,6 @@ def _ours() -> str:
     return __version__
 
 
-
-
 def _template_texts() -> dict[str, dict[str, str]]:
     """The files of each template as this release lays them down, by the path each takes in a workspace: `base`, which
     every workspace gets, then each template's own."""
@@ -165,7 +164,7 @@ def _template_texts() -> dict[str, dict[str, str]]:
 
 def _planned(root: Path, store: Store) -> Plan:
     """The plan of an upgrade of the workspace at `root`: its store's layout steps, whether to record this release, and
-    each file of a template the workspace uses that this release has a newer definition of, told by
+    each file of a template the workspace uses that this release has a newer copy of, told by
     the files alone. A file is set beside the release text closest to it, this release's among them, the older on a
     tie, and offered unless that text is this release's: a file whose text matches no release is set beside the
     closest all the same. A missing file is offered only when no release before had it, and a file this release no
@@ -209,7 +208,7 @@ def _text(path: Path) -> str | None:
 
 
 def _lay_out(root: Path, plan: Plan) -> None:
-    """Lay out each offered definition under `.cerebro/upgrade/<release>/`, beside the text it came from where known,
+    """Lay out each offered file under `.cerebro/upgrade/<release>/`, beside the text it came from where known,
     with the guide that tells a coding agent how to bring them in, written last."""
     into = root / UPGRADE / _ours()
     shutil.rmtree(into, ignore_errors=True)
@@ -234,10 +233,10 @@ def _summary(plan: Plan, notices: list[str]) -> list[str]:
 
 
 def _announced(plan: Plan) -> list[str]:
-    """The line that says how many definitions an upgrade laid out, and where a coding agent reads how to bring them
+    """The line that says how many files an upgrade laid out, and where a coding agent reads how to bring them
     in, or none."""
     n = len(plan.offered)
-    return [(f"notice    {_ours()} has {n} new agent definition{'s' * (n != 1)}: point your coding agent at "
+    return [(f"notice    {_ours()} has {n} new or updated file{'s' * (n != 1)}: point your coding agent at "
             f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring {'them' if n != 1 else 'it'} "
             "in")] if n else []
 
@@ -245,7 +244,7 @@ def _announced(plan: Plan) -> list[str]:
 def _detail(plan: Plan, notices: list[str]) -> list[str]:
     """What a dry run says the upgrade would do, file by file."""
     lines = [f"store     {line}" for line in plan.layout]
-    lines += [f"offer     {path}: {'added' if before is None else 'a new definition'} in {_ours()}"
+    lines += [f"offer     {path}: {'new' if before is None else 'updated'} in {_ours()}"
               for path, (before, _) in plan.offered.items()]
     lines += [f"gone      {path}: not in {_ours()}, and your file stays" for path in plan.gone]
     return lines + [f"notice    {line}" for line in notices]
@@ -326,7 +325,7 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
                         "upgrade finishes it, and cerebro upgrade --revert restores the previous store and facts")
             return None
         plan = _planned(root, store)
-        if not (stopped or plan.layout or plan.record):  # no backup: only the definitions it offers are laid out
+        if not (stopped or plan.layout or plan.record):  # no backup: only the files it offers are laid out
             said.append(f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade")
             if plan.offered and not (root / UPGRADE / _ours() / "AGENTS.md").is_file():
                 if dry_run:
@@ -396,12 +395,17 @@ def _backup(root: Path, folder: Path, store: Store, plan: Plan) -> None:
     _kept(folder, manifest)
 
 
-def _drop_stopped(root: Path, store: Store) -> None:
-    """Drop each backup a kill stopped before its manifest was kept, when the upgrade had changed nothing yet."""
-    for stopped in (root / BACKUPS).glob("*/"):
+def _drop_stopped(root: Path, store: Store) -> list[str]:
+    """Drop each backup a kill stopped before its manifest was kept, when the upgrade had changed nothing yet, and
+    give a line for each."""
+    said: list[str] = []
+    for stopped in sorted((root / BACKUPS).glob("*/")):
         if not (stopped / "manifest.json").is_file():
             store.drop_backup(stopped.name)
             shutil.rmtree(stopped)
+            said.append(f"removed   {stopped.relative_to(root)}/, the part-made backup of an upgrade that stopped "
+                        "before it changed anything, so it had nothing to revert")
+    return said
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -411,11 +415,9 @@ def _copy(source: Path, target: Path) -> None:
     shutil.copyfile(source, target)
 
 
-
-
 def revert(root: Path) -> list[str]:
     """Put the store and Factoid's files of the workspace at `root` back as its latest upgrade found them, from that
-    upgrade's backup, and remove the backup and the definitions it offered. Refused, with nothing changed, while
+    upgrade's backup, and remove the backup and the files it offered. Refused, with nothing changed, while
     another upgrade or revert runs, or something came into the store since, which revert would lose."""
     try:
         settings = read_settings(root)  # refused for a folder its owner has not trusted, before the lock is written
@@ -427,8 +429,10 @@ def revert(root: Path) -> list[str]:
 
 def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
     with open_store(root, settings) as store:
-        _drop_stopped(root, store)
+        removed = _drop_stopped(root, store)
     folder = _latest(root)
+    if folder is None and removed:  # cleaning up was all there was to do
+        return removed
     if folder is None:
         raise UpgradeError(f"there is no upgrade to revert: {BACKUPS}/ holds no backup")
     manifest = _manifest(folder)
@@ -450,7 +454,7 @@ def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
     try:
         if store.cursor() == manifest["cursor"]:  # as its backup: a revert a kill stopped put everything back already
             _refuse_held(root, store)
-            return _cleared(root, folder, manifest, store)
+            return [*removed, *_cleared(root, folder, manifest, store)]
         token = _take(root, store, unchanged)  # no pass starts from here on
 
         def unchanged_then_put_back() -> None:
@@ -464,13 +468,13 @@ def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
         except BaseException:
             _give_back(root, store, token)
             raise
-        return _cleared(root, folder, manifest, store)
+        return [*removed, *_cleared(root, folder, manifest, store)]
     finally:
         store.close()
 
 
 def _cleared(root: Path, folder: Path, manifest: dict[str, Any], store: Store) -> list[str]:
-    """Remove the definitions offered, then the store's copy, then the backup, its manifest last, so a kill part way
+    """Remove the files offered, then the store's copy, then the backup, its manifest last, so a kill part way
     leaves a revert to finish, and give what revert says: what to do next only when this Cerebro does not run on the
     store put back."""
     shutil.rmtree(root / UPGRADE / manifest["to"], ignore_errors=True)

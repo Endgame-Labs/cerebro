@@ -8,6 +8,8 @@ Write the agents that write your wiki. A context agent is one markdown file: its
 cerebro agents new projects/atlas
 ```
 
+This writes `agents/projects/atlas.md` with a placeholder prompt and `heartbeat: [manual]`, which runs it only by hand. Replace its contents with this:
+
 ```markdown
 ---
 evidence:
@@ -285,7 +287,7 @@ compiled_at: '2026-11-20T16:56:28Z'
 ---
 ```
 
-So an agent's `query { "source": "projects", "filters": { "launch_date": "2026-12-09" } }` finds it.
+So `query { "from": "projects", "launch_date": "2026-12-09" }` finds it.
 
 **A field follows the facts.** An agent sets a field from the facts it's given, so when a new fact moves the date, its next run sets the new one. A source's own fields reach agents the same way, as facts such as "The phase of Atlas is beta."
 
@@ -304,7 +306,7 @@ To relate an article to others, list their ids in its `linked` field. Only an ac
 The link is kept once, on the article that links. To find what links to an article, an agent queries a collection with `linked`:
 
 ```text
-query { "source": "people", "filters": { "linked": "projects/atlas" } }
+query { "from": "people", "linked": "projects/atlas" }
 ```
 
 In an agent file, `linked: this` finds what links to the article being written, and `articles: [this.linked]` loads the articles it links to. `read` counts what links to an article, by collection. An archived article is no longer counted or found, and nothing is edited. A link to an article that was merged leads to the one it was merged into.

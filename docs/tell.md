@@ -155,10 +155,10 @@ tell { "text": "Atlas is cancelled, archive it.", "target": "projects/atlas" }
 
 `cerebro serve --once` runs one pass now. `cerebro review` and `cerebro status` list what is accepted and not carried out yet. To take one back before its curator acts, `retract` its `p_` id.
 
-To fix a key or a link, say it in plain words with kind `article.edit`, and the curator works out the change:
+To fix a key or a link, say it in plain words with kind `edit`, and the curator works out the change:
 
 ```text
-tell { "text": "Alder's domain is alder.example, not alder.com.", "target": "things/alder", "kind": "article.edit" }
+tell { "text": "Alder's domain is alder.example, not alder.com.", "target": "things/alder", "kind": "edit" }
 ```
 
 A change you state in full goes through the [act tools](mcp.md#admit-edit-archive-merge-and-split) instead, and lands at once.

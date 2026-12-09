@@ -34,6 +34,7 @@ Add a `pyproject.toml` beside it:
 [project]
 name = "custom-store"
 version = "0.1.0"
+requires-python = ">=3.13"
 ```
 
 Install the folder beside Cerebro, or Cerebro can't import the class. With `--with-editable`, an edit to `custom_store.py` takes effect at the next command.

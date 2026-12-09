@@ -77,6 +77,7 @@ def test_init_status_trust_and_forget_on_a_small_workspace_never_say_brain(tmp_p
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "notes-wiki"
     said = [run("init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC")]
+    (root / "extensions.py").write_text("")  # so trust names the agents an app it loads may bring
     said += [run("status", "--workspace", str(root)), run("trust", str(root)), run("serve", "--once", "--workspace",
                                                                                      str(root))]
     said += [run("init", str(root)), run("trust", str(tmp_path)), run("secrets", "list", "--workspace", str(root))]

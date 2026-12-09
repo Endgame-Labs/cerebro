@@ -193,7 +193,7 @@ Tell the person, in a few lines:
 - What needs them: each `key`, `login`, `price`, `failing`, `held`, `failed`, `notice`, `pending`, `review`, `expire`, `waiting` or `refused` line from that same output, and what its last line names after `Check:`.
 - What Cerebro proposes: `cerebro review --json --workspace <folder>` lists it. Show them each proposal's `id`, `change`, `target` and `reason`. Accept only the ones they approve, with `cerebro review --accept <id>,<id> --workspace <folder>`, and use `--reject` for any they turn down.
 - What to try first: ask their agent about an article, add a note, and read one article under `<folder>/articles/`.
-- After they update Cerebro with `uv tool upgrade cerebro-core`: stop `cerebro serve`, then run `cerebro upgrade --workspace <folder>`, which backs the workspace up first and changes no agent file. If it says the release has new agent definitions, follow `.cerebro/upgrade/<release>/AGENTS.md` to bring them in. `cerebro upgrade --revert` restores the previous store and facts, not agent files. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
+- After they update Cerebro with `uv tool upgrade cerebro-core`: stop `cerebro serve`, then run `cerebro upgrade --workspace <folder>`, which backs the workspace up first and changes no agent file. If it says the release has new or updated files, follow `.cerebro/upgrade/<release>/AGENTS.md` to bring them in. `cerebro upgrade --revert` restores the previous store and facts, not agent files. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
 
 ## On a Mac with Claude Desktop
 
