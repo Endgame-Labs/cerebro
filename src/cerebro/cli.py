@@ -1340,7 +1340,8 @@ def status(root: Path | None, as_json: bool) -> None:
             _print_json({"root": str(target), "trusted": False, "allows": allowed})
             return
         _echo(f"workspace {target}", cap=None)
-        _echo(f"trust     not trusted, so cerebro runs nothing of it: cerebro trust {shell_path(target)} would allow this",
+        said = trusting.MOVED if trusting.calls_moved(target) else "not trusted"
+        _echo(f"trust     {said}, so cerebro runs nothing of it: cerebro trust {shell_path(target)} would allow this",
               cap=None)
         for line in allowed:
             _echo(line, cap=None)
