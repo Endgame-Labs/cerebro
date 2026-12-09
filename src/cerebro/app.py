@@ -1447,14 +1447,20 @@ class Cerebro:
 
     def _upgrade_due(self) -> list[str]:
         """The notice that this Cerebro is later than the one that made the workspace or last upgraded it, none
-        recorded counting as earlier, and one for each release whose offered agent definitions wait."""
+        recorded counting as earlier, and one for each release whose offered agent definitions wait. With neither, one
+        when this release has new definitions of the workspace's files, as a clone trusted on it may."""
         from . import __version__
-        from .upgrade import waiting
+        from .upgrade import Plan, offers, waiting
 
         held, mine = release(self.store.state(RELEASE)), release(__version__)
         due = mine is not None and (held is None or held < mine)
-        return ["this workspace is from an older Cerebro: run cerebro upgrade, which backs it up first"] * due + \
-            waiting(self.root)
+        if lines := ["this workspace is from an older Cerebro: run cerebro upgrade, which backs it up first"] * due + \
+                waiting(self.root):
+            return lines
+        offers(self.root, plan := Plan(since=__version__))
+        n = len(plan.offered)
+        return [(f"{__version__} has {n} new agent definition{'s' * (n != 1)}: run cerebro upgrade to lay them out "
+                "for your coding agent")] if n else []
 
     def class_notices(self) -> list[str]:
         """A line for each agent file whose facts evidence filters on a kind of fact the facts layer does not give,

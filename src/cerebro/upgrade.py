@@ -47,10 +47,11 @@ FACTOID_FILES = ("store.db", "store.db-wal", "index.db", "index.db-wal")  # its 
 
 
 RUNNING = "a cerebro process, such as serve, is running on this workspace: stop it, then try again"
+DRY_RUN = "dry run   nothing was changed: run cerebro upgrade to make these changes"
 GUIDE = """# Bring in Cerebro {release}'s agent definitions
 
-`cerebro upgrade` moved this workspace's data to Cerebro {release} and changed none of its files. Cerebro {release} has
-newer definitions of the files listed below. Bring them in for the person:
+`cerebro upgrade` changed none of this workspace's files. Cerebro {release} has newer definitions of the files listed
+below. Bring them in for the person:
 
 - `new/<path>` is the release's copy of the file at `<path>` in the workspace, the folder that holds `.cerebro/`.
 - `base/<path>`, where there is one, is the release's copy the person's file came from. What changed between the two
@@ -155,7 +156,7 @@ def _ours() -> str:
 def _planned(root: Path, store: Store) -> Plan:
     held = store.state(RELEASE)
     plan = Plan(since=held or "older", layout=store.migrate_layout(dry_run=True), record=held != _ours())
-    _offers(root, plan)
+    offers(root, plan)
     return plan
 
 
@@ -167,7 +168,7 @@ def _template_texts() -> dict[str, dict[str, str]]:
                                     _bundled_files(name).items() if path not in base} for name in templates()}}
 
 
-def _offers(root: Path, plan: Plan) -> None:
+def offers(root: Path, plan: Plan) -> None:
     """Add to `plan` each file of a template the workspace uses that this release has a newer definition of, told by
     the files alone. A file is set beside the release text closest to it, this release's among them, the older on a
     tie, and offered unless that text is this release's: a file whose text matches no release is set beside the
@@ -229,16 +230,21 @@ def _summary(plan: Plan, notices: list[str]) -> list[str]:
     if files := list(dict.fromkeys(line.split(":", 1)[0] for line in notices)):
         lines.append(f"notices   {', '.join(files)}: cerebro status says what to change in each")
     lines.append(f"upgraded  to {_ours()}. cerebro upgrade --revert restores the previous store and facts")
-    if n := len(plan.offered):
-        lines.append(f"notice    {_ours()} has {n} new agent definition{'s' * (n != 1)}: point your coding agent at "
-                     f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring them in")
-    return lines
+    return lines + _announced(plan)
+
+
+def _announced(plan: Plan) -> list[str]:
+    """The line that says how many definitions an upgrade laid out, and where a coding agent reads how to bring them
+    in, or none."""
+    n = len(plan.offered)
+    return [(f"notice    {_ours()} has {n} new agent definition{'s' * (n != 1)}: point your coding agent at "
+            f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring them in")] if n else []
 
 
 def _detail(plan: Plan, notices: list[str]) -> list[str]:
     """What a dry run says the upgrade would do, file by file."""
     lines = [f"store     {line}" for line in plan.layout]
-    lines += [f"offer     {path}: {'new' if before is None else 'newer'} in {_ours()}"
+    lines += [f"offer     {path}: {'added' if before is None else 'a new definition'} in {_ours()}"
               for path, (before, _) in plan.offered.items()]
     lines += [f"gone      {path}: not in {_ours()}, and your file stays" for path in plan.gone]
     return lines + [f"notice    {line}" for line in notices]
@@ -319,17 +325,21 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
                         "upgrade finishes it, and cerebro upgrade --revert restores the previous store and facts")
             return None
         plan = _planned(root, store)
-        if not (stopped or plan.layout or plan.record or plan.offered and
-                not (root / UPGRADE / _ours() / "AGENTS.md").is_file()):
-            said.extend([f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade",
-                         *(f"notice    {line}" for line in waiting(root))])
+        if not (stopped or plan.layout or plan.record):  # no backup: only the definitions it offers are laid out
+            said.append(f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade")
+            if not plan.offered or (root / UPGRADE / _ours() / "AGENTS.md").is_file():
+                said.extend(f"notice    {line}" for line in waiting(root))
+            elif dry_run:
+                said.extend([*_detail(plan, []), DRY_RUN])
+            else:
+                _lay_out(root, plan)
+                said.extend(_announced(plan))
             return None
         folder = last if stopped else root / BACKUPS / f"{plan.since}-{now():%Y%m%d-%H%M%S}"
         if type(store).backup is Store.backup or type(store).restore is Store.restore:  # revert needs both
             Store.backup(store, folder.name)  # refuses, with the line that says so
         if dry_run:
-            said.extend([f"backup    {folder.relative_to(root)}/", *_detail(plan, load(root).notices),
-                         "dry run   nothing was changed: run cerebro upgrade to make these changes"])
+            said.extend([*_detail(plan, load(root).notices), DRY_RUN])
             return None
         if not stopped:
             _backup(root, folder, store, plan)

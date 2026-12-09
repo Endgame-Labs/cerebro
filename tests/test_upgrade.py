@@ -147,6 +147,8 @@ def test_what_the_upgrade_command_prints_is_masked_of_every_secret_the_workspace
         (root / "agents" / "things" / f"{name}.md").write_text(
             "---\nevidence:\n  - facts: { about: this, latest: false }\n---\n\n# Instructions\n\nWrite it.\n")
     _as_in("0.1.9", root, "agents/digests/index.md")  # so the upgrade offers a definition, and links its guide
+    with SQLiteStore(root / DEFAULT_PATH) as store:
+        store.set_state(RELEASE, None)  # as a workspace an older Cerebro made, so it moves the store and says so
     monkeypatch.setattr(cli, "_terminal_out", lambda: True)
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
@@ -240,7 +242,7 @@ def test_a_workspace_an_older_release_made_upgrades_and_reverts_its_data_byte_fo
     _made_by(made, root)
     tighten([root / ".cerebro"], root)  # as the fixture's first open would
     before, counts = _held(root), _counts(root)
-    upgrade.upgrade(root, dry_run=True)
+    assert not [line for line in upgrade.upgrade(root, dry_run=True) if line.startswith("backup")]
     assert _held(root) == before and not (root / upgrade.BACKUPS).exists()
     upgrade.upgrade(root)
     assert tighten([root / ".cerebro"], root) == []
@@ -631,14 +633,18 @@ def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_
     def files() -> dict[Path, bytes]:
         return {p: p.read_bytes() for p in root.rglob("*") if p.is_file() and ".cerebro" not in p.parts}
 
-    before = files()
-    assert [line for line in upgrade.upgrade(root, dry_run=True) if line.startswith(("offer", "gone"))] == [
-        f"offer     {path}: newer in {ours}" for path in changed]
+    before, current = files(), f"current   this workspace holds Cerebro {ours}'s data already: nothing to upgrade"
+    with _opens(root) as workspace:
+        assert (f"{ours} has 3 new agent definitions: run cerebro upgrade to lay them out for your coding agent"
+                in workspace.status()["notices"])
+    assert upgrade.upgrade(root, dry_run=True) == [
+        current, *(f"offer     {path}: a new definition in {ours}" for path in changed), upgrade.DRY_RUN]
     waiting = (f"{ours}'s new agent definitions are waiting: point your coding agent at .cerebro/upgrade/{ours}/"
                "AGENTS.md for instructions on how to bring them in")
-    assert upgrade.upgrade(root)[-1] == (f"notice    {ours} has 3 new agent definitions: point your coding agent at "
-                                         f".cerebro/upgrade/{ours}/AGENTS.md for instructions on how to bring them in")
-    assert files() == before
+    assert upgrade.upgrade(root) == [current, (f"notice    {ours} has 3 new agent definitions: point your coding agent "
+                                               f"at .cerebro/upgrade/{ours}/AGENTS.md for instructions on how to bring "
+                                               "them in")]
+    assert files() == before and not (root / upgrade.BACKUPS).exists()
     into, template = root / upgrade.UPGRADE / ours, scaffold._bundled_files("gtm")
     history = json.loads((scaffold.TEMPLATES / "history.json").read_text())
     for path in changed:
@@ -651,6 +657,20 @@ def test_a_cloned_workspace_is_offered_each_newer_definition_beside_the_text_it_
     shutil.rmtree(into)  # as the coding agent does once it brought them in
     with _opens(root) as workspace:
         assert waiting not in workspace.status()["notices"]
+
+
+def test_a_template_file_the_person_deleted_is_not_offered_and_one_the_release_added_is(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = scaffold.init(tmp_path / "ws", template="gtm", environ={}).root
+    history, added = json.loads((scaffold.TEMPLATES / "history.json").read_text()), "agents/people/curator.md"
+    for files in history["releases"].values():  # as a release that adds it, which no release before had
+        del files["gtm"][added]
+    (tmp_path / "history.json").write_text(json.dumps(history))
+    monkeypatch.setattr(upgrade, "TEMPLATES", tmp_path)
+    for path in ("agents/calls/curator.md", added):  # the first deleted by the person
+        (root / path).unlink()
+    assert [line for line in upgrade.upgrade(root, dry_run=True) if line.startswith("offer")] == [
+        f"offer     {added}: added in {cerebro.__version__}"]
 
 
 @pytest.mark.parametrize("lacks", ["backup", "restore"])
