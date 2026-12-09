@@ -298,6 +298,11 @@ def _landing_key(compilation: Compilation) -> tuple[Any, ...]:
     return (compilation.heading, compilation.text, compilation.whole, tuple(map(astuple, compilation.citations)))
 
 
+# The methods of `Store` that check and mask what they are given, then call the store's own of their name.
+CHECKED = ("create", "set_identity", "write_compilation", "set_field", "query", "keep", "keep_unread", "append",
+           "set_state")
+
+
 class Store:
     """The storage hooks. A store for a higher volume workspace implements these and passes the `Store` suite.
 
@@ -314,6 +319,15 @@ class Store:
     # The `CONTRACT` a class a package gives by name keeps, checked as it loads, with the releases of Cerebro its
     # package requires.
     contract: int | None = None
+
+    def __init_subclass__(cls, **options: Any) -> None:
+        """Refuse a store that defines one of `CHECKED` itself, which would keep what Cerebro never masked."""
+        super().__init_subclass__(**options)
+        if own := [name for name in CHECKED if name in vars(cls)]:
+            one = len(own) == 1
+            raise StoreError(f"{cls.__name__} defines its own {joined(own)}, which skip{'s' * one} Cerebro's masking, "
+                             f"so secrets could be stored unmasked: rename {'it' if one else 'them'} "
+                             f"{joined(['_' + name for name in own])}")
 
     def scrubbing(self) -> Callable[[str], str] | None:
         """The mask one write uses: of every value the secrets store holds when `masks` is set, else `scrub`."""
@@ -780,6 +794,8 @@ def _store_class(name: str) -> type[Store]:
     except ImportError as error:
         raise StoreSettingsError(f"settings.yaml store.class {name} does not import ({error}): install the package "
                                  "that holds it, or name it as module:Class") from None
+    except StoreError as error:  # a class `Store` refuses as it is defined
+        raise StoreSettingsError(f"settings.yaml store.class {name}: {error}") from None
     if not (isinstance(found, type) and issubclass(found, Store)):
         raise StoreSettingsError(f"settings.yaml store.class {name} is not a Store class: name a subclass of "
                                  "cerebro.store.Store as module:Class")

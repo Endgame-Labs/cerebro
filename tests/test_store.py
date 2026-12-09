@@ -32,6 +32,7 @@ from cerebro.store import (
     SQLiteStore,
     Store,
     StoreBusy,
+    StoreError,
     StoreSettingsError,
     Where,
     append_later,
@@ -310,6 +311,23 @@ def test_store_settings_no_store_can_open_are_refused_with_one_line(tmp_path: Pa
         open_store(tmp_path, {"store": block})
     assert "\n" not in str(refused.value) and str(refused.value).startswith("settings.yaml store")
     assert not (tmp_path / ".cerebro").exists()
+
+
+def test_a_store_that_defines_a_method_cerebro_masks_through_is_refused_as_it_is_defined(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(StoreError, match="^OwnAppend defines its own append, which skips Cerebro's masking, so secrets "
+                                         "could be stored unmasked: rename it _append$"):
+        class OwnAppend(SQLiteStore):
+            def append(self, log: str, data: dict[str, object]) -> LogRow:
+                return super().append(log, data)
+    (tmp_path / "own_store.py").write_text("from cerebro.fakes import MemoryStore\n\n\nclass OwnStore(MemoryStore):\n"
+                                           "    def create(self, identity): ...\n    def append(self, log, data): ...\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(StoreSettingsError) as refused:
+        open_store(tmp_path, {"store": {"class": "own_store:OwnStore"}})
+    assert str(refused.value) == ("settings.yaml store.class own_store:OwnStore: OwnStore defines its own create and "
+                                  "append, which skip Cerebro's masking, so secrets could be stored unmasked: rename "
+                                  "them _create and _append")
 
 
 def test_an_exclusive_block_holds_against_a_writer_in_another_process(tmp_path: Path) -> None:
