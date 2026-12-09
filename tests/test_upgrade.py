@@ -346,6 +346,38 @@ def test_an_upgrade_a_kill_stopped_is_finished_or_reverted_from_its_first_backup
     assert _held(root) == before
 
 
+def test_an_upgrade_that_changed_nothing_has_its_store_drop_the_backup_it_made(tmp_path: Path,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "ws"
+    _made_by(min(os.listdir(FIXTURES), key=release), root)
+    dropped: list[str] = []
+    monkeypatch.setattr(SQLiteStore, "drop_backup", lambda store, label: dropped.append(label))
+
+    def killed(*args: object) -> str:
+        raise KeyboardInterrupt  # as a kill at that step, before the upgrade changed anything
+
+    def beaten(*args: object) -> str:
+        raise UpgradeError(RUNNING)  # as another process that took the workspace while this one backed it up
+
+    def stopped_at(owner: object, step: str, day: int, then: Any = killed) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, step, then)
+            with pytest.raises((KeyboardInterrupt, UpgradeError)):
+                upgrade.upgrade(root, now=lambda: datetime(2026, 1, day))
+
+    stopped_at(SQLiteStore, "backup", 1)  # as a store that keeps its copy outside the backup's folder
+    stopped_at(upgrade, "_copy", 2)  # once the store is backed up, before the manifest is written
+    with pytest.raises(UpgradeError, match="no upgrade to revert"):
+        upgrade.revert(root)
+    assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000"]
+    stopped_at(upgrade, "_take", 3)  # once the manifest is written, before the upgrade took the workspace
+    upgrade.revert(root)
+    stopped_at(upgrade, "_take", 4, beaten)
+    assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000", "0103-000000",
+                                                                    "0104-000000"]
+    assert not any((root / upgrade.BACKUPS).iterdir())
+
+
 def test_revert_of_a_store_kept_outside_the_state_folder_leaves_no_copy_of_it(tmp_path: Path) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     (root / DEFAULT_PATH).unlink()

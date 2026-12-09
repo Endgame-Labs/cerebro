@@ -390,6 +390,20 @@ def test_two_workspaces_in_one_process_keep_their_facts_apart(tmp_path: Path) ->
     two.close()
 
 
+def test_a_store_that_says_where_the_facts_layer_keeps_its_data_has_factoid_keep_it_there(tmp_path: Path) -> None:
+    from factoid.stores import Sqlite
+
+    class Beside(MemoryStore):
+        def facts_settings(self) -> dict[str, Any]:
+            return {"store": Sqlite(path=str(tmp_path / "beside.db"))}
+
+    handler = FactoidExtraction(tmp_path, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=Beside(),
+                                client=ScriptedModels())
+    handler.extract(MEMO)
+    handler.close()
+    assert (tmp_path / "beside.db").is_file() and not (tmp_path / STATE / "store.db").exists()
+
+
 def test_two_workspaces_extracting_at_once_in_two_threads_keep_their_facts_apart(tmp_path: Path) -> None:
     one, ones = on_factoid(tmp_path / "one")
     two, twos = on_factoid(tmp_path / "two")

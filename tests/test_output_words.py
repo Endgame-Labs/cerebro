@@ -91,8 +91,9 @@ def test_no_mcp_tool_description_and_no_read_names_a_section_or_a_hand_in(tmp_pa
 
 def test_every_message_the_code_spells_calls_a_part_a_part_and_names_no_hand_in() -> None:
     found = []
-    for path in sorted(SRC.rglob("*.py")):
-        name = path.relative_to(SRC).as_posix()
+    stores = SRC.parents[1] / "stores"  # the store packages kept beside Cerebro, whose lines a person reads too
+    for path in sorted([*SRC.rglob("*.py"), *stores.glob("*/src/**/*.py")]):
+        name = path.relative_to(SRC if path.is_relative_to(SRC) else stores).as_posix()
         allowed = SPELLED_ALONE.get(name, set())
         tree = ast.parse(path.read_text(encoding="utf-8"))
         docs = {id(node.body[0].value) for node in ast.walk(tree)
@@ -1508,6 +1509,18 @@ def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice
         monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
         seen = [both, workspace.keys_lacking(), *(n for n in workspace.notices if n.startswith("models.decision is "))]
     assert all(seen) and not [line for line in seen if words.search(line) or WORDS.search(line)], seen
+
+
+def test_the_refusal_of_a_store_that_defines_a_method_cerebro_masks_through_says_no_section_brain_or_page() -> None:
+    from cerebro.store import Store, StoreError
+
+    words, lines = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE), []
+    for names in (["append"], ["append", "create"]):
+        try:
+            type("Own", (Store,), dict.fromkeys(names, lambda self: None))
+        except StoreError as error:
+            lines.append(str(error))
+    assert len(lines) == 2 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
 def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: Path) -> None:

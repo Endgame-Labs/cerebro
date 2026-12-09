@@ -14,7 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 # One job: the lint, the suite and the diagram check, on what uv.lock pins,
-# with the postgres extra, so the psycopg driver test runs too. No type check
+# with the postgres extra, so the psycopg driver test runs too, and the
+# Postgres store's tests on a Postgres server beside the job. No type check
 # and no Dockerfile build run here.
 
 jobs:
@@ -23,6 +24,20 @@ jobs:
     timeout-minutes: 15
     env:
       UV_PYTHON: "3.13"
+      # The server below, which the Postgres store's tests make a database on for each test.
+      CEREBRO_TEST_POSTGRES: "host=127.0.0.1 hostaddr=127.0.0.1 port=5432 user=postgres dbname=postgres"
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.0-pg17@sha256:40b404964359299eefdd5f8518facf1886c562848cf4de13b6eaf91cb70c2b87
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust  # a server for this job alone, reached only from it
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # v10 has no moving major tag (the last is v7), so the pin names a release.
@@ -34,8 +49,10 @@ jobs:
       - name: Install from the lock
         run: uv sync --locked --extra postgres
       - name: Lint
-        run: uv run ruff check src tests checks apps
+        run: uv run ruff check src tests checks apps stores
       - name: Tests
         run: uv run pytest
+      - name: The Postgres store's tests
+        run: uv run pytest stores/postgres
       - name: Diagrams match their specs
         run: uv run python docs/diagrams/build.py --check

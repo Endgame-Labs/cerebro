@@ -122,10 +122,12 @@ from .secrets import (
 from .source import SourceError, SourceFile, Sources, load_sources, read_source
 from .store import (
     DEFAULT_PATH,
+    LOGIN,
     RELEASE,
     SchemaError,
     Store,
     behind_line,
+    login_parts,
     open_store,
     release,
     scrubbed,
@@ -405,8 +407,9 @@ def environment_mask() -> Mask:
 
 
 def logins_of(files: Iterable[SourceFile]) -> dict[str, Callable[[str], list[str]]]:
-    """Each source's login name, and how its kind reads the login kept under it."""
-    return {name: CONNECTORS[s.kind].login_secrets for s in files if s.kind in CONNECTORS and (name := login_name(s))}
+    """Each source's login name, and how its kind reads the login kept under it, after the store's own login."""
+    return {LOGIN: login_parts, **{name: CONNECTORS[s.kind].login_secrets for s in files
+                                   if s.kind in CONNECTORS and (name := login_name(s))}}
 
 
 def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, value: str) -> list[str]:
