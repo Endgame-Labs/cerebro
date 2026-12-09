@@ -502,7 +502,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     (root / "local" / "notes.md").write_text("A note to read.\n")
     claude_file = home / ".claude.json"
     answers = [
-        "Rowan@Quillmoor.example",                         # you: only the email profile.md lacks
+        "Rowan Vale", "Rowan@Quillmoor.example",           # you: the name and email profile.md lacks
         ENTER, 2, 1, 0, DONE,                              # models: as they are; compilation, the first provider, its first model
         0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", DONE,  # keys: each proven, then kept; Done
         0, 0, 1, 1, None, DONE,                            # clients: Claude Desktop written; Claude Code shown
@@ -511,10 +511,9 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     proofs = Proofs()
     w, screen, ran = walk(root, home, answers, Claude(claude_file), proofs)
     checks, then = w.all()
-    assert [prompt for prompt, _, _ in screen.asked] == ["Your work email [Enter to skip]", "Fireworks API key",
-                                                         "Typesafe API key", guided.PREVIEW]
-    assert front(root / "profile.md")["identity"] == {"email": ["Rowan@quillmoor.example"]}
-    assert "you       profile.md name field is empty" in screen.said
+    assert [prompt for prompt, _, _ in screen.asked] == ["Your name [Enter to skip]", "Your work email [Enter to skip]",
+                                                         "Fireworks API key", "Typesafe API key", guided.PREVIEW]
+    assert front(root / "profile.md")["identity"] == {"name": "Rowan Vale", "email": ["Rowan@quillmoor.example"]}
     assert "domains   none in workspace.md: people at your own domains count as your side once its identity: " \
            "domains: lists them" in screen.said
     chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"]
@@ -532,16 +531,16 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     assert screen.read_lines and screen.read_lines[0][0] == "1. Run this command in a terminal"
     assert ran == ["lobby", "first run of 7 days"]
     # the stand-in first run writes nothing, as Done after discovery does, so serve --once comes back to it
-    assert checks == ["profile.md `name` field is empty"] and then == "cerebro serve --once"
+    assert checks == [] and then == "cerebro serve --once"
 
 
 def test_escape_on_the_first_screen_leaves_the_walk_and_input_that_ends_writes_nothing_and_the_first_run_waits(
         tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     files = {name: (root / name).read_bytes() for name in ("settings.yaml", "workspace.md")}
-    w, screen, ran = walk(root, home, ["", None])  # no email, then Escape on Model provider
+    w, screen, ran = walk(root, home, ["", "", None])  # no name or email, then Escape on Model provider
     assert w.all() == (["profile.md `name` field is empty"], "") and ran == []
-    assert [head[0] for head, _ in screen.menus] == ["Model provider"] and not screen.asked[1:]
+    assert [head[0] for head, _ in screen.menus] == ["Model provider"] and not screen.asked[2:]
     w, screen, ran = walk(root, home, [])
     checks, then = w.all()
     assert not (root / "profile.md").exists() and not home.exists()
@@ -883,7 +882,7 @@ def test_run_again_the_walk_shows_what_is_set_and_asks_nothing_more(tmp_path: Pa
 def test_run_again_a_wrong_email_is_refused_by_the_flags_own_check_and_asked_again_and_written_whole(
         tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, ["ann lee@quillmoor.example", "x: y@quillmoor.example", "ann@quillmoor.example"])
+    w, screen, _ = walk(root, home, ["", "ann lee@quillmoor.example", "x: y@quillmoor.example", "ann@quillmoor.example"])
     w.you()
     assert [line for line in screen.said if "want one address" in line] == [
         "          email 'ann lee@quillmoor.example': want one address, such as sam.rivera@quillmoor.example",
@@ -970,7 +969,7 @@ def test_escape_on_model_provider_keeps_the_new_workspace_and_says_setup_stopped
         stopped = f"Setup stopped. Run {printer.key('cerebro init')} again to finish."
         assert got.output.rstrip("\n").splitlines()[-1] == stopped
         root = scaffold.init(tmp_path / f"{name}-again", timezone="UTC", environ={}).root
-        drawing.answers = ["", None]  # run again: no name or email, then Escape on Model provider
+        drawing.answers = ["", "", None]  # run again: no name or email, then Escape on Model provider
         again = CliRunner().invoke(cli.main, ["init", str(root)], color=True)
         assert again.output.rstrip("\n").splitlines()[-2:] == [
             f"{printer.mark(Mark.WARNING)} Check: profile.md {printer.accent('name')} field is empty", stopped]
