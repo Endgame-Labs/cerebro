@@ -39,6 +39,7 @@ packages = ["src/cerebro"]
 
 [dependency-groups]
 dev = [
+    "cerebro-store-postgres",  # the Postgres store, from this repository, so its tests run here
     "cmarkgfm==2025.10.22",
     "cryptography==50.0.2",
     "mutmut==3.8.1",
@@ -47,6 +48,9 @@ dev = [
     "pytest-xdist==3.8.0",
     "ruff==0.17.5",
 ]
+
+[tool.uv.sources]
+cerebro-store-postgres = { path = "stores/postgres", editable = true }
 
 [tool.ruff]
 line-length = 120

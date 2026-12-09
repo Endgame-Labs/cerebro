@@ -1,0 +1,543 @@
+"""Cerebro's store in a Postgres database: the workspace's data in the schema `cerebro`, and Factoid's beside it.
+
+A workspace names it in `settings.yaml` as `store: { class: postgres }`, and keeps the connection string in its
+secrets store as `store`, never in a file. Each write takes one transaction-level advisory lock first, so writes from
+every process apply one at a time, as on SQLite, and each `seq` is drawn under that lock: a lower one always commits
+first, which `changed_since` and the ledger rely on. Reads take no lock.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import threading
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import asdict, replace
+from pathlib import Path
+from typing import Any
+
+import psycopg
+from psycopg import errors
+
+from cerebro.article import Article, Compilation, Identity, Property, stands
+from cerebro.connector import Record, one_line
+from cerebro.connectors.database import DatabaseConnector
+from cerebro.search import DurableIndex
+from cerebro.secrets import Scrubber, SecretNotFound, open_secrets
+from cerebro.store import (
+    OPEN_WAIT,
+    LogRow,
+    SchemaError,
+    Store,
+    StoreBusy,
+    StoreError,
+    StoreUnwritable,
+    Where,
+    _scalar,
+    busy_line,
+    check_id,
+    check_value,
+    check_where,
+    compares,
+    compilation_from,
+    footnoted,
+    identity_from,
+    made_unique,
+    property_from,
+    record_from,
+    scrubbed,
+    utc,
+)
+from cerebro.trust import settings_id
+from cerebro.window import utc_text
+
+from .schema import APPLICATION, LAYOUT, SCHEMAS, TABLES, copied
+
+SECRET = "store"  # the name the workspace's secrets store keeps the connection string under
+WAIT = 30.0  # seconds a write waits for another process's before it says the store is busy
+WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
+UNWRITABLE = (errors.ReadOnlySqlTransaction, errors.InsufficientPrivilege, errors.DiskFull)
+
+
+def connection_string(root: Path) -> str:
+    """The connection string the secrets store of the workspace at `root` keeps for its store."""
+    workspace = settings_id(root)
+    if not workspace:
+        raise StoreError("settings.yaml has no id, which opens the secrets store the postgres store reads its "
+                         "connection string from: add a line such as id: notes-wiki")
+    try:
+        return open_secrets(workspace, root=root).get(SECRET)
+    except SecretNotFound:
+        raise StoreError(f"the secrets store keeps no {SECRET}, the connection string the postgres store reads: "
+                         f"while settings.yaml names no store, keep it with cerebro secrets set {SECRET}, then name "
+                         "the store again") from None
+
+
+def connected(dsn: str) -> psycopg.Connection[Any]:
+    """A connection to the store's database, or a refusal that says why with the connection string masked."""
+    try:
+        return psycopg.connect(dsn, autocommit=True, application_name=APPLICATION, prepare_threshold=None)
+    except psycopg.Error as error:
+        hide = Scrubber.of(DatabaseConnector.login_secrets(dsn))
+        raise StoreError(f"the store's database does not open ({one_line(hide(str(error)))}): check the connection "
+                         f"string kept as {SECRET}, and that the server is up") from None
+
+
+class PostgresStore(Store):
+    """The store in one Postgres database. One connection per store, shared by its threads under a lock."""
+
+    contract = 1
+    releases = ("0.1.11", "0.2")
+
+    def __init__(self, dsn: str):
+        self.dsn = dsn
+        self._lock, self._depth, self._waits = threading.RLock(), 0, threading.local()
+        self.conn = connected(dsn)
+        self.conn.execute("set search_path to cerebro")
+        try:
+            self._stamp()
+        except BaseException:
+            self.conn.close()
+            raise
+
+    @classmethod
+    def from_settings(cls, root: Path) -> PostgresStore:
+        return cls(connection_string(root))
+
+    @classmethod
+    def exists(cls, root: Path) -> bool:
+        with connected(connection_string(root)) as db:
+            return db.execute("select to_regclass('cerebro.meta') is not null").fetchone()[0]
+
+    def _stamp(self) -> None:
+        """Make the tables in a new database, and refuse one that holds another program's or another layout. A store
+        made already is only read, so an open never waits behind another process's write."""
+        if self._layout() == {"application": APPLICATION, "layout": LAYOUT}:
+            return
+        with self.brief_wait(OPEN_WAIT), self._tx() as db:
+            db.execute("create schema if not exists cerebro")
+            if (meta := self._layout()) is None:
+                if db.execute("select 1 from information_schema.tables where table_schema = 'cerebro'").fetchone():
+                    raise SchemaError("schema cerebro of the store's database holds another program's tables: give "
+                                      "Cerebro a database of its own")
+                for statement in TABLES.split(";"):
+                    db.execute(statement)
+                db.execute("insert into meta values ('application', %s), ('layout', %s)", (APPLICATION, LAYOUT))
+            elif meta != {"application": APPLICATION, "layout": LAYOUT}:
+                raise SchemaError("schema cerebro of the store's database was made by another version of the "
+                                  "postgres store, which this one cannot read: install the version that made it")
+
+    def _layout(self) -> dict[str, str] | None:
+        if not self._all("select to_regclass('cerebro.meta') is not null")[0][0]:
+            return None
+        return dict(self._all("select key, value from meta where key in ('application', 'layout')"))
+
+    def close(self) -> None:
+        with self._lock:
+            self.conn.close()
+
+    def search_index(self) -> DurableIndex:
+        from .index import PostgresIndex
+
+        return PostgresIndex(self)
+
+    def facts_settings(self) -> dict[str, Any]:
+        """Factoid's store and index in the schema `factoid`. The `vector` type its index needs is made in `public`
+        first, where the index looks: Factoid makes it on a path that starts with the role's own schema, which for a
+        role named cerebro is this store's, and a restore drops that schema."""
+        from factoid.postgres import PostgresIndex as FactsIndex
+        from factoid.stores import Postgres
+
+        with self._lock:
+            self.conn.execute("create extension if not exists vector schema public")
+        return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
+
+    # -- transactions: a write under the advisory lock, and a read of one snapshot
+    @contextmanager
+    def brief_wait(self, seconds: float = OPEN_WAIT) -> Iterator[None]:
+        before = getattr(self._waits, "seconds", WAIT)
+        self._waits.seconds = min(seconds, before)
+        try:
+            yield
+        finally:
+            self._waits.seconds = before
+
+    @contextmanager
+    def _tx(self) -> Iterator[psycopg.Connection[Any]]:
+        """One write under the store's lock; inside another, a savepoint of it."""
+        with self._lock:
+            if self._depth:
+                self._depth += 1
+                try:
+                    with self.conn.transaction():
+                        yield self.conn
+                finally:
+                    self._depth -= 1
+                return
+            self._depth = 1
+            try:
+                with self.conn.transaction():
+                    self._take_lock()
+                    yield self.conn
+            except UNWRITABLE as error:
+                raise StoreUnwritable(f"the store cannot be written ({one_line(error)}). A command that only reads "
+                                      "still answers from it, and one that changes it goes once that is fixed") from None
+            finally:
+                self._depth = 0
+
+    def _take_lock(self) -> None:
+        """Wait for the write lock as long as this thread's wait, then say the store is busy."""
+        wait, taken = getattr(self._waits, "seconds", WAIT), True
+        try:
+            if wait <= 0:
+                taken = self.conn.execute("select pg_try_advisory_xact_lock(%s)", (WRITE,)).fetchone()[0]
+            else:
+                self.conn.execute(f"set local lock_timeout = {math.ceil(wait * 1000)}")
+                self.conn.execute("select pg_advisory_xact_lock(%s)", (WRITE,))
+                self.conn.execute("set local lock_timeout = 0")
+        except errors.LockNotAvailable:
+            taken = False
+        if not taken:
+            raise StoreBusy(busy_line(None))
+
+    @contextmanager
+    def exclusive(self) -> Iterator[None]:
+        with self._tx():
+            yield
+
+    @contextmanager
+    def _snapshot(self) -> Iterator[psycopg.Connection[Any]]:
+        with self._lock:
+            if self._depth:
+                yield self.conn
+                return
+            with self.conn.transaction():
+                self.conn.execute("set transaction isolation level repeatable read, read only")
+                yield self.conn
+
+    def _all(self, sql: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:
+        with self._lock:
+            return self.conn.execute(sql, params).fetchall()
+
+    # -- articles
+    @staticmethod
+    def _collection(db: psycopg.Connection[Any], id: str) -> str:
+        row = db.execute("select collection from articles where id = %s", (id,)).fetchone()
+        if row is None:
+            raise StoreError(f"article {id} does not exist: create its identity first")
+        return str(row[0])
+
+    @staticmethod
+    def _changed(db: psycopg.Connection[Any], kind: str, id: str) -> int:
+        return int(db.execute("insert into changes (kind, id) values (%s, %s) returning seq", (kind, id)).fetchone()[0])
+
+    @staticmethod
+    def _names(identity: Identity) -> list[str]:
+        return sorted({identity.title.casefold(), *(alias.casefold() for alias in identity.aliases)})
+
+    def create(self, identity: Identity) -> None:
+        check_id(identity.id)
+        identity = self.titled(identity)
+        with self._tx() as db:
+            if db.execute("select 1 from articles where id = %s", (identity.id,)).fetchone():
+                raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
+            db.execute("insert into articles values (%s, %s, %s, %s, %s)", (
+                identity.id, identity.collection, identity.title.casefold(), self._names(identity),
+                json.dumps(asdict(identity))))
+            self._index_keys(db, identity)
+            self._changed(db, "article", identity.id)
+
+    def set_identity(self, identity: Identity) -> None:
+        identity = self.titled(identity)
+        with self._tx() as db:
+            collection = self._collection(db, identity.id)
+            if collection != identity.collection:
+                raise StoreError(f"article {identity.id} is in {collection}, and its collection cannot change: "
+                                 "create an article in the other collection")
+            db.execute("update articles set title = %s, names = %s, body = %s where id = %s", (
+                identity.title.casefold(), self._names(identity), json.dumps(asdict(identity)), identity.id))
+            self._index_keys(db, identity)
+            self._changed(db, "article", identity.id)
+
+    @staticmethod
+    def _index_keys(db: psycopg.Connection[Any], identity: Identity) -> None:
+        db.execute("delete from keys where article_id = %s", (identity.id,))
+        rows = [(identity.id, key, str(v).lower()) for key, values in identity.keys.items() for v in values]
+        if rows:
+            db.cursor().executemany("insert into keys values (%s, %s, %s)", rows)
+
+    def write_compilation(self, compilation: Compilation) -> list[str]:
+        compilation, changed, noted, quoted, _ = self.landed(compilation)
+        with self._tx() as db:
+            self._collection(db, compilation.article)
+            db.execute(
+                "insert into compilations values (%s, %s, (select coalesce(max(position), -1) + 1 from compilations "
+                "where article_id = %s), %s) on conflict (article_id, heading) do update set body = excluded.body",
+                (compilation.article, compilation.heading, compilation.article, json.dumps(asdict(compilation))))
+            self._changed(db, "article", compilation.article)
+        return [*changed, *footnoted(quoted), *noted]
+
+    def delete_compilation(self, article: str, heading: str) -> None:
+        with self._tx() as db:
+            if db.execute("delete from compilations where article_id = %s and heading = %s",
+                          (article, heading)).rowcount:
+                self._changed(db, "article", article)
+
+    def set_field(self, article: str, name: str, prop: Property) -> None:
+        check_value(article, name, prop.value)
+        name, prop = self.valued(name, prop)
+        body = {"value": prop.value, "by": asdict(prop.by), "at": utc(prop.at, article, name), "cites": prop.cites}
+        with self._tx() as db:
+            collection = self._collection(db, article)
+            db.execute("insert into properties values (%s, %s, %s) on conflict (article_id, field) do update set "
+                       "body = excluded.body", (article, name, json.dumps(body)))
+            self._reindex(db, collection, article, name, body["value"])
+            self._changed(db, "article", article)
+
+    def drop_field(self, article: str, name: str) -> None:
+        with self._tx() as db:
+            collection = self._collection(db, article)
+            if db.execute("delete from properties where article_id = %s and field = %s", (article, name)).rowcount:
+                self._reindex(db, collection, article, name, None)
+                self._changed(db, "article", article)
+
+    @staticmethod
+    def _reindex(db: psycopg.Connection[Any], collection: str, article: str, field: str, value: Any) -> None:
+        """Index a field's value, one row per item that compares. A protected field's written value never stands, as
+        `article.stands` says, so it is not indexed."""
+        db.execute("delete from property_values where article_id = %s and field = %s", (article, field))
+        value, rows = value if stands(field) else None, []
+        for item in value if isinstance(value, list) else [value]:
+            if (scalar := _scalar(item)) is not None:
+                rows.append((collection, article, field, *((scalar[1], None) if scalar[0] == "n" else (None, scalar[1]))))
+        if rows:
+            db.cursor().executemany("insert into property_values values (%s, %s, %s, %s, %s)", rows)
+
+    @staticmethod
+    def _assemble(db: psycopg.Connection[Any], id: str) -> Article | None:
+        row = db.execute("select body from articles where id = %s", (id,)).fetchone()
+        if row is None:
+            return None
+        parts = db.execute("select body from compilations where article_id = %s order by position", (id,)).fetchall()
+        props = db.execute("select field, body from properties where article_id = %s order by field", (id,)).fetchall()
+        return Article(identity_from(row[0]), [compilation_from(b) for (b,) in parts],
+                       {name: property_from(body) for name, body in props})
+
+    def article(self, id: str) -> Article | None:
+        with self._snapshot() as db:
+            return self._assemble(db, id)
+
+    @staticmethod
+    def _predicate(collection: str, where: Where) -> tuple[str, list[Any]]:
+        """A predicate as a lookup on the number or the text of `property_values`, or on both for an `in` of both."""
+        wants = where.value if where.op == "in" and isinstance(where.value, list) else [where.value]
+        op = "=" if where.op == "in" else where.op
+        by_column: dict[str, list[Any]] = {}
+        for want in wants:
+            if (scalar := _scalar(want)) is not None:
+                by_column.setdefault("num" if scalar[0] == "n" else "txt", []).append(scalar[1])
+        if not by_column:
+            return " and false", []
+        lookups, params = [], []
+        for column, values in by_column.items():
+            test = f"{column} {op} %s" if len(values) == 1 else f"{column} = any(%s)"
+            lookups.append(f"select article_id from property_values where collection = %s and field = %s and {test}")
+            params += [collection, where.field, values[0] if len(values) == 1 else values]
+        return f" and a.id in ({' union '.join(lookups)})", params
+
+    def query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
+              descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
+        check_where(where or [])
+        sql, params = "select a.id from articles a", []
+        if order_by is not None:  # a list orders by its least item, a number before any text, as `order_key` says
+            sql += (" left join (select article_id, min(num) as n, min(txt) as t from property_values"
+                    " where collection = %s and field = %s group by article_id) o on o.article_id = a.id")
+            params += [collection, order_by]
+        sql += " where a.collection = %s"
+        params.append(collection)
+        for predicate in where or []:
+            clause, more = self._predicate(collection, predicate)
+            sql += clause
+            params += more
+        if order_by is not None:
+            way = " desc" if descending else ""
+            sql += (f" order by (o.n is null and o.t is null), (o.n is null){way}, o.n{way},"
+                    f" case when o.n is null then o.t end{way}, a.id")
+        else:
+            sql += " order by a.id"
+        sql += " limit %s offset %s"
+        params += [limit, offset]
+        with self._snapshot() as db:
+            found = [self._assemble(db, id) for (id,) in db.execute(sql, params).fetchall()]
+        return [a for a in found if a is not None]
+
+    def named(self, name: str) -> list[str]:
+        return [id for (id,) in self._all("select id from articles where names @> array[%s]::text[] order by id",
+                                          (name.casefold(),))]
+
+    def keyed(self, value: str) -> list[str]:
+        return [id for (id,) in self._all(
+            "select distinct article_id from keys where value = %s order by article_id", (str(value).lower(),))]
+
+    def collections(self) -> list[str]:
+        return [c for (c,) in self._all("select distinct collection from articles order by collection")]
+
+    def linking_to(self, field: str, ids: list[str]) -> list[Identity]:
+        wanted = sorted({str(id).lower() for id in ids})
+        rows = self._all("select distinct a.id, a.body::text from property_values v join articles a on "
+                         "a.id = v.article_id where v.field = %s and v.txt = any(%s) order by a.id",
+                         (field, wanted)) if wanted else []
+        return [identity_from(json.loads(body)) for _, body in rows]
+
+    # -- first-party records
+    def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
+        self.masked(record)
+        with self._tx() as db:
+            if unique:
+                made_unique(record, unique, [(body or {}).get("fields") or {} for (body,) in db.execute(
+                    "select body from records where source = %s and id != %s", (record.source, record.id))])
+            seq = self._changed(db, "record", record.id)
+            db.execute("insert into records values (%s, %s, %s, %s) on conflict (id) do update set source = "
+                       "excluded.source, seq = excluded.seq, body = excluded.body",
+                       (record.id, record.source, seq, json.dumps(asdict(record), default=str)))
+        return record
+
+    def record(self, id: str) -> Record | None:
+        row = self._all("select body from records where id = %s", (id,))
+        return record_from(row[0][0]) if row else None
+
+    def records(self, source: str) -> list[Record]:
+        return [record_from(body) for (body,) in
+                self._all("select body from records where source = %s order by seq", (source,))]
+
+    # -- records a source listed and a pass has not read yet
+    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(self.masked(replace(record, body=None))),
+                                                                     default=str)) for record in records]
+        with self._tx() as db:
+            if drop:
+                db.execute("delete from unread where source = %s and id = any(%s)", (source, list(drop)))
+            if rows:
+                db.cursor().executemany("insert into unread values (%s, %s, %s, %s) on conflict (source, id) do "
+                                        "update set at = excluded.at, body = excluded.body", rows)
+
+    def unread(self, source: str) -> Iterator[Record]:
+        last = ("￿", "")  # past every time and id: the first page starts at the newest
+        while page := self._all("select at, id, body from unread where source = %s and (at < %s or at = %s and "
+                                "id < %s) order by at desc, id desc limit 500", (source, last[0], last[0], last[1])):
+            yield from (record_from(body) for _, _, body in page)
+            last = page[-1][:2]
+
+    # -- logs and state
+    def append(self, log: str, data: dict[str, Any]) -> LogRow:
+        check_value(f"log {log}", "row", data)
+        data = scrubbed(data, self.scrubbing())
+        with self._tx() as db:
+            seq = db.execute("insert into logs (log, body) values (%s, %s) returning seq",
+                             (log, json.dumps(data))).fetchone()[0]
+            self._changed(db, "log", log)
+        return LogRow(log, seq, data)
+
+    def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
+             limit: int | None = None, at_from: str = "") -> list[LogRow]:
+        found: list[LogRow] = []
+        if limit is not None and limit <= 0:
+            return found
+        sql, params = "select seq, body from logs where log = %s and seq > %s", [log, since]
+        if at_from:
+            sql += " and (body ->> 'at') collate \"C\" >= %s"
+            params.append(at_from)
+        for seq, data in self._all(sql + " order by seq", params):
+            if all(compares(data.get(k), "=", v) for k, v in (where or {}).items()):
+                found.append(LogRow(log, seq, data))
+                if len(found) == limit:
+                    break
+        return found
+
+    def latest(self, log: str, key: str = "id", where: dict[str, Any] | None = None) -> list[LogRow]:
+        rows = self._all(
+            "select seq, body from logs where seq in (select max(seq) from logs where log = %s and "
+            "json_typeof(body -> %s) is distinct from 'null' and body -> %s is not null group by (body -> %s)::text) "
+            "order by seq", (log, key, key, key))
+        return [LogRow(log, seq, data) for seq, data in rows
+                if all(compares(data.get(k), "=", v) for k, v in (where or {}).items())]
+
+    def total(self, log: str, field: str, where: dict[str, Any] | None = None) -> float:
+        sql, params = "select body -> %s, body from logs where log = %s", [field, log]
+        for key, value in (where or {}).items():  # narrowed in SQL, then checked by the store's own rule
+            if isinstance(value, str):
+                sql += " and lower(body ->> %s) = %s"
+                params += [key, value.lower()]
+        total = 0.0
+        for amount, body in self._all(sql, params):
+            if isinstance(amount, (int, float)) and not isinstance(amount, bool) and \
+                    all(compares(body.get(k), "=", v) for k, v in (where or {}).items()):
+                total += amount
+        return total
+
+    def state(self, key: str) -> Any:
+        row = self._all("select value from state where key = %s", (key,))
+        return row[0][0] if row else None
+
+    def states_ending(self, suffix: str) -> list[str]:
+        return [row[0] for row in self._all("select key from state where right(key, %s) = %s", (len(suffix), suffix))]
+
+    def set_state(self, key: str, value: Any) -> None:
+        check_value(f"state {key}", "value", value)
+        with self._tx() as db:
+            db.execute("insert into state values (%s, %s) on conflict (key) do update set value = excluded.value",
+                       (key, json.dumps(value)))
+            self._changed(db, "state", key)
+
+    # -- what the facts layer dropped
+    def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
+        with self._tx() as db:
+            if drops is None:
+                db.execute("delete from drops where document = %s", (document,))
+            else:
+                db.execute("insert into drops values (%s, %s) on conflict (document) do update set body = "
+                           "excluded.body", (document, json.dumps(drops)))
+
+    def drops(self) -> dict[str, dict[str, Any]]:
+        return {document: body for document, body in self._all("select document, body from drops")}
+
+    # -- history
+    def cursor(self) -> int:
+        return int(self._all("select coalesce(max(seq), 0) from changes")[0][0])
+
+    def changed_since(self, cursor: int) -> tuple[list[tuple[str, str]], int]:
+        with self._snapshot() as db:  # the cursor it gives is the last change it read, never a later one
+            rows = db.execute("select kind, id from changes where seq > %s group by kind, id order by max(seq)",
+                              (cursor,)).fetchall()
+            later = db.execute("select coalesce(max(seq), 0) from changes").fetchone()[0]
+        return [(kind, id) for kind, id in rows], max(int(later), cursor)
+
+    # -- backing up, for cerebro upgrade: a copy of each schema in the same database, named for the label
+    def backup(self, label: str) -> str:
+        """A copy of Cerebro's tables and Factoid's, as one snapshot read them, each in a schema `<schema>@<label>`."""
+        with self._lock, self.conn.transaction():
+            self.conn.execute("set transaction isolation level repeatable read")
+            for schema in self._held(SCHEMAS):
+                copied(self.conn, schema, f"{schema}@{label}")
+        return label
+
+    def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
+        """In one write, `check` first: each schema dropped, and its copy named in its place."""
+        copies = {schema: f"{schema}@{reference}" for schema in SCHEMAS}
+        with self._tx() as db:
+            held = self._held(copies.values())
+            if copies["cerebro"] not in held:
+                raise StoreError(f"schema {copies['cerebro']} is gone from the store's database, so the store was not "
+                                 "restored")
+            check()
+            for schema, copy in copies.items():
+                db.execute(f'drop schema if exists "{schema}" cascade')
+                if copy in held:
+                    db.execute(f'alter schema "{copy}" rename to "{schema}"')
+
+    def _held(self, schemas: Collection[str]) -> list[str]:
+        return [s for (s,) in self._all("select schema_name from information_schema.schemata where schema_name = "
+                                        "any(%s) order by schema_name", (list(schemas),))]
+

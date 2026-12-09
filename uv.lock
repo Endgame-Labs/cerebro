@@ -81,6 +81,7 @@ postgres = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "cerebro-store-postgres" },
     { name = "cmarkgfm" },
     { name = "cryptography" },
     { name = "mutmut" },
@@ -108,6 +109,7 @@ provides-extras = ["postgres"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "cerebro-store-postgres", editable = "stores/postgres" },
     { name = "cmarkgfm", specifier = "==2025.10.22" },
     { name = "cryptography", specifier = "==50.0.2" },
     { name = "mutmut", specifier = "==3.8.1" },
@@ -115,6 +117,21 @@ dev = [
     { name = "pytest-timeout", specifier = "==2.4.0" },
     { name = "pytest-xdist", specifier = "==3.8.0" },
     { name = "ruff", specifier = "==0.17.5" },
+]
+
+[[package]]
+name = "cerebro-store-postgres"
+version = "0.1.0"
+source = { editable = "stores/postgres" }
+dependencies = [
+    { name = "cerebro-core" },
+    { name = "psycopg", extra = ["binary"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cerebro-core", specifier = ">=0.1.11,<0.2" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
 ]
 
 [[package]]
