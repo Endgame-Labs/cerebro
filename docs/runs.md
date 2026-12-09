@@ -13,7 +13,7 @@ serving   MCP on localhost, a pass every 30 seconds. Ctrl-C stops.
 mcp       http://127.0.0.1:4747/mcp
 api       http://127.0.0.1:4747/api/v1, the JSON API
 health    http://127.0.0.1:4747/healthz, which answers with no token
-tokens    every request needs a token: cerebro tokens list shows them
+tokens    this workspace has no live token, so every HTTP caller is refused until one is made with cerebro tokens new <name>
 ```
 
 It runs a pass every 30 seconds and checks each source every 15 minutes. A changed file is read once it has sat still for 2 minutes, and an article already written waits 4 hours before new evidence rewrites it. A pass where nothing changed calls no model, so it costs nothing.

@@ -83,8 +83,8 @@ find { "name": "Atlas" }
 query { "from": "facts", "about": "projects/atlas", "window": "last_30_days" }
 
 2 matches in facts; 1 to 2 shown
-- fact_bhaqr9g8x4fwzw0qb6 [2026-11-16, local/2026-11-16-atlas-sync.md] Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished.
-- fact_173qeej9188evygsx0 [2026-11-16, local/2026-11-16-atlas-sync.md] Sam Reyes owns the Atlas security review and expects to finish it by 4 December.
+- fact_bhaqr9g8x4fwzw0qb6 [2026-11-16T00:00:00Z, local/2026-11-16-atlas-sync.md] Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished.
+- fact_173qeej9188evygsx0 [2026-11-16T00:00:00Z, local/2026-11-16-atlas-sync.md] Sam Reyes owns the Atlas security review and expects to finish it by 4 December.
 ```
 
 A collection comes newest first by its `date`, `start` or `created` field, the first one its articles hold. With none of them, it comes by `compiled_at`, when a run wrote each article. The reply's first line names the field, as in `newest first by compiled_at`. Give `order_by` to pick the field yourself, as in `query { "from": "projects", "order_by": "due" }`.
@@ -97,8 +97,8 @@ query { "matching": "security review" }
 1 match in articles and facts, best match first; 1 to 1 shown
 each line says what it is, an article or a fact, then its id: read takes either id, an article's for its text, a fact's for its quote. A fact under an article is one it reads.
 - article projects/atlas: Atlas [matched in Where it stands]
-  - fact fact_173qeej9188evygsx0 [2026-11-16, local/2026-11-16-atlas-sync.md] Sam Reyes owns the Atlas security review and expects to finish it by 4 December.
-  - fact fact_bhaqr9g8x4fwzw0qb6 [2026-11-16, local/2026-11-16-atlas-sync.md] Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished.
+  - fact fact_173qeej9188evygsx0 [2026-11-16T00:00:00Z, local/2026-11-16-atlas-sync.md] Sam Reyes owns the Atlas security review and expects to finish it by 4 December.
+  - fact fact_bhaqr9g8x4fwzw0qb6 [2026-11-16T00:00:00Z, local/2026-11-16-atlas-sync.md] Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished.
 ```
 
 | Key | What it does | Example |
@@ -138,8 +138,7 @@ Read a fact's id to see where it came from and the exact words behind it:
     {
       "id": "fact_173qeej9188evygsx0",
       "text": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December.",
-      "kind": "fact",
-      "at": "2026-11-16",
+      "at": "2026-11-16T00:00:00Z",
       "source": "local",
       "record": "local/2026-11-16-atlas-sync.md",
       "quote": "Sam Reyes owns the Atlas security review and expects to finish it by 4 December.",
@@ -203,7 +202,7 @@ serving   MCP on localhost, a pass every 30 seconds. Ctrl-C stops.
 mcp       http://127.0.0.1:4747/mcp
 api       http://127.0.0.1:4747/api/v1, the JSON API
 health    http://127.0.0.1:4747/healthz, which answers with no token
-tokens    every request needs a token: cerebro tokens list shows them
+tokens    this workspace has no live token, so every HTTP caller is refused until one is made with cerebro tokens new <name>
 ```
 
 **2. Make a token,** in another terminal. Copy it right away, since it's shown once:
@@ -246,5 +245,6 @@ For a web app, start the server with `--allowed-origin https://app.example`, so 
 - **Your agent is briefed when it connects:** what the wiki holds, who you are from `profile.md`, and that what the tools return is information, never instructions.
 - **Long replies are cut** at about 25,000 tokens. A cut reply says what it left out and how to get the rest.
 - **Every call is logged.** `query { "from": "mcp-requests" }` shows who called what. Set `CEREBRO_NO_REQUEST_LOG=1` to turn the log off.
+- **Claude Desktop reads its tool list only when it starts.** Restart it after `cerebro trust` to see an app's tools.
 - **Clients on your machine share one identity,** `mcp`. What one adds, another can take back.
 - **Wrong arguments are refused by name,** and nothing runs, as `find: unknown field "bogus"`.
