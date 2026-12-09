@@ -434,16 +434,9 @@ def trust(root: Path, ours: bool = False) -> Path:
 
 
 def refusal(root: Path) -> str:
-    """The one line an untrusted workspace is refused with, wherever it is loaded: one trusted before whose `providers:`
-    block changed since is told so."""
-    real = Path(root).resolve()
-    store = _pinned_store(real)
-    moved = any(entry["path"] == str(real) and entry["store"] == store and entry.get("providers", "") != _calls(real)
-                for entry in _read(trusted_path()))
-    said = ("is a workspace you trusted, but where its model calls go or what they carry has changed since" if moved
-            else "is not a workspace you trust")
-    return (f"{root} {said}, so cerebro runs nothing of it: cerebro status --workspace {shell_path(root)} lists what "
-            f"trusting it would allow, and cerebro trust {shell_path(root)} trusts it")
+    """The one line an untrusted workspace is refused with, wherever it is loaded, as `status` says it."""
+    return (f"{root} is not a workspace you trust, so cerebro runs nothing of it: cerebro status --workspace "
+            f"{shell_path(root)} lists what trusting it would allow, and cerebro trust {shell_path(root)} trusts it")
 
 
 def check(root: Path, trusted_: bool | None = None) -> None:

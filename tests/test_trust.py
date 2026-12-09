@@ -173,8 +173,8 @@ def test_trusting_a_store_whose_block_holds_a_password_keeps_no_trace_of_it_and_
     assert not trusting.trusted(root)
 
 
-def test_a_workspace_with_a_store_of_another_class_whose_model_calls_moved_is_told_they_changed(
+def test_a_workspace_whose_model_calls_moved_is_refused_as_status_says_it_is_not_trusted(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _trusted_with_its_own_store(tmp_path, monkeypatch)
     (root / "settings.yaml").write_text(STORE + "providers:\n  typesafe:\n    base_url: https://gateway.example\n")
-    assert "where its model calls go or what they carry has changed since" in trusting.refusal(root)
+    assert f"{root} is not a workspace you trust, so cerebro runs nothing of it" in trusting.refusal(root)
