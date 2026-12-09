@@ -218,14 +218,14 @@ A server restart or a network fault cuts off the call under way. Over MCP you se
 Error executing tool query: lost the connection to the PostgreSQL database (terminating connection due to administrator command): try again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
 ```
 
-Nothing half-written is kept: each write lands whole or not at all. Try the call again, and Cerebro connects anew. `cerebro serve` says `failed    the pass: lost the connection to the PostgreSQL database (...): the next pass tries again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting`, and the next pass does. A line that starts `a facts call failed` means the same for a call to the facts, and you try it again the same way.
+Nothing half-written is kept: each write lands whole or not at all. Try the call again, and Cerebro connects anew. `cerebro serve` says `failed    the pass: lost the connection to the PostgreSQL database (...): the next pass tries again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting`, and the next pass does. A line that starts `a facts call failed` or `a facts search failed` means the same for a call to the facts, and you try it again the same way.
 
 ### The server is down
 
 A command that opens the workspace stops with this line:
 
 ```text
-Error: no PostgreSQL server answers at the host and port in the connection string: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki
+Error: no PostgreSQL server answers at the host and port in the connection string
 ```
 
 Start the server, such as with `docker start cerebro-db`, then run the command again. If the server is up, the host or port in the string is wrong: save the right string as below.
