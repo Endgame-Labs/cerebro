@@ -172,7 +172,7 @@ def test_a_backup_label_names_a_copy_and_is_never_read_as_sql(store: PostgresSto
     assert store.state("kept") == 1 and store._held([f"cerebro@{hostile}"]) == []
 
 
-def test_an_open_mcp_session_says_a_dropped_connection_in_one_line_and_its_next_call_connects_again(
+def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_call_connects_again(
         tmp_path: Path, dsn: str) -> None:
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")} | {
         "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file",
@@ -191,14 +191,14 @@ def test_an_open_mcp_session_says_a_dropped_connection_in_one_line_and_its_next_
         server.stdin.flush()
         return json.loads(server.stdout.readline())
 
-    query = {"name": "query", "arguments": {"from": "things"}}
+    query = {"name": "query", "arguments": {"from": "facts"}}  # Factoid's store and Cerebro's
     try:
         ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                               "clientInfo": {"name": "probe", "version": "0"}})
         replies = [ask(2, "tools/call", query)]
-        with psycopg.connect(dsn, autocommit=True) as db:  # as a restart of the server drops it
+        with psycopg.connect(dsn, autocommit=True) as db:  # as a restart of the server drops them
             db.execute("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() "
-                       "and application_name = %s", (APPLICATION,))
+                       "and application_name = any(%s)", ([APPLICATION, "factoid"],))
         replies += [ask(3, "tools/call", query), ask(4, "tools/call", query)]
     finally:
         _, err = server.communicate(timeout=30)
