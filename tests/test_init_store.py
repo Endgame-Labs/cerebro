@@ -374,6 +374,19 @@ def test_a_store_new_to_a_trusted_workspace_holds_this_release_and_one_new_to_a_
     assert status.exit_code == 0 and (READY in status.output) == clone, status.output
 
 
+def test_a_workspace_moved_to_a_store_whose_login_is_wrong_takes_the_right_one_and_is_trusted_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = shelf(tmp_path, monkeypatch)
+    assert run("init", str(root), *ANSWERS).exit_code == 0  # on SQLite
+    assert run("secrets", "set", "shelf-login", "--workspace", str(root), input="shelf://other\n").exit_code == 0
+    with (root / "settings.yaml").open("a") as settings:
+        settings.write("store: { class: shelf }\n")
+    assert run("trust", str(root)).exit_code == 1  # the login is wrong: trust says to set it
+    kept = run("secrets", "set", "shelf-login", "--workspace", str(root), input=LOGIN + "\n")
+    assert kept.exit_code == 0, kept.output
+    assert run("trust", str(root)).exit_code == 0 and run("status", "--workspace", str(root)).exit_code == 0
+
+
 def test_secrets_set_asks_a_folder_trusted_before_records_kept_its_id_to_be_trusted_again_and_nothing_else_does(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = shelf(tmp_path, monkeypatch)
