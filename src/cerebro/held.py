@@ -84,9 +84,10 @@ def passed_first_run(store: Store) -> bool:
 
 
 def first_run_open(store: Store) -> bool:
-    """Whether the workspace's first run has begun and is not decided yet."""
+    """Whether the workspace's first run has begun and is not decided yet: one the cap cut with nothing proposed is
+    over, and the next run begins a new one."""
     session = store.state(FIRST_RUN_KEY)
-    return isinstance(session, dict) and session.get("status") != "done"
+    return isinstance(session, dict) and session.get("status") not in ("done", DECLINED)
 
 
 def pinned(store: Store) -> set[str] | None:

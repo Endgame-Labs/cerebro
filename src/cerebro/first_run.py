@@ -374,10 +374,11 @@ class LocalApproval(Approval):
 
     def _list_declined(self) -> bool:
         """Whether the first run's list stands declined whole: its session is under way, a person accepted nothing of
-        it since it began, and no row of it waits."""
+        it since it began and rejected some of it, and no row of it waits."""
         session = _state(self.workspace) or {}
-        return session.get("status") not in (None, "done", DECLINED) \
-            and not _decided_since(self.workspace, str(session.get("at") or ""))[0] and not self._waiting(session)
+        accepted, declined = _decided_since(self.workspace, str(session.get("at") or ""))
+        return session.get("status") not in (None, "done", DECLINED) and not accepted and bool(declined) \
+            and not self._waiting(session)
 
     def _not_compiling(self, collections: list[str]) -> None:
         """Refuse, before anything is decided, a batch that accepts an article of one of `collections` a compile is
