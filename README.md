@@ -59,12 +59,12 @@ Stop `cerebro serve` and any MCP client that runs Cerebro. Update Cerebro, upgra
 
 ```sh
 uv tool upgrade cerebro-core
-cerebro upgrade --dry-run --workspace ~/wikis/team-wiki    # each file it would change, and the release's diff for each file you changed
-cerebro upgrade --workspace ~/wikis/team-wiki              # back up under .cerebro/backups/, then change it
-cerebro upgrade --undo --workspace ~/wikis/team-wiki       # put the last upgrade back
+cerebro upgrade --dry-run --workspace ~/wikis/team-wiki    # what it would do, and the agent definitions it would offer
+cerebro upgrade --workspace ~/wikis/team-wiki              # back up under .cerebro/backups/, then move the data forward
+cerebro upgrade --revert --workspace ~/wikis/team-wiki     # restore the previous store and facts
 ```
 
-A workspace keeps working before you upgrade it, and `cerebro status` says when one is due. The upgrade replaces each template file you never changed. A file you changed that the release changed too stays as you had it: the release's new copy goes under `.cerebro/upgrade/<release>/new/`, and the `merge` line asks your coding agent to merge it. A workspace made before 0.1.5 cannot be upgraded. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
+A workspace keeps working before you upgrade it, and `cerebro status` says when one is due. The upgrade never changes your agent files. When the release has newer agent definitions for them, it lays them out under `.cerebro/upgrade/<release>/` and says so: point your coding agent at the `AGENTS.md` there to bring them in. `--revert` restores data only, so undo changes to your agent files your own way, such as with git. A workspace made before 0.1.5 cannot be upgraded. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
 
 If you installed Cerebro from a clone, run `uv tool uninstall cerebro` once, then `uv tool install cerebro-core`.
 
