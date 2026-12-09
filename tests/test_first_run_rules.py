@@ -115,11 +115,11 @@ def test_a_long_listing_at_discovery_off_a_terminal_says_how_far_it_is_once_a_mi
     assert said[1:3] == ["list      sources/src: 2 records listed so far", "listed    src: 4 records"]
 
 
-# -- a declined list starts fresh on the next run
+# -- a declined list ends the first run
 
 
-def test_a_list_declined_whole_builds_nothing_and_the_next_run_asks_the_curators_again(tmp_path: Path) -> None:
-    from cerebro.first_run import in_first_run
+def test_a_list_declined_whole_builds_nothing_and_ends_the_first_run(tmp_path: Path) -> None:
+    from cerebro.first_run import distill_line, in_first_run
 
     root = lay_out_workspace(tmp_path)
     script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
@@ -130,13 +130,11 @@ def test_a_list_declined_whole_builds_nothing_and_the_next_run_asks_the_curators
         # first curator of all by id
         assert 'Nothing approved: the wiki starts empty; add with cerebro admit things/<slug> --title "<name>".' in first.lines
         assert first.next == 'cerebro admit things/<slug> --title "<name>"'
-        assert in_first_run(workspace) and workspace.store.article("things/alder-works") is None
-        asked = script.ran.count("things/curator")
-        script.calls["things/curator"] = [by_record("T2")]
-        again = run(workspace, choose=Choices.starter, say=lambda line: None)
-        assert again is not None and script.ran.count("things/curator") > asked  # its curators are asked again
-        assert [row.name for row in again.pile.rows()] == ["Birch Hall"]
-        assert not in_first_run(workspace)
+        assert not in_first_run(workspace) and workspace.store.article("things/alder-works") is None
+        assert distill_line(workspace) == ""  # nothing waits
+        asked = len(script.ran)
+        assert run(workspace, choose=Choices.starter, say=lambda line: None) is None
+        assert len(script.ran) == asked  # no curator is asked again
 
 
 def test_a_first_run_that_proposes_nothing_says_what_comes_next_unlabelled_and_each_curators_line_once(
@@ -345,15 +343,15 @@ def test_a_stop_while_a_list_is_decided_leaves_nothing_decided(tmp_path: Path) -
         assert sorted((p.id, p.status) for p in proposals(workspace.store)) == before
 
 
-# -- a list declined whole starts afresh however it was declined: its session
-#    is cleared whenever nothing waits and nothing of the session was approved
+# -- a list declined whole ends the first run however it was declined: whenever nothing waits and nothing of
+#    the session was approved
 
 
 def _session(workspace):  # type: ignore[no-untyped-def]
     return workspace.store.state(KEY) or {}
 
 
-def test_a_list_declined_with_decide_between_runs_starts_afresh_builds_nothing_and_a_pass_runs_meanwhile(
+def test_a_list_declined_with_decide_between_runs_builds_nothing_and_the_next_pass_reads_the_sources(
         tmp_path: Path) -> None:
     from cerebro.caller import Caller
     from cerebro.records import proposals
@@ -366,11 +364,11 @@ def test_a_list_declined_with_decide_between_runs_starts_afresh_builds_nothing_a
         out = run(workspace, choose=None, say=lambda line: None)
         assert out is not None and out.result is None and workspace.store.article("things/alder-works") is None
         assert 'Nothing approved: the wiki starts empty; add with cerebro admit things/<slug> --title "<name>".' in out.lines
-        assert _session(workspace).get("status") == "declined"
-        workspace.run_once(agents=False)  # cerebro distill, before the next run begins a new list
-        asked = script.ran.count("things/curator")
-        run(workspace, choose=None, say=lambda line: None)
-        assert script.ran.count("things/curator") > asked  # the next run asks the curators again
+        assert _session(workspace).get("status") == "done"
+        asked = len(script.ran)
+        workspace.run_once(agents=False)  # cerebro distill
+        assert workspace.extraction.facts()  # it reads records into facts
+        assert run(workspace, choose=None, say=lambda line: None) is None and len(script.ran) == asked
 
 
 def test_an_admit_accepted_by_hand_before_the_first_run_is_no_approval_of_its_list(tmp_path: Path) -> None:
@@ -386,10 +384,10 @@ def test_an_admit_accepted_by_hand_before_the_first_run_is_no_approval_of_its_li
                                       reason="By hand.", status="accepted", decided_by=Caller("you", "person"),
                                       decided_at="2026-10-01T09:00:00Z"))
         out = run(workspace, choose=review_rest(workspace), say=lambda line: None)
-        assert out is not None and out.result is None and _session(workspace).get("status") == "declined"
+        assert out is not None and out.result is None and _session(workspace).get("status") == "done"
 
 
-def test_a_list_cut_at_the_cap_and_declined_whole_starts_afresh_and_builds_nothing(tmp_path: Path) -> None:
+def test_a_list_cut_at_the_cap_and_declined_whole_builds_nothing(tmp_path: Path) -> None:
     from test_first_run import ADMITS
     from test_first_run import Script as Spending
     from test_first_run import lay_out_workspace as capped
@@ -398,7 +396,7 @@ def test_a_list_cut_at_the_cap_and_declined_whole_starts_afresh_and_builds_nothi
     root = capped(tmp_path, budget="  first_run_usd: 0.001\n", knowledge=True)
     with open_capped(root, Spending({"things/curator": list(ADMITS)}, spend=200_000)) as workspace:
         out = run(workspace, choose=review_rest(workspace), say=lambda line: None)
-        assert out is not None and out.result is None and _session(workspace).get("status") == "declined"
+        assert out is not None and out.result is None and _session(workspace).get("status") == "done"
         assert any(line.startswith("Nothing approved: the wiki starts empty") for line in out.lines)
 
 
