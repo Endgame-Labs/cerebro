@@ -79,14 +79,14 @@ Set the Cerebro releases it runs on in its requirement on `cerebro-core`, from t
 
 ```toml
 [project]
-dependencies = ["cerebro-core>=0.1.11,<0.2"]
+dependencies = ["cerebro-core>=0.1.12,<0.2"]
 ```
 
 Set the store contract it implements, `cerebro.store.CONTRACT`, on the class:
 
 ```python
 class CustomStore(SQLiteStore):
-    contract = 1
+    contract = 2
 ```
 
 Then `settings.yaml` can set `class: custom`. Cerebro checks the contract and the releases as it loads the class, and refuses a store built for another Cerebro with what to install. For a name no installed package gives, it lists the names that are installed, so you can check the spelling.
@@ -97,33 +97,47 @@ Subclass `cerebro.store.Store` and implement every method below. Each method's d
 
 | What | Methods |
 |---|---|
-| Articles | `create`, `set_identity`, `write_compilation`, `delete_compilation`, `set_field`, `drop_field`, `article`, `query`, `named`, `keyed`, `collections`, `linking_to` |
-| Records | `keep`, `record`, `records`, `keep_unread`, `unread` |
-| Logs and state | `append`, `rows`, `latest`, `total`, `state`, `states_ending`, `set_state`, `exclusive` |
+| Articles | `_create`, `_set_identity`, `_write_compilation`, `delete_compilation`, `_set_field`, `drop_field`, `article`, `_query`, `named`, `keyed`, `collections`, `linking_to` |
+| Records | `_keep`, `record`, `records`, `_keep_unread`, `unread` |
+| Logs and state | `_append`, `rows`, `latest`, `total`, `state`, `states_ending`, `_set_state`, `exclusive` |
 | What the facts layer dropped | `keep_drops`, `drops` |
 | History | `cursor`, `changed_since` |
 | Backup | `backup`, `restore` |
 
+Cerebro calls each method without its underscore, such as `append`. That method checks and masks what it's given, then calls yours. So your store stores what it gets, as it gets it, and never masks anything itself.
+
+| You write | What Cerebro does before it calls it |
+|---|---|
+| `_create(identity)` | Refuses an id that could name a path outside its folder, and masks the title, keys and aliases |
+| `_set_identity(identity)` | Masks the title, keys and aliases |
+| `_write_compilation(compilation)` | Masks and cleans the text, the heading and each quote. Return nothing: Cerebro returns the lines cleaning gave |
+| `_set_field(article, name, prop)` | Refuses a value that isn't JSON data, masks the name and every text in the value, and turns `prop.at` into UTC text that sorts in time order |
+| `_query(collection, where, *, order_by, descending, limit, offset)` | Refuses an operator it doesn't know |
+| `_keep(record)` | Masks the text and fields. For `keep(record, unique=...)`, it also frees the unique values inside `exclusive()`. Return nothing |
+| `_keep_unread(source, records, drop)` | Drops each body and masks the fields |
+| `_append(log, data)` | Refuses data that isn't JSON, and masks every string. Return the `LogRow` |
+| `_set_state(key, value)` | Refuses data that isn't JSON. State isn't masked |
+
 Every store must also follow these rules:
 
-- **Mask secrets before you write.** Cerebro sets the mask on the store. Pass each identity through `self.titled`, each part through `self.landed`, each field through `self.valued`, each record through `self.masked`, and each log row through `scrubbed(data, self.scrubbing())`. The shared suite checks each one.
-- **Make `exclusive()` block every other writer,** in this process and in every other process that uses the store. If the block raises, nothing in it is written. Blocks nest.
+- **Make `exclusive()` block every other writer,** in this process and in every other process that uses the store. If the block raises, nothing in it is written. Blocks nest. A read inside a block must see the block's writes, since `keep(unique=...)` reads `records` and calls `_keep` inside one.
 - **Record every write for `changed_since`,** with the kind `article`, `record`, `log` or `state`.
+- **Sort `_query` results as Cerebro compares:** a list by its least item, numbers before text, and an article with no value last.
 
-Import what your store needs from `cerebro.store`. Its `__all__` is the store contract, and `CONTRACT` is that contract's version. These helpers do the work every store shares:
+Import what your store needs from `cerebro.store`. Its `__all__` is the store contract, and `CONTRACT` is that contract's version. It holds the base class `Store`, the `SQLiteStore` to build on, the data your store keeps (`Article`, `Compilation`, `Identity`, `Property`, `Record`, `LogRow`, `Where`), `DurableIndex` and `Hit` for a search index of your own, and the errors Cerebro reads (`StoreError`, `SchemaError`, `StoreBusy`, `StoreUnwritable`). It also holds these helpers:
 
 | Helper | Use it to |
 |---|---|
-| `check_id(id)` | Refuse, in `create`, an article id that could name a path outside its folder |
-| `check_value(where, name, value)` | Refuse a field or state value that isn't JSON data |
-| `compares(value, op, want)` | Test a query's predicate, or a log filter with `=` |
-| `comparable(value)` | Turn a value into what a query compares: a number, lower-case text, or None |
-| `order_key(value)` | Sort by a field: numbers before text, and no value last |
-| `utc(at, article, field)` | Turn a time into UTC text that sorts in time order |
-| `made_unique(record, unique, others)` | Change the fields `keep(unique=...)` names so no other record of its source holds the same values. Call it inside the write that stores the record |
-| `footnoted(quoted)` | Turn the quote changes `landed` returns into the lines `write_compilation` returns |
+| `compares(value, op, want)` | Match a `_query` predicate, or a filter in `rows`, `latest` or `total`, as Cerebro compares |
+| `comparable(value)` | Get the number or lower-case text a value compares as, to index it |
+| `stands(field)` | Check whether a field's value stands. A protected field's never does, so don't index it for `_query` |
+| `utc_text(at)` | Turn a record's time into UTC text, to order `unread` |
+| `identity_from`, `compilation_from`, `property_from`, `record_from` | Read back a value you stored as JSON from `asdict` |
 | `login(root)` | Return the workspace's id and the login its secrets hold as `store`, such as a connection string |
 | `error_line(error, login)` | Return an error's message on one line, with each part of the login masked |
+| `busy_line(path)` | Return the line to raise `StoreBusy` with |
+| `MEND` | Tell a person how to set the store's login, in an error that says it's missing or wrong |
+| `OPEN_WAIT` | Bound how long an open that must write waits for another writer. It's `brief_wait`'s default |
 
 ## Defaults you can override
 
@@ -155,7 +169,7 @@ You don't write anything for leases. Make sure every process that uses the store
 
 ## Test your store
 
-The shared test suites ship with Cerebro, in `cerebro.suites`. `cerebro.suites.store` checks every required method and the masking. Add a test file under `tests/` beside your module, with two fixtures: `store` returns a new, empty store, and `reopen` opens the same store again from its settings.
+The shared test suites ship with Cerebro, in `cerebro.suites`. `cerebro.suites.store` checks every required method, and that what your store keeps comes back masked. Add a test file under `tests/` beside your module, with two fixtures: `store` returns a new, empty store, and `reopen` opens the same store again from its settings.
 
 ```python
 # tests/test_custom_store.py
