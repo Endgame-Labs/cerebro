@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from cerebro.store import DurableIndex, Hit, check_value, compares
+from cerebro.store import DurableIndex, Hit, compares
 
 if TYPE_CHECKING:
     from .store import PostgresStore
@@ -20,8 +20,6 @@ class PostgresIndex(DurableIndex):
         self.store = store
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
-        for row in rows:
-            check_value(f"index {namespace}", str(row.get("id")), row)
         with self.store._tx() as db:
             for row in rows:
                 attributes = {k: v for k, v in row.items() if k not in ("id", "text")}

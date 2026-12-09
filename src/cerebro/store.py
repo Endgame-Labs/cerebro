@@ -32,9 +32,9 @@ of the block goes to its constructor as a keyword argument, or to its `from_sett
       class: cerebro.store:SQLiteStore
       path: .cerebro/cerebro.sqlite
 
-Such a class subclasses `Store`, implements the contract its methods list, and passes the `Store` suite of
-`cerebro.suites`, as docs/stores.md says. A class found by name states the contract it keeps, and its package the
-releases it runs on.
+Such a class subclasses `Store`, implements the contract its methods list, keeping what `Store` hands it already
+checked and masked, and passes the `Store` suite of `cerebro.suites`, as docs/stores.md says. A class found by name
+states the contract it keeps, and its package the releases it runs on.
 The SQLite store stamps its file with a schema version, and refuses a file of another version, which it never
 upgrades. Each write is one short transaction under the file's write lock. One that cannot take the lock in time
 raises `StoreBusy`, and one the file or its disk refuses raises `StoreUnwritable`.
@@ -59,7 +59,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, astuple, dataclass, fields, replace
 from datetime import UTC, datetime
-from importlib.metadata import EntryPoint, entry_points
+from importlib.metadata import Distribution, distribution, entry_points, packages_distributions
 from pathlib import Path
 from typing import Any, Self
 
@@ -76,13 +76,10 @@ from .window import utc_text
 
 # What a store may use, the store contract that `CONTRACT` numbers: the data it keeps, its errors, and its helpers.
 __all__ = [
-    "CONTRACT", "DEFAULT_PATH", "LOGIN", "LOGS", "MEND", "OPEN_WAIT", "OPS", "RELEASE", "SCHEMA_VERSION",
-    "SETTINGS_KEYS", "Article", "Compilation", "DurableIndex", "Hit", "Identity", "LogRow", "Property",
-    "PropertyError", "Record", "SQLiteIndex", "SQLiteStore", "SchemaError", "Store", "StoreBusy", "StoreError",
-    "StoreSettingsError", "StoreUnwritable", "Where", "behind_line", "busy_line", "check_id", "check_value",
-    "check_where", "comparable", "compares", "compilation_from", "error_line", "footnoted", "identity_from", "login",
-    "login_parts", "made_unique", "open_store", "order_key", "own_key", "property_from", "record_from", "release",
-    "scrubbed", "stands", "store_exists", "update_state", "utc", "utc_text",
+    "CONTRACT", "MEND", "OPEN_WAIT", "Article", "Compilation", "DurableIndex", "Hit", "Identity", "LogRow", "Property",
+    "Record", "SQLiteStore", "SchemaError", "Store", "StoreBusy", "StoreError", "StoreUnwritable", "Where", "busy_line",
+    "comparable", "compares", "compilation_from", "error_line", "identity_from", "login", "order_key", "property_from",
+    "record_from", "stands", "utc_text",
 ]
 
 
@@ -95,7 +92,7 @@ LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
-CONTRACT = 1  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
+CONTRACT = 2  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
 LOGIN = "store"  # the secret a store's login is kept under, such as a database's connection string
 # How a person keeps a store's login, since a workspace opens its store before any command runs on it.
 MEND = (f"take store: out of settings.yaml and run cerebro trust, run cerebro secrets set {LOGIN}, then put store: "
@@ -261,7 +258,7 @@ def scrubbed(value: Any, scrub: Callable[[str], str] | None) -> Any:
 
 def made_unique(record: Record, unique: Sequence[str], others: Iterable[Mapping[str, Any]]) -> None:
     """Change the fields `unique` names in `record` so none holds a value one of `others` holds in it: the same `-n`,
-    the least from 2 that frees them all, added to each. A store calls it inside the write that keeps the record."""
+    the least from 2 that frees them all, added to each."""
     taken: dict[str, set[str]] = {name: set() for name in unique}
     for held in others:
         for name in unique:
@@ -304,10 +301,12 @@ def _landing_key(compilation: Compilation) -> tuple[Any, ...]:
 class Store:
     """The storage hooks. A store for a higher volume workspace implements these and passes the `Store` suite.
 
-    A store is a context manager, and `close()` releases what it holds. `scrub`, which the app sets, masks secrets:
-    every string in a log row, and a kept record's text and fields, goes through it before it is written. `masks`,
-    which the app sets too, gives a mask of every value the secrets store holds, built anew for each write, in its
-    place: `scrubbing` gives the one a write uses.
+    A store is a context manager, and `close()` releases what it holds. Cerebro calls the methods without a leading
+    underscore. Each of `create`, `set_identity`, `write_compilation`, `set_field`, `keep`, `keep_unread`, `append`,
+    `set_state` and `query` checks what it is given, masks the text it keeps, and hands it to the method of the same
+    name with a leading underscore, which a store writes and which keeps what it is given as it is given. `scrub`,
+    which the app sets, masks secrets, and `masks`, which the app sets too, gives a mask of every value the secrets
+    store holds, built anew for each write, in its place: `scrubbing` gives the one a write uses.
     """
 
     scrub: Callable[[str], str] | None = None
@@ -344,28 +343,26 @@ class Store:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    # == The contract a store implements, in two groups.
-    # Required: every data method from `create` to `changed_since`, then `backup` and `restore`.
-
-    # -- articles
+    # == What Cerebro calls to write: each checks and masks what it is given, then hands it to the store's own method
     def create(self, identity: Identity) -> None:
-        """Create an article's identity. Raises `StoreError` if the id is taken."""
-        raise NotImplementedError
+        """Create an article's identity as `titled` gives it. Raises `StoreError` if the id is taken."""
+        check_id(identity.id)
+        self._create(self.titled(identity))
 
     def set_identity(self, identity: Identity) -> None:
-        """Replace an article's identity whole: its title, keys, status, and admission. Raises `StoreError` when the
-        article does not exist, or when `identity` names another collection than the one it was created in."""
-        raise NotImplementedError
+        """Replace an article's identity whole, as `titled` gives it: its title, keys, status, and admission."""
+        self._set_identity(self.titled(identity))
 
     def titled(self, identity: Identity) -> Identity:
-        """`identity` as it is written: its title and keys masked as `clean.masked` says, with `scrubbing`. Never its
-        id, which names the article."""
+        """`identity` as it is written: its title, keys, aliases and admit's reason masked as `clean.masked` says, with
+        `scrubbing`. Never its id, which names the article."""
         if (mask := self.scrubbing()) is None:
             return identity
         from .clean import masked
 
         return replace(identity, title=masked(identity.title, mask), keys=_all_masked(identity.keys, mask),
-                       aliases=[masked(alias, mask) for alias in identity.aliases])
+                       aliases=[masked(alias, mask) for alias in identity.aliases],
+                       admitted_reason=masked(identity.admitted_reason, mask))
 
     def valued(self, name: str, prop: Property) -> tuple[str, Property]:
         """A field as it is written: its name and each text in its value, a map's keys too, masked as `clean.masked`
@@ -416,17 +413,82 @@ class Store:
         return out, list(dict.fromkeys(changed)), list(dict.fromkeys(noted)), quoted, dropped
 
     def write_compilation(self, compilation: Compilation) -> list[str]:
-        """Write one part as `landed` gives it, replacing that heading's earlier text in its place, a new heading
-        last, and give `landed`'s changed lines, then `footnoted` of its quoted ones, then its noted ones."""
+        """Write one part as `landed` gives it, and give `landed`'s changed lines, then `footnoted` of its quoted ones,
+        then its noted ones."""
+        compilation, changed, noted, quoted, _ = self.landed(compilation)
+        self._write_compilation(compilation)
+        return [*changed, *footnoted(quoted), *noted]
+
+    def set_field(self, article: str, name: str, prop: Property) -> None:
+        """Write one property of an article as `valued` gives it, its time as `utc` gives it. Refuses what
+        `check_value` refuses."""
+        check_value(article, name, prop.value)
+        name, prop = self.valued(name, prop)
+        self._set_field(article, name, replace(prop, at=utc(prop.at, article, name)))
+
+    def query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
+              descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
+        """The articles of one collection whose properties meet every predicate, ordered by a property or by id."""
+        check_where(where or [])
+        return self._query(collection, where, order_by=order_by, descending=descending, limit=limit, offset=offset)
+
+    def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
+        """Keep a first-party record whole, masked in place as `masked` says, and give it back. Each field `unique`
+        names must hold a value no other record of its source holds in that field: `made_unique` frees them in the
+        same write, so two processes never both take a value."""
+        self.masked(record)
+        if not unique:
+            self._keep(record)
+            return record
+        with self.exclusive():
+            made_unique(record, unique, [held.fields for held in self.records(record.source) if held.id != record.id])
+            self._keep(record)
+        return record
+
+    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        """Keep each of `records`, a listing of `source`, without its body and masked as `masked` says, as not read
+        yet, in place of any row of its id, and drop the rows of the ids in `drop`, as one write."""
+        self._keep_unread(source, [self.masked(replace(record, body=None)) for record in records], drop)
+
+    def logged(self, log: str, data: dict[str, Any]) -> dict[str, Any]:
+        """A row of `log` as it is written: JSON data, each string in it masked with `scrubbing`."""
+        check_value(f"log {log}", "row", data)
+        return scrubbed(data, self.scrubbing())
+
+    def append(self, log: str, data: dict[str, Any]) -> LogRow:
+        """Append a row of JSON data to a named log, as `logged` gives it."""
+        return self._append(log, self.logged(log, data))
+
+    def set_state(self, key: str, value: Any) -> None:
+        """Keep `value`, data `check_value` takes, under `key`, in place of the one before. None reads back as None.
+        State is Cerebro's own and is not masked here, so a lease or a mark still lands while no secret can be read."""
+        check_value(f"state {key}", "value", value)
+        self._set_state(key, value)
+
+    # == The contract a store implements, in two groups.
+    # Required: every data method from `_create` to `changed_since`, then `backup` and `restore`. A method with a
+    # leading underscore keeps what Cerebro's method of its name hands it, checked and masked, as it is given.
+
+    # -- articles
+    def _create(self, identity: Identity) -> None:
+        """Create an article's identity. Raises `StoreError` if the id is taken."""
+        raise NotImplementedError
+
+    def _set_identity(self, identity: Identity) -> None:
+        """Replace an article's identity whole: its title, keys, status, and admission. Raises `StoreError` when the
+        article does not exist, or when `identity` names another collection than the one it was created in."""
+        raise NotImplementedError
+
+    def _write_compilation(self, compilation: Compilation) -> None:
+        """Write one part, replacing that heading's earlier text in its place, a new heading last."""
         raise NotImplementedError
 
     def delete_compilation(self, article: str, heading: str) -> None:
         """Delete one part. Deleting one that is not there changes nothing."""
         raise NotImplementedError
 
-    def set_field(self, article: str, name: str, prop: Property) -> None:
-        """Write one property of an article, replacing that field's earlier value. Refuses what `check_value`
-        refuses."""
+    def _set_field(self, article: str, name: str, prop: Property) -> None:
+        """Write one property of an article, replacing that field's earlier value."""
         raise NotImplementedError
 
     def drop_field(self, article: str, name: str) -> None:
@@ -437,9 +499,10 @@ class Store:
         """The article assembled: identity, parts in order, and each property as last written."""
         raise NotImplementedError
 
-    def query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
-              descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
-        """The articles of one collection whose properties meet every predicate, ordered by a property or by id."""
+    def _query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
+               descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
+        """The articles of one collection whose properties meet every predicate, ordered by a property or by id, as
+        `order_key` orders a value."""
         raise NotImplementedError
 
     def named(self, name: str) -> list[str]:
@@ -460,11 +523,8 @@ class Store:
         raise NotImplementedError
 
     # -- first-party records
-    def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
-        """Keep a first-party record whole, body included, and give it back as kept. Each field `unique` names must
-        hold a value no other record of its source holds in that field: when one does, the same `-2`, `-3` and so on,
-        the least that frees them all, is added to each, in the same write, so two processes never both take a
-        value. The record is changed in place to match."""
+    def _keep(self, record: Record) -> None:
+        """Keep a first-party record whole, body included, in place of any of its id."""
         raise NotImplementedError
 
     def record(self, id: str) -> Record | None:
@@ -476,9 +536,9 @@ class Store:
         raise NotImplementedError
 
     # -- records a source listed and a pass has not read yet
-    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
-        """Keep each of `records`, a listing of `source` without its body, masked as `keep` masks it, as not read yet,
-        in place of any row of its id, and drop the rows of the ids in `drop`, as one write."""
+    def _keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        """Keep each of `records`, a listing of `source`, as not read yet, in place of any row of its id, and drop the
+        rows of the ids in `drop`, as one write."""
         raise NotImplementedError
 
     def unread(self, source: str) -> Iterator[Record]:
@@ -487,8 +547,8 @@ class Store:
         raise NotImplementedError
 
     # -- logs and state
-    def append(self, log: str, data: dict[str, Any]) -> LogRow:
-        """Append a row of JSON data to a named log."""
+    def _append(self, log: str, data: dict[str, Any]) -> LogRow:
+        """Append a row of JSON data to a named log, and give it with its place."""
         raise NotImplementedError
 
     def rows(self, log: str, where: dict[str, Any] | None = None, *, since: int = 0,
@@ -517,8 +577,8 @@ class Store:
         """The keys of the state kept whose name ends with `suffix`, in no set order."""
         raise NotImplementedError
 
-    def set_state(self, key: str, value: Any) -> None:
-        """Keep `value`, data `check_value` takes, under `key`, in place of the one before. None reads back as None."""
+    def _set_state(self, key: str, value: Any) -> None:
+        """Keep `value` under `key`, in place of the one before. None reads back as None."""
         raise NotImplementedError
 
     def exclusive(self) -> AbstractContextManager[None]:
@@ -723,27 +783,40 @@ def _store_class(name: str) -> type[Store]:
     if not (isinstance(found, type) and issubclass(found, Store)):
         raise StoreSettingsError(f"settings.yaml store.class {name} is not a Store class: name a subclass of "
                                  "cerebro.store.Store as module:Class")
-    if point is not None:
-        _supported(found, point)
+    if point is not None:  # each point `entry_points` gives names the package it came in
+        _supported(found, point.name, point.dist)
+    elif found.contract is not None:
+        _supported(found, name, _package(module))
     return found
 
 
-def _supported(found: type[Store], point: EntryPoint) -> None:
-    """Refuse a class a package gives by name unless it keeps this `CONTRACT` and its package's requirements read, with
-    one on cerebro-core that states a range holding this release. A Cerebro of no release, run from a tree, passes."""
+def _package(module: str) -> Distribution | None:
+    """The installed package that holds `module`, or None, as for a module that only sits in a folder on the path."""
+    names = packages_distributions().get(module.partition(".")[0])
+    return distribution(names[0]) if names else None
+
+
+def _supported(found: type[Store], name: str, package: Distribution | None) -> None:
+    """Refuse a class unless it keeps this `CONTRACT` and, when its package is found, the package's requirements read,
+    with one on cerebro-core that states a range holding this release. A Cerebro of no release, run from a tree,
+    passes the range."""
     from . import __version__
 
-    package = point.dist  # each point `entry_points` gives names the package it came in
-    try:
-        needs = [Requirement(need) for need in package.requires or []]
-    except InvalidRequirement:
-        needs = []
-    spec = next((need.specifier for need in needs if canonicalize_name(need.name) == "cerebro-core"), None)
-    if found.contract != CONTRACT or not spec or (release(__version__) and not spec.contains(__version__)):
-        raise StoreSettingsError(f"settings.yaml store.class {point.name} is {package.name} {package.version}, made "
-                                 f"for store contract {found.contract} and cerebro-core{spec or ''}, and this is "
-                                 f"Cerebro {__version__} with store contract {CONTRACT}: install a {package.name} made "
-                                 "for it")
+    spec = None
+    if package is not None:
+        try:
+            needs = [Requirement(need) for need in package.requires or []]
+        except InvalidRequirement:
+            needs = []
+        spec = next((need.specifier for need in needs if canonicalize_name(need.name) == "cerebro-core"), None)
+    if found.contract != CONTRACT or (package is not None and (
+            not spec or (release(__version__) and not spec.contains(__version__)))):
+        made = f"made for store contract {found.contract}"
+        if package is not None:
+            made = f"{package.name} {package.version}, {made} and cerebro-core{spec or ''}"
+        raise StoreSettingsError(f"settings.yaml store.class {name} is {made}, and this is Cerebro {__version__} with "
+                                 f"store contract {CONTRACT}: install a "
+                                 f"{package.name if package is not None else 'version of it'} made for it")
 
 
 def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:
@@ -931,13 +1004,13 @@ class _Later:
         self.thread: threading.Thread | None = None
 
     def append(self, log: str, data: dict[str, Any]) -> None:
-        data = scrubbed(data, self.store.scrubbing())  # masked as the store masks, whichever connection writes it
+        data = self.store.logged(log, data)  # in the caller's thread, so the writer's thread keeps it as it is
         with self.lock:
             now = not self.waiting
         if now:  # outside the lock, so a write that waits on the store never holds another thread's row
             try:
                 with self.store.brief_wait(0):
-                    self.store.append(log, data)
+                    self.store._append(log, data)
                 return
             except StoreBusy:
                 pass
@@ -969,7 +1042,7 @@ class _Later:
                     own = own or self.store.writer()
                     with own.brief_wait(self.seconds), own.exclusive():
                         for log, data in rows:
-                            own.append(log, data)
+                            own._append(log, data)
             except Exception as error:  # noqa: BLE001 - a row is never worth the answers after it
                 with self.lock:
                     self._drop(len(rows), f"another process held the store past {self.seconds:g} seconds"
@@ -1314,9 +1387,7 @@ class SQLiteStore(Store):
         """Note that `id` of `kind` changed, for `changed_since`, and give the change's place in the store's history."""
         return db.execute("insert into changes (kind, id) values (?, ?)", (kind, id)).lastrowid or 0
 
-    def create(self, identity: Identity) -> None:
-        check_id(identity.id)
-        identity = self.titled(identity)
+    def _create(self, identity: Identity) -> None:
         with self._tx() as db:
             if db.execute("select 1 from articles where id = ?", (identity.id,)).fetchone():
                 raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
@@ -1326,8 +1397,7 @@ class SQLiteStore(Store):
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
-    def set_identity(self, identity: Identity) -> None:
-        identity = self.titled(identity)
+    def _set_identity(self, identity: Identity) -> None:
         with self._tx() as db:
             collection = self._collection(db, identity.id)
             if collection != identity.collection:
@@ -1344,8 +1414,7 @@ class SQLiteStore(Store):
         for key, values in identity.keys.items():
             db.executemany("insert into keys values (?,?,?)", [(identity.id, key, str(v).lower()) for v in values])
 
-    def write_compilation(self, compilation: Compilation) -> list[str]:
-        compilation, changed, noted, quoted, _ = self.landed(compilation)
+    def _write_compilation(self, compilation: Compilation) -> None:
         with self._tx() as db:
             self._collection(db, compilation.article)
             found = db.execute("select position from compilations where article_id = ? and heading = ?",
@@ -1356,17 +1425,14 @@ class SQLiteStore(Store):
                 compilation.article, compilation.heading, found[0] if found else last + 1,
                 json.dumps(asdict(compilation))))
             self._changed(db, "article", compilation.article)
-        return [*changed, *footnoted(quoted), *noted]
 
     def delete_compilation(self, article: str, heading: str) -> None:
         with self._tx() as db:
             if db.execute("delete from compilations where article_id = ? and heading = ?", (article, heading)).rowcount:
                 self._changed(db, "article", article)
 
-    def set_field(self, article: str, name: str, prop: Property) -> None:
-        check_value(article, name, prop.value)
-        name, prop = self.valued(name, prop)
-        body = {"value": prop.value, "by": asdict(prop.by), "at": utc(prop.at, article, name), "cites": prop.cites}
+    def _set_field(self, article: str, name: str, prop: Property) -> None:
+        body = {"value": prop.value, "by": asdict(prop.by), "at": prop.at, "cites": prop.cites}
         with self._tx() as db:
             collection = self._collection(db, article)
             db.execute("insert or replace into properties values (?,?,?)", (article, name, json.dumps(body)))
@@ -1428,12 +1494,11 @@ class SQLiteStore(Store):
             params += [collection, where.field, *values]
         return f" and a.id in ({' union '.join(lookups)})", params
 
-    def query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
-              descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
-        check_where(where or [])
+    def _query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
+               descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
         sql, params = "select a.id from articles a", []
         if order_by is not None:
-            # A list orders by its least item, a number before any text: the key `order_key` gives.
+            # A list orders by its least item, a number before any text.
             sql += (" left join (select article_id, min(num) as n, min(txt) as t from property_values"
                     " where collection = ? and field = ? group by article_id) o on o.article_id = a.id")
             params += [collection, order_by]
@@ -1474,16 +1539,11 @@ class SQLiteStore(Store):
         return [identity_from(json.loads(body)) for _, body in rows]
 
     # -- first-party records
-    def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
-        self.masked(record)
+    def _keep(self, record: Record) -> None:
         with self._tx() as db:
-            if unique:
-                made_unique(record, unique, [json.loads(body).get("fields") or {} for (body,) in db.execute(
-                    "select body from records where source = ? and id != ?", (record.source, record.id))])
             seq = self._changed(db, "record", record.id)
             db.execute("insert or replace into records values (?,?,?,?)",
                        (record.id, record.source, seq, json.dumps(asdict(record), default=str)))
-        return record
 
     def record(self, id: str) -> Record | None:
         row = self._all("select body from records where id = ?", (id,))
@@ -1494,9 +1554,8 @@ class SQLiteStore(Store):
                 self._all("select body from records where source = ? order by seq", (source,))]
 
     # -- records a source listed and a pass has not read yet
-    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
-        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(self.masked(replace(record, body=None))),
-                                                                     default=str)) for record in records]
+    def _keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(record), default=str)) for record in records]
         with self._tx() as db:
             db.executemany("delete from unread where source = ? and id = ?", [(source, id) for id in drop])
             db.executemany("insert or replace into unread values (?,?,?,?)", rows)
@@ -1509,9 +1568,7 @@ class SQLiteStore(Store):
             last = page[-1][:2]
 
     # -- logs and state
-    def append(self, log: str, data: dict[str, Any]) -> LogRow:
-        check_value(f"log {log}", "row", data)
-        data = scrubbed(data, self.scrubbing())
+    def _append(self, log: str, data: dict[str, Any]) -> LogRow:
         with self._tx() as db:
             seq = db.execute("insert into logs (log, body) values (?,?)", (log, json.dumps(data))).lastrowid
             self._changed(db, "log", log)
@@ -1568,8 +1625,7 @@ class SQLiteStore(Store):
     def states_ending(self, suffix: str) -> list[str]:
         return [row[0] for row in self._all("select key from state where substr(key, -?) = ?", (len(suffix), suffix))]
 
-    def set_state(self, key: str, value: Any) -> None:
-        check_value(f"state {key}", "value", value)
+    def _set_state(self, key: str, value: Any) -> None:
         with self._tx() as db:
             db.execute("insert or replace into state values (?,?)", (key, json.dumps(value)))
             self._changed(db, "state", key)
@@ -1678,8 +1734,6 @@ class SQLiteIndex(DurableIndex):
                 db.execute("delete from search_rows where seq = ?", row)
 
     def upsert(self, namespace: str, rows: list[dict[str, Any]]) -> None:
-        for row in rows:
-            check_value(f"index {namespace}", str(row.get("id")), row)
         with self.store._tx() as db:
             self._drop(db, namespace, [str(row["id"]) for row in rows])
             for row in rows:

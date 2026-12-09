@@ -275,10 +275,16 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
     for name in ["shelf", *(f"spelt{n}" for n in range(len(spellings)))]:
         with open_store(tmp_path, {"store": {"class": name}}) as store:
             assert type(store) is ShelfStore
-    for name, made in (("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1"),
-                       ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98")):
+    named = f"{__name__}:ShelfStore"  # as module:Class, its package found once it says it holds this module
+    for name, made, then in (
+            ("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1", "shelf"),
+            ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later"),
+            (f"{__name__}:OlderShelfStore", f"made for store contract {CONTRACT - 1}", "version of it"),
+            (named, f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later")):
+        if name == named:
+            (tmp_path / "later-0.1.0.dist-info" / "top_level.txt").write_text(f"{__name__}\n")
         with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is {made}, and this is "
-                                                     f"Cerebro .* install a {made.split()[0]} made for it$"):
+                                                     f"Cerebro .* install a {then} made for it$"):
             open_store(tmp_path, {"store": {"class": name}})
     with pytest.raises(StoreSettingsError, match="^settings.yaml store.class shlef is not a store installed beside "
                                                  "Cerebro: check its spelling, or install the package that gives it. "
@@ -379,13 +385,13 @@ class HeldStore(MemoryStore):
         with super().exclusive():
             yield
 
-    def set_state(self, key: str, value: object) -> None:
+    def _set_state(self, key: str, value: object) -> None:
         self._wait()
-        super().set_state(key, value)
+        super()._set_state(key, value)
 
-    def append(self, log: str, data: dict[str, object]) -> LogRow:
+    def _append(self, log: str, data: dict[str, object]) -> LogRow:
         self._wait()
-        return super().append(log, data)
+        return super()._append(log, data)
 
 
 def _at_once(call: Callable[[], object]) -> None:
@@ -412,16 +418,17 @@ def test_a_token_check_beside_another_writer_of_a_store_that_is_not_sqlite_answe
         _at_once(lambda: Tokens(store, lambda: datetime.datetime(2026, 11, 2, tzinfo=datetime.UTC)).check(f"Bearer {made.token}"))
 
 
-def test_a_request_log_row_on_a_store_that_is_not_sqlite_lands_after_the_answer_once_the_store_is_free() -> None:
+def test_a_request_log_row_on_a_store_that_is_not_sqlite_lands_masked_after_the_answer_once_the_store_is_free() -> None:
     store = HeldStore()
+    store.scrub = lambda text: text.replace("sk-123456", "[secret]")
     with store.beside.other:
-        _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find"}))
+        _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find", "args": {"name": "sk-123456"}}))
         assert store.rows("mcp-requests") == []
     for _ in range(100):
         if store.rows("mcp-requests"):
             break
         time.sleep(0.02)
-    assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find"}]
+    assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find", "args": {"name": "[secret]"}}]
 
 
 def test_a_store_that_gives_its_own_search_index_is_searched_with_it(tmp_path: Path) -> None:

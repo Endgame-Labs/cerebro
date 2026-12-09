@@ -81,7 +81,8 @@ def test_a_workspace_on_postgres_runs_end_to_end_and_upgrades_and_reverts_with_i
     assert tables(database, "select count(*) from factoid.facts")[0][0] > 0
 
     with psycopg.connect(database) as db:  # as a workspace an older Cerebro made
-        db.execute("""update cerebro.state set value = '"0.1.0"' where key = 'cerebro:release'""")
+        db.execute("""insert into cerebro.state values ('cerebro:release', '"0.1.0"') on conflict (key) do update set
+                      value = excluded.value""")
     dry = run("upgrade", "--dry-run", "--workspace", str(root))
     assert "dry run   nothing was changed" in dry.output, dry.output
     assert run("upgrade", "--workspace", str(root)).exit_code == 0

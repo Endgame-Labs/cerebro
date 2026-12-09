@@ -247,10 +247,12 @@ def store_of(root: Path) -> dict[str, Any]:
     return found
 
 
-def workspace_id(root: Path, make: bool = False) -> str | None:
+def workspace_id(root: Path, make: bool = False, ours: bool = False) -> str | None:
     """The id of the workspace at `root`, kept in its store, never in a file a clone carries: made here when `make` is
-    True and the store holds none, with the release of this Cerebro as the one whose data the store holds. None when
-    the store holds none, and then no store is made."""
+    True and the store holds none, with the release of this Cerebro as the one whose data the store holds when `ours`
+    says the folder holds this release's files, as init lays them down. A fresh store for files already there, as a
+    clone's, records none, so `status` asks for an upgrade. None when the store holds none, and then no store is
+    made."""
     from .store import RELEASE, open_store, store_exists
 
     root = Path(root).resolve()
@@ -268,7 +270,8 @@ def workspace_id(root: Path, make: bool = False) -> str | None:
 
                     found = secrets.token_hex(16)
                     store.set_state(ID_KEY, found)
-                    store.set_state(RELEASE, __version__)
+                    if ours:
+                        store.set_state(RELEASE, __version__)
         return found if isinstance(found, str) else None
     finally:
         store.close()
@@ -358,12 +361,12 @@ def untrust(path: str) -> bool:
         return True
 
 
-def trust(root: Path) -> Path:
+def trust(root: Path, ours: bool = False) -> Path:
     """Trust the workspace at `root`: keep its folder's real path with the workspace's id, made now if its store
-    holds none, in place of any record of that path, with where its model calls go and what they carry. Gives
-    the path."""
+    holds none, in place of any record of that path, with where its model calls go and what they carry. `ours` says
+    the folder holds this release's files, as init lays them down. Gives the path."""
     real = Path(root).resolve()
-    id = workspace_id(real, make=True)
+    id = workspace_id(real, make=True, ours=ours)
     path = trusted_path()
     pinned = _calls(real)
     with _held(path):

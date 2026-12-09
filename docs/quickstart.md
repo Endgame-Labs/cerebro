@@ -12,7 +12,7 @@ uv tool install cerebro-core
 
 ```text
 $ cerebro version
-cerebro 0.1.11
+cerebro 0.1.12
 ```
 
 ## 2. Make a workspace

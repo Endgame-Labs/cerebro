@@ -15,7 +15,6 @@ import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -45,21 +44,7 @@ from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
 from .search import Hit, Index
 from .secrets import Secrets, _check_value, _not_found, changed, check_name
 from .source import SourceFile
-from .store import (
-    LogRow,
-    Store,
-    StoreError,
-    Where,
-    check_id,
-    check_value,
-    check_where,
-    compares,
-    footnoted,
-    made_unique,
-    order_key,
-    scrubbed,
-    utc,
-)
+from .store import LogRow, Store, StoreError, Where, compares, order_key
 from .window import utc_text
 from .workspace import Workspace
 
@@ -233,7 +218,7 @@ class FakeChanges(Connector):
 
 
 def _one_at_a_time[StoreClass: type[Store]](cls: StoreClass) -> StoreClass:
-    """Every public method of `cls` takes the lock its `exclusive` holds, so a call from another thread waits for an
+    """Every method of `cls` takes the lock its `exclusive` holds, so a call from another thread waits for an
     exclusive block to end, as on the real store. Else a write lands while `exclusive` copies the store."""
     def held(method: Callable[..., Any]) -> Callable[..., Any]:
         @functools.wraps(method)
@@ -243,7 +228,7 @@ def _one_at_a_time[StoreClass: type[Store]](cls: StoreClass) -> StoreClass:
         return call
 
     for name, method in list(vars(cls).items()):
-        if inspect.isfunction(method) and not name.startswith("_") and name != "exclusive":
+        if inspect.isfunction(method) and not name.startswith("__") and name != "exclusive":
             setattr(cls, name, held(method))
     return cls
 
@@ -278,22 +263,20 @@ class MemoryStore(Store):
         if id not in self.identities:
             raise StoreError(f"article {id} does not exist: create its identity first")
 
-    def create(self, identity: Identity) -> None:
-        check_id(identity.id)
+    def _create(self, identity: Identity) -> None:
         if identity.id in self.identities:
             raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
-        self.identities[identity.id] = deepcopy(self.titled(identity))
+        self.identities[identity.id] = deepcopy(identity)
         self.history.append(("article", identity.id))
 
-    def set_identity(self, identity: Identity) -> None:
+    def _set_identity(self, identity: Identity) -> None:
         self._known(identity.id)
         if self.identities[identity.id].collection != identity.collection:
             raise StoreError(f"article {identity.id} cannot change collection: create one in the other collection")
-        self.identities[identity.id] = deepcopy(self.titled(identity))
+        self.identities[identity.id] = deepcopy(identity)
         self.history.append(("article", identity.id))
 
-    def write_compilation(self, compilation: Compilation) -> list[str]:
-        compilation, changed, noted, quoted, _ = self.landed(compilation)
+    def _write_compilation(self, compilation: Compilation) -> None:
         self._known(compilation.article)
         compilations = self.compilations.setdefault(compilation.article, [])
         found = [n for n, s in enumerate(compilations) if s.heading == compilation.heading]
@@ -302,7 +285,6 @@ class MemoryStore(Store):
         else:
             compilations.append(deepcopy(compilation))
         self.history.append(("article", compilation.article))
-        return [*changed, *footnoted(quoted), *noted]
 
     def delete_compilation(self, article: str, heading: str) -> None:
         compilations = self.compilations.get(article, [])
@@ -316,12 +298,9 @@ class MemoryStore(Store):
         if self.props.get(article, {}).pop(name, None) is not None:
             self.history.append(("article", article))
 
-    def set_field(self, article: str, name: str, prop: Property) -> None:
+    def _set_field(self, article: str, name: str, prop: Property) -> None:
         self._known(article)
-        check_value(article, name, prop.value)
-        name, prop = self.valued(name, prop)
-        self.props.setdefault(article, {})[name] = Property(deepcopy(prop.value), prop.by, utc(prop.at, article, name),
-                                                            list(prop.cites))
+        self.props.setdefault(article, {})[name] = deepcopy(prop)
         self.history.append(("article", article))
 
     def article(self, id: str) -> Article | None:
@@ -330,9 +309,8 @@ class MemoryStore(Store):
         return deepcopy(Article(self.identities[id], self.compilations.get(id, []),
                                 dict(sorted(self.props.get(id, {}).items()))))  # as the real store reads them
 
-    def query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
-              descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
-        check_where(where or [])
+    def _query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
+               descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
         found = []
         for id in sorted(self.identities):
             article = self.article(id)
@@ -368,14 +346,10 @@ class MemoryStore(Store):
         return sorted(id for id, who in self.identities.items()
                       if name.casefold() in {n.casefold() for n in [who.title, *who.aliases]})
 
-    def keep(self, record: Record, *, unique: Sequence[str] = ()) -> Record:
-        self.masked(record)
-        made_unique(record, unique, [r.fields for r in self.kept.values()
-                                     if r.source == record.source and r.id != record.id])
+    def _keep(self, record: Record) -> None:
         self.kept.pop(record.id, None)
         self.kept[record.id] = deepcopy(record)
         self.history.append(("record", record.id))
-        return record
 
     def record(self, id: str) -> Record | None:
         return deepcopy(self.kept.get(id))
@@ -383,20 +357,19 @@ class MemoryStore(Store):
     def records(self, source: str) -> list[Record]:
         return [deepcopy(r) for r in self.kept.values() if r.source == source]
 
-    def keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
+    def _keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
         held = self.unread_rows.setdefault(source, {})
         for id in drop:
             held.pop(id, None)
-        held |= {record.id: self.masked(replace(deepcopy(record), body=None)) for record in records}
+        held |= {record.id: deepcopy(record) for record in records}
 
     def unread(self, source: str) -> Iterator[Record]:
         rows = sorted(self.unread_rows.get(source, {}).values(), key=lambda r: (utc_text(r.at), r.id), reverse=True)
         return (deepcopy(r) for r in rows)
 
-    def append(self, log: str, data: dict[str, Any]) -> LogRow:
-        check_value(f"log {log}", "row", data)
+    def _append(self, log: str, data: dict[str, Any]) -> LogRow:
         self.history.append(("log", log))
-        row = LogRow(log, len(self.history), deepcopy(scrubbed(data, self.scrubbing())))
+        row = LogRow(log, len(self.history), deepcopy(data))
         self.logs.append(row)
         return deepcopy(row)
 
@@ -426,8 +399,7 @@ class MemoryStore(Store):
     def states_ending(self, suffix: str) -> list[str]:
         return [key for key in self.values if key.endswith(suffix)]
 
-    def set_state(self, key: str, value: Any) -> None:
-        check_value(f"state {key}", "value", value)
+    def _set_state(self, key: str, value: Any) -> None:
         self.values[key] = deepcopy(value)
         self.history.append(("state", key))
 
@@ -457,21 +429,6 @@ class MemoryStore(Store):
         with self._exclusive:
             check()
             vars(self).update(self.copies.pop(reference))
-
-
-def _locked(write: Callable[..., Any]) -> Callable[..., Any]:
-    def held(self: MemoryStore, *args: Any, **kwargs: Any) -> Any:
-        with self._exclusive:
-            return write(self, *args, **kwargs)
-    return held
-
-
-# every write holds the lock `exclusive` holds, as the real store runs every write under one lock: a write from another
-# thread then never lands while `exclusive` copies the dicts it would roll back to
-for _write in (MemoryStore.create, MemoryStore.set_identity, MemoryStore.write_compilation, MemoryStore.delete_compilation,
-               MemoryStore.set_field, MemoryStore.drop_field, MemoryStore.keep, MemoryStore.append, MemoryStore.set_state,
-               MemoryStore.keep_drops):
-    setattr(MemoryStore, _write.__name__, _locked(_write))
 
 
 class MemoryIndex(Index):

@@ -156,7 +156,7 @@ def _ours() -> str:
 def _planned(root: Path, store: Store) -> Plan:
     held = store.state(RELEASE)
     plan = Plan(since=held or "older", layout=store.migrate_layout(dry_run=True), record=held != _ours())
-    offers(root, plan)
+    _offers(root, plan)
     return plan
 
 
@@ -168,7 +168,7 @@ def _template_texts() -> dict[str, dict[str, str]]:
                                     _bundled_files(name).items() if path not in base} for name in templates()}}
 
 
-def offers(root: Path, plan: Plan) -> None:
+def _offers(root: Path, plan: Plan) -> None:
     """Add to `plan` each file of a template the workspace uses that this release has a newer definition of, told by
     the files alone. A file is set beside the release text closest to it, this release's among them, the older on a
     tie, and offered unless that text is this release's: a file whose text matches no release is set beside the
@@ -225,13 +225,6 @@ def _lay_out(root: Path, plan: Plan) -> None:
     write_file(into / "AGENTS.md", GUIDE.format(release=_ours(), files="\n".join(files)))
 
 
-def waiting(root: Path) -> list[str]:
-    """A line for each release whose offered agent definitions wait to be brought in."""
-    return [f"{guide.parent.name}'s new agent definitions are waiting: point your coding agent at "
-            f"{UPGRADE.as_posix()}/{guide.parent.name}/AGENTS.md for instructions on how to bring them in"
-            for guide in sorted((root / UPGRADE).glob("*/AGENTS.md"))]
-
-
 def _summary(plan: Plan, notices: list[str]) -> list[str]:
     """What an upgrade says it did: its layout steps, what loading the workspace's files says, and its end."""
     lines = [f"store     {line}" for line in plan.layout]
@@ -246,7 +239,8 @@ def _announced(plan: Plan) -> list[str]:
     in, or none."""
     n = len(plan.offered)
     return [(f"notice    {_ours()} has {n} new agent definition{'s' * (n != 1)}: point your coding agent at "
-            f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring them in")] if n else []
+            f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring {'them' if n != 1 else 'it'} "
+            "in")] if n else []
 
 
 def _detail(plan: Plan, notices: list[str]) -> list[str]:
@@ -335,13 +329,12 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
         plan = _planned(root, store)
         if not (stopped or plan.layout or plan.record):  # no backup: only the definitions it offers are laid out
             said.append(f"current   this workspace holds Cerebro {_ours()}'s data already: nothing to upgrade")
-            if not plan.offered or (root / UPGRADE / _ours() / "AGENTS.md").is_file():
-                said.extend(f"notice    {line}" for line in waiting(root))
-            elif dry_run:
-                said.extend([*_detail(plan, []), DRY_RUN])
-            else:
+            if plan.offered and not (root / UPGRADE / _ours() / "AGENTS.md").is_file():
+                if dry_run:
+                    said.extend([*_detail(plan, []), DRY_RUN])
+                    return None
                 _lay_out(root, plan)
-                said.extend(_announced(plan))
+            said.extend(_announced(plan))
             return None
         folder = last if stopped else root / BACKUPS / f"{plan.since}-{now():%Y%m%d-%H%M%S}"
         if type(store).backup is Store.backup or type(store).restore is Store.restore:  # revert needs both
@@ -392,19 +385,24 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
 
 def _backup(root: Path, folder: Path, store: Store, plan: Plan) -> None:
     """Back up the store and Factoid's files before either changes, with the manifest, kept as not done."""
-    for stopped in (root / BACKUPS).glob("*/"):  # a kill stopped its backup before the upgrade changed anything
-        if not (stopped / "manifest.json").is_file():
-            store.drop_backup(stopped.name)
-            shutil.rmtree(stopped)
+    _drop_stopped(root, store)
     cursor = store.cursor()  # before the backup, so a write that lands while it copies shows to revert
-    reference = store.backup(folder.name)  # first, so a store that cannot back itself up leaves no folder
-    make_folder(folder)
+    make_folder(folder)  # first, so a kill once the store is copied leaves a folder that says to drop the copy
+    reference = store.backup(folder.name)
     manifest = {"from": plan.since, "to": _ours(), "done": False, "store": reference, "factoid": [], "cursor": cursor}
     for name in FACTOID_FILES:  # copied as files: no process writes them while no lease is held
         if (root / FACTOID / name).is_file():
             _copy(root / FACTOID / name, folder / "factoid" / name)
             manifest["factoid"].append(name)
     _kept(folder, manifest)
+
+
+def _drop_stopped(root: Path, store: Store) -> None:
+    """Drop each backup a kill stopped before its manifest was kept, when the upgrade had changed nothing yet."""
+    for stopped in (root / BACKUPS).glob("*/"):
+        if not (stopped / "manifest.json").is_file():
+            store.drop_backup(stopped.name)
+            shutil.rmtree(stopped)
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -429,6 +427,8 @@ def revert(root: Path) -> list[str]:
 
 
 def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
+    with open_store(root, settings) as store:
+        _drop_stopped(root, store)
     folder = _latest(root)
     if folder is None:
         raise UpgradeError(f"there is no upgrade to revert: {BACKUPS}/ holds no backup")
@@ -471,9 +471,11 @@ def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
 
 
 def _cleared(root: Path, folder: Path, manifest: dict[str, Any], store: Store) -> list[str]:
-    """Remove the definitions offered, then the backup, its manifest last, so a kill part way leaves a revert to
-    finish, and give what revert says: what to do next only when this Cerebro does not run on the store put back."""
+    """Remove the definitions offered, then the store's copy, then the backup, its manifest last, so a kill part way
+    leaves a revert to finish, and give what revert says: what to do next only when this Cerebro does not run on the
+    store put back."""
     shutil.rmtree(root / UPGRADE / manifest["to"], ignore_errors=True)
+    store.drop_backup(folder.name)
     for kept in folder.iterdir():
         if kept.name != "manifest.json":
             shutil.rmtree(kept) if kept.is_dir() else kept.unlink()
