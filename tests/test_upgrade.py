@@ -93,6 +93,9 @@ def test_the_upgrade_command_upgrades_undoes_with_no_next_step_on_a_store_it_run
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
+    upgrade.upgrade(root)  # one that replaces no file
+    undone = CliRunner().invoke(main, ["upgrade", "--undo", "--workspace", str(root)], prog_name="cerebro")
+    assert undone.output == f"undone    the upgrade to {cerebro.__version__}: the store and the facts are as they were\n"
     history = json.loads((scaffold.TEMPLATES / "history.json").read_text())  # its guide as the first release had it
     first = history["releases"][min(history["releases"], key=release)]["base"]["AGENTS.md"]
     (root / "AGENTS.md").write_text(history["texts"][first])

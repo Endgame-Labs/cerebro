@@ -525,8 +525,8 @@ def _cleared(root: Path, folder: Path, manifest: dict[str, Any], store: Store) -
     shutil.rmtree(folder)
     since = f" from {manifest['from']}" if release(manifest["from"]) is not None else ""
     files = len(manifest["files"])
-    said = [(f"undone    the upgrade{since} to {manifest['to']}: the store, the facts and {files} "
-             f"file{'s' * (files != 1)} are as they were")]
+    back = f"the store, the facts and {files} file{'s' * (files != 1)}" if files else "the store and the facts"
+    said = [f"undone    the upgrade{since} to {manifest['to']}: {back} are as they were"]
     if not behind_line(store, _ours()):
         return said
     if not since:
