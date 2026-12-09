@@ -78,6 +78,45 @@
     "facts/kinds.py": "b0070e1144e5c02e5bc3693fb3079f039880023c410254ef1a357955349ff819"
    }
   },
+  "0.1.12": {
+   "base": {
+    "AGENTS.md": "90dd9c819a73af77deaa5c61bcb24aa718fba7cab346bb2ee52a0d0f2699ba96",
+    "sources/local.yaml": "643f1aa723090f54331809644bbf0d260d153bb20f35cd4c46fd185144bba81a"
+   },
+   "gtm": {
+    "agents/accounts/article.md": "8ffa465f880da987c1a9f6190fb83e01cf7b27d6cf0b0c70a4d7168afbe2b2f8",
+    "agents/accounts/curator.md": "5caaa66c26a723557c6ca9eb8e264c38e85af0c5c4021c7d2927d361bf0e919c",
+    "agents/accounts/subagents/opportunities.md": "0f07d42836b2c2aba00510c0ab1a67a7c5cc9082dfb3ea49a63fcf08c765795c",
+    "agents/accounts/subagents/overview.md": "4c7a62003f9a72e41a88dd8ddb36d09e279bbe6651a774b067560aac14a7e3b8",
+    "agents/accounts/subagents/stakeholders.md": "b998dead51cea8e18cbc0b67fd59f6165f1eeefa9987aaa6a7150a2896d19dc8",
+    "agents/accounts/subagents/work-streams.md": "93b4fba20318d9ba4528090f27a37b051e756d7b1f8810a7c47b6eb93938c07a",
+    "agents/calls/article.md": "7f9e8318bc4476f0e39ebe8aa28f9ae991866c2c15aad4182fadeda562be3921",
+    "agents/calls/curator.md": "f9614ec5479a1e58e07c4317d0db1ee41e0b4c4757673724f5ee2b10a8f36f77",
+    "agents/digests/index.md": "496f03ba32fcf5544039f4891b263641390cd5c52e68be995c35d702e803b2c5",
+    "agents/knowledge/article.md": "369f0cabd7235ad046498dd0e60f3a99d161dd57b0e6da307d60811eaa7dd8f4",
+    "agents/knowledge/curator.md": "ac131f661c427daa2a0204c57ff6e01b13a4d48c561b79785bd9599fd4d15bd3",
+    "agents/open-pipeline/article.md": "6cde61195bca48d6f1f25330349045a7b054e2292a88ded7201685b573e14670",
+    "agents/open-pipeline/curator.md": "dd82e855c6a424a1151a518cfa4bdc05f547032ecd7f193c5a139fedefc1997c",
+    "agents/open-pipeline/subagents/what-moves-it.md": "137c1b96b02bbc6a2e3f8eee9271ec84ccc7db860e13c0bd72bd5a74ec65ea53",
+    "agents/open-pipeline/subagents/what-stands-in-the-way.md": "86d0c4b59edbca9c34ca95d753796c305ac3551d92a51f13d7606aca84617414",
+    "agents/open-pipeline/subagents/where-it-stands.md": "e8869fb36525acdd1a5ac3f7eb1b216f493950962da6d7fed5cc730f78df16a3",
+    "agents/opportunities/article.md": "6b7448b0201afe1cc9a4d0c5115399d01ec1137284ca7334ce8a95d18601319c",
+    "agents/opportunities/curator.md": "41e678679d040bcc20c6fc7e7f4426c5ce53253c7eb0e7de465045211a5a2740",
+    "agents/people/article.md": "98c0d96ffa22c48f30f498a7e0abf437156c4f73c3b5cb4a7a1f273da31a2352",
+    "agents/people/curator.md": "5fa874ad6c9858c9949146ddc6b890bde131a2eedd83e98f79a3d7e52cd0b173",
+    "agents/people/subagents/activity.md": "fc0e32c5390470087068bdbbc058e764db2dc523373deda99f128d90a9e98474",
+    "agents/people/subagents/overview.md": "d219591ae2f49d317835f4a91e5d0f0200a3ea11212a39b6b8907a6f081cae1d",
+    "agents/reports/pipeline.md": "5b08e23bfcc8399c19cf985f9ba5fb9c2234a7a2998936c78d8dd13e0fd25e7d",
+    "agents/risk-radar/article.md": "940a8080631e67c29f27c0b8b11b1b0a6e450832fabcc45ccc74c83ecfca9fad",
+    "agents/risk-radar/curator.md": "e0cf85fa5d62cd26aeac1a5c6f5d7d9a02239470615f1ceeab75df8fbdb950bd",
+    "agents/risk-radar/subagents/approval-path.md": "2e315d32eb6cf65c35acb986b1d128e290f92323a12405733197738bc5584c53",
+    "agents/risk-radar/subagents/competitor.md": "a675b505b6087dce8d31ec605c286668a59962220b733fc956e1352242a33fea",
+    "agents/risk-radar/subagents/sponsor.md": "2585c5cf657e6b76c2c745021559fa4e45c67572f4c90e2c76a458cd9fdfbaa2",
+    "agents/risk-radar/subagents/timing-and-budget.md": "058a62f2e7f62cff674567d249d1183a4d108583e0da90f7fe1ff84d52de731f",
+    "evals/example.yaml": "e1ce68219295d5ced125f9aab25d9d79f827be06be7b9d4cd3ffd296dde6f602",
+    "facts/kinds.py": "b0070e1144e5c02e5bc3693fb3079f039880023c410254ef1a357955349ff819"
+   }
+  },
   "0.1.5": {
    "base": {
     "AGENTS.md": "90dd9c819a73af77deaa5c61bcb24aa718fba7cab346bb2ee52a0d0f2699ba96",
