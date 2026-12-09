@@ -40,7 +40,7 @@ from .facts import facts_decision
 from .models import ModelSpec, read_models, setup
 from .private import FOLDER, make_folder, open_to_others
 from .project import check_settings, zone_of
-from .secrets import mark_new
+from .secrets import STORE_ENV, mark_new
 from .shown import shell_path
 from .source import EXTRACTS, SourceError, read_source
 from .trust import acting, trust
@@ -520,10 +520,15 @@ def server_name(root: Path) -> str:
     return slug if re.match(r"cerebro(-|$)", slug, re.IGNORECASE) else f"cerebro-{slug}"
 
 
-def mcp_entry(root: Path, command: str) -> dict[str, Any]:
-    """The entry that adds the workspace to an MCP client: its server name, the command, and its arguments. The guided
-    init writes it into a client's config where the person says so."""
-    return {"name": server_name(root), "command": command, "args": ["mcp", "--workspace", str(Path(root).resolve())]}
+CARRIED = ("XDG_CONFIG_HOME", STORE_ENV)  # where the trust record and secrets are: a client starts cerebro without them
+
+
+def mcp_entry(root: Path, command: str, environ: Mapping[str, str]) -> dict[str, Any]:
+    """The entry that adds the workspace to an MCP client: its server name, the command, its arguments, and the
+    variables of `CARRIED` that `environ` sets, never a secret. The guided init writes it into a client's config where
+    the person says so."""
+    return {"name": server_name(root), "command": command, "args": ["mcp", "--workspace", str(Path(root).resolve())],
+            "env": {name: environ[name] for name in CARRIED if environ.get(name)}}
 
 
 def _gitignore(path: Path) -> list[str]:
@@ -616,7 +621,7 @@ def init(root: Path, *, template: str | None = None, extraction_usd: float | Non
     models = read_models(settings_map)
     needed = {**models, "facts": facts_decision(models)}  # a new workspace extracts through Factoid
     done.missing_keys = missing_keys(needed, {} if environ is None else environ)
-    done.mcp = mcp_entry(root, command)
+    done.mcp = mcp_entry(root, command, {} if environ is None else environ)
     return done
 
 

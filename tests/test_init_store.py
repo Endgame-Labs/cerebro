@@ -118,14 +118,18 @@ def test_off_a_terminal_the_walk_on_a_workspace_whose_store_waits_for_its_login_
     assert not ShelfStore.held.get(root.resolve()) and not (root / ".cerebro" / "cerebro.sqlite").exists()
 
 
-def test_init_with_a_store_reads_its_login_from_standard_input_and_keeps_it_once_the_store_opens(
+def test_init_with_a_store_reads_its_login_from_standard_input_and_says_first_whether_the_store_opens(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = shelf(tmp_path, monkeypatch)
     refused = run("init", str(root), "--store", "shelf", input="shelf://other\n")  # no answer: the defaults
-    assert refused.exit_code == 1 and refused.output.endswith(
+    assert refused.exit_code == 1 and refused.output.startswith(
         f"Error: the shelf does not open with that login: run cerebro secrets set shelf-login --workspace "
-        f"{shell_path(root.resolve())} with the right string\n"), refused.output
+        f"{shell_path(root.resolve())} with the right string\nworkspace "), refused.output
+    assert "\nnext " not in refused.output and "\nmcp " in refused.output, refused.output
     assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
+    kept = run("init", str(tmp_path / "other"), "--store", "shelf", input=LOGIN + "\n")
+    assert kept.exit_code == 0 and kept.output.startswith(f"store     {STORE_KEPT.format('Shelf DB')}\nworkspace "), \
+        kept.output
     done = run("init", str(root), "--store", "shelf", input=LOGIN + "\n")  # on the workspace it wrote, the walk
     assert done.exit_code == 0 and STORE_KEPT.format("Shelf DB") in done.output, done.output
     assert "connection string" not in done.output.replace(STORE_KEPT.format("Shelf DB"), ""), done.output
@@ -268,7 +272,7 @@ def test_init_and_trust_refuse_a_store_the_facts_layer_cannot_open_beside_with_t
     monkeypatch.setattr(ShelfStore, "facts_settings", no_search)
     refused = run("init", str(root), "--store", "shelf", input=LOGIN + "\n")  # another string is not the fix
     assert refused.exit_code == 1, refused.output
-    assert refused.output.endswith(f"Error: {line}{sql}\n")
+    assert refused.output.startswith(f"Error: {line}{sql}\n")
     assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
     screen = Typed([LOGIN])
     assert not _store_login(root, screen, "Shelf DB", "shelf-login", "")

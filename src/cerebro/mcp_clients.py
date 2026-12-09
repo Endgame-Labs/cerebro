@@ -39,11 +39,13 @@ class ClientError(CerebroError):
 
 @dataclass(frozen=True)
 class Entry:
-    """The server entry: its name, and the command and arguments that start `cerebro mcp` on the workspace."""
+    """The server entry: its name, the command and arguments that start `cerebro mcp` on the workspace, and the
+    variables it starts with, each a name and its value."""
 
     name: str
     command: str
     args: tuple[str, ...]
+    env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -199,9 +201,16 @@ def _json_text(path: Path, before: str | None, entry: Entry) -> str:
     data = _json(path, before)
     servers = dict(data.get("mcpServers") or {})
     kept = servers.get(entry.name) if isinstance(servers.get(entry.name), dict) else {}
-    servers[entry.name] = {**kept, "command": entry.command, "args": list(entry.args)}  # a key the person added stays
+    servers[entry.name] = {**kept, "command": entry.command, "args": list(entry.args),  # a key the person added stays
+                           **({"env": _env(kept, entry)} if entry.env else {})}
     data["mcpServers"] = servers
     return _dumped(data)
+
+
+def _env(kept: Any, entry: Entry) -> dict[str, Any]:
+    """The entry's variables over those the server held, each the person added kept."""
+    held = kept.get("env") if isinstance(kept, dict) else None
+    return {**(held if isinstance(held, dict) else {}), **dict(entry.env)}
 
 
 def _dumped(data: dict[str, Any]) -> str:
@@ -231,8 +240,13 @@ def _key(name: str) -> str:
 
 def _toml_table(entry: Entry) -> str:
     args = ", ".join(json.dumps(a, ensure_ascii=False) for a in entry.args)
+    env = f"env = {_inline(dict(entry.env))}\n" if entry.env else ""
     return (f"[mcp_servers.{_key(entry.name)}]\ncommand = {json.dumps(entry.command, ensure_ascii=False)}\n"
-            f"args = [{args}]\n")
+            f"args = [{args}]\n{env}")
+
+
+def _inline(env: Mapping[str, Any]) -> str:
+    return "{ " + ", ".join(f"{_key(k)} = {json.dumps(str(v), ensure_ascii=False)}" for k, v in env.items()) + " }"
 
 
 HEADER = re.compile(r"^\s*\[\[?\s*(.*?)\s*\]\]?\s*(#.*)?$")
@@ -285,14 +299,17 @@ def _toml_text(path: Path, before: str | None, entry: Entry) -> str:
         end = next((i for i in tables if i > start), len(lines))
         body = lines[start + 1:end]
         args = "[" + ", ".join(json.dumps(a, ensure_ascii=False) for a in entry.args) + "]"
-        for key, value in (("args", args), ("command", json.dumps(entry.command, ensure_ascii=False))):
+        held = (data.get("mcp_servers") or {}).get(entry.name)
+        for key, value in (*([("env", _inline(_env(held, entry)))] if entry.env else []), ("args", args),
+                           ("command", json.dumps(entry.command, ensure_ascii=False))):
             where = _statement(body, key)
             body = body[:where[0]] + [f"{key} = {value}\n"] + body[where[1] + 1:] if where \
                 else [f"{key} = {value}\n", *body]
         new = "".join([*lines[:start + 1], *body, *lines[end:]])
     want = json.loads(json.dumps(data, default=str))
     servers = want.setdefault("mcp_servers", {})
-    servers[entry.name] = {**(servers.get(entry.name) or {}), "command": entry.command, "args": list(entry.args)}
+    servers[entry.name] = {**(servers.get(entry.name) or {}), "command": entry.command, "args": list(entry.args),
+                           **({"env": _env(servers.get(entry.name), entry)} if entry.env else {})}
     try:
         got = json.loads(json.dumps(tomllib.loads(new), default=str))
     except tomllib.TOMLDecodeError:
@@ -339,6 +356,11 @@ def _words(held: dict[str, Any] | None) -> str:
     return " ".join(str(w) for w in [(held or {}).get("command", ""), *((held or {}).get("args") or [])]).strip()
 
 
+def _claude_words(entry: Entry) -> list[str]:
+    """What follows `claude mcp add --scope user`: the name, each variable as claude takes it, then the command."""
+    return [entry.name, *(word for k, v in entry.env for word in ("-e", f"{k}={v}")), "--", entry.command, *entry.args]
+
+
 def _claude_code(client: Client, entry: Entry, run: Callable[[Sequence[str]], tuple[int, str]] | None,
                  held: dict[str, Any] | None) -> None:
     if held is not None:
@@ -349,7 +371,7 @@ def _claude_code(client: Client, entry: Entry, run: Callable[[Sequence[str]], tu
                           "it again")
     if run is None:
         raise ClientError("claude is not on the PATH, so Claude Code was not set up: run the command its steps show")
-    code, said = run(["claude", "mcp", "add", "--scope", "user", entry.name, "--", entry.command, *entry.args])
+    code, said = run(["claude", "mcp", "add", "--scope", "user", *_claude_words(entry)])
     if code == 0 and _proven(client, entry):
         return
     got, listed = run(["claude", "mcp", "get", entry.name])
@@ -373,8 +395,7 @@ def manual(client: Client, entry: Entry, home: Path) -> list[tuple[str, str]]:
     except ValueError:
         where = str(client.path)
     if client.app == CLAUDE_CODE:
-        words = " ".join(_quote(w) for w in [entry.command, *entry.args])
-        add = f"claude mcp add --scope user {entry.name} -- {words}"
+        add = "claude mcp add --scope user " + " ".join(_quote(w) for w in _claude_words(entry))
         project = _project_of(client, entry.name)
         if found(client, entry.name) is None:
             return [("Run this command in a terminal", add)]
@@ -387,7 +408,8 @@ def manual(client: Client, entry: Entry, home: Path) -> list[tuple[str, str]]:
         return [(f"Open {where}, and create it if it is not there yet", ""),
                 ("Add this table", _toml_table(entry).rstrip("\n")),
                 ("Start a new Codex session", "")]
-    block = json.dumps({"mcpServers": {entry.name: {"command": entry.command, "args": list(entry.args)}}}, indent=2)
+    server = {"command": entry.command, "args": list(entry.args), **({"env": dict(entry.env)} if entry.env else {})}
+    block = json.dumps({"mcpServers": {entry.name: server}}, indent=2)
     steps = [(f"Open {where}, and create it if it is not there yet", ""),
              ("Add this server entry inside its mcpServers block, or paste the whole block into an empty file", block)]
     return steps + ([] if client.app == CURSOR else [(f"Restart {client.app}", "")])

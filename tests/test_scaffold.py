@@ -44,7 +44,8 @@ def test_init_from_the_gtm_template_lays_down_a_workspace_whose_every_agent_and_
     assert (root / ".gitignore").read_text().splitlines() == ["articles/", ".cerebro/"]
     assert done.written[-1] == "settings.yaml" and done.ignored == ["articles/", ".cerebro/"]
     assert done.missing_keys == ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY"]
-    assert done.mcp == {"name": "cerebro-workspace", "command": "/bin/cerebro", "args": ["mcp", "--workspace", str(root)]}
+    assert done.mcp == {"name": "cerebro-workspace", "command": "/bin/cerebro", "args": ["mcp", "--workspace", str(root)],
+                        "env": {}}
 
 
 def test_a_blank_workspace_holds_its_base_and_no_agent_and_names_no_key_the_environment_holds(tmp_path: Path) -> None:
@@ -198,7 +199,7 @@ def test_a_source_scaffold_reads_as_written_and_a_bad_one_leaves_no_file(tmp_pat
 
 
 def test_the_mcp_entry_names_the_server_after_the_folder(tmp_path: Path) -> None:
-    entry = scaffold.mcp_entry(tmp_path / "my workspace!!", "cerebro")
+    entry = scaffold.mcp_entry(tmp_path / "my workspace!!", "cerebro", {})
     assert entry["name"] == "cerebro-my-workspace"
     assert entry["args"] == ["mcp", "--workspace", str((tmp_path / "my workspace!!").resolve())]
 
