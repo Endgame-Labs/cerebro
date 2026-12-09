@@ -93,7 +93,9 @@ Off a terminal, it reads the value from standard input instead.
 
 ## Move a workspace you already have
 
-Save the connection string first, as above. Then set the store in the workspace's `settings.yaml`:
+Run `cerebro upgrade` on the workspace first, if it says an upgrade is due. Once it's on Postgres, Cerebro takes its data as this release's and won't say an upgrade is due.
+
+Then save the connection string, as above, and set the store in the workspace's `settings.yaml`:
 
 ```yaml
 store:

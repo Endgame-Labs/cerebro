@@ -446,14 +446,14 @@ def test_nothing_opens_the_workspace_while_revert_runs_and_revert_still_ends_exa
 
     def opened_meanwhile(*args: object) -> None:  # each command that opens or writes it, as Factoid's files go back
         for command in (["status"], ["mcp"], ["agents", "new", "things/curator"], ["sources", "new", "papers"],
-                        ["prompts", "eject", "rules"], ["trust"], ["init"]):
+                        ["prompts", "eject", "rules"], ["trust"], ["init"], ["secrets", "set", "typesafe"]):
             said.append(CliRunner().invoke(main, [*command, "--workspace", str(root)], prog_name="cerebro"))
         real(*args)  # type: ignore[arg-type]
 
     monkeypatch.setattr(upgrade, "_factoid_back", opened_meanwhile)
     upgrade.revert(root)
     assert [(r.exit_code, r.output) for r in said] == [
-        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 7
+        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 8
     assert _held(root) == before
 
 

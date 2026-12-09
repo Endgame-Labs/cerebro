@@ -143,6 +143,16 @@ def test_once_its_login_is_set_the_first_command_creates_the_store_with_the_id_t
     assert [entry["id"] for entry in records() if entry["path"] == str(root.resolve())] == [id]
 
 
+def test_trusting_again_a_new_workspace_whose_store_waits_for_its_login_keeps_it_of_this_release(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = shelf(tmp_path, monkeypatch)
+    made(root)
+    assert run("trust", str(root)).exit_code == 0
+    assert run("secrets", "set", "shelf-login", "--workspace", str(root), input=LOGIN + "\n").exit_code == 0
+    status = run("status", "--workspace", str(root))
+    assert status.exit_code == 0 and READY not in status.output, status.output
+
+
 def test_a_store_that_holds_another_workspaces_id_is_refused_and_keeps_it_though_trust_waited_for_its_login(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = shelf(tmp_path, monkeypatch)
@@ -244,6 +254,8 @@ def test_secrets_set_asks_a_folder_trusted_before_records_kept_its_id_to_be_trus
     path.write_text(json.dumps([{k: v for k, v in entry.items() if k != "settings"} for entry in records()]))
     assert run("status", "--workspace", str(root)).exit_code == 0
     refused = run("secrets", "set", "fireworks", "--workspace", str(root), input="fw-key\n")
-    assert refused.exit_code == 1 and f"cerebro trust {root}" in refused.output, refused.output
+    assert refused.exit_code == 1 and refused.output == (f"Error: {root.resolve()} was trusted by an older Cerebro, "
+                                                         f"which kept no id for it: run cerebro trust {root.resolve()} "
+                                                         "once, then this again\n"), refused.output
     assert run("trust", str(root)).exit_code == 0
     assert run("secrets", "set", "fireworks", "--workspace", str(root), input="fw-key\n").exit_code == 0

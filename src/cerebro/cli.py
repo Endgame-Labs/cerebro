@@ -2536,7 +2536,11 @@ def secrets_set(name: str, root: Path | None) -> None:
     # a record of this folder and store with the id its settings give, and the store, once it can be read, holding the
     # record's own: a record from before records held the id cannot say whose secrets these are, and cerebro trust
     # writes it anew
-    found = {entry["id"] for entry in trusting.recorded(target) if entry.get("settings") == trusting.settings_id(target)}
+    records = trusting.recorded(target)
+    found = {entry["id"] for entry in records if entry.get("settings") == trusting.settings_id(target)}
+    if records and not any("settings" in entry for entry in records):
+        raise _Whole(f"{target} was trusted by an older Cerebro, which kept no id for it: run cerebro trust "
+                     f"{shell_path(target)} once, then this again")
     if not found:  # before the store, whose class an untrusted folder names, is imported
         raise trusting.UntrustedWorkspace(trusting.refusal(target))
     try:
@@ -2549,6 +2553,7 @@ def secrets_set(name: str, root: Path | None) -> None:
         held = None
     if held not in {None, *found}:
         raise trusting.UntrustedWorkspace(trusting.refusal(target))
+    _held_from_upgrade(target)  # as every command that writes for the workspace waits out its upgrade
     if not (workspace_id := trusting.settings_id(target)):
         raise click.ClickException("settings.yaml has no id, so no secrets store is open: add a line such as id: "
                                    "notes-wiki to settings.yaml, then run this again")

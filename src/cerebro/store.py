@@ -740,7 +740,10 @@ def login(root: Path, name: str) -> tuple[str, str]:
     try:
         return workspace, open_secrets(workspace, root=root).get(name)
     except SecretNotFound as missing:
-        raise StoreError(f"no login is kept for the store: run cerebro secrets set {name}") from missing
+        from .shown import shell_path
+
+        raise StoreError(f"no login is kept for the store: run cerebro secrets set {name} --workspace "
+                         f"{shell_path(Path(root).resolve())}") from missing
 
 
 def store_names(root: Path) -> tuple[str, str, str]:
@@ -820,15 +823,10 @@ def _store_class(name: str) -> type[Store]:
                                  "cerebro.store.Store as module:Class")
     if point is not None:  # each point `entry_points` gives names the package it came in
         _supported(found, point.name, point.dist)
-    elif found.contract is not None:
-        _supported(found, name, _package(module))
+    elif found.contract is not None:  # its package, unless the module sits in a folder on the path
+        names = packages_distributions().get(module.partition(".")[0])
+        _supported(found, name, distribution(names[0]) if names else None)
     return found
-
-
-def _package(module: str) -> Distribution | None:
-    """The installed package that holds `module`, or None, as for a module that only sits in a folder on the path."""
-    names = packages_distributions().get(module.partition(".")[0])
-    return distribution(names[0]) if names else None
 
 
 def _supported(found: type[Store], name: str, package: Distribution | None) -> None:

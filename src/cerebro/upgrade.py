@@ -153,11 +153,6 @@ def _ours() -> str:
     return __version__
 
 
-def _planned(root: Path, store: Store) -> Plan:
-    held = store.state(RELEASE)
-    plan = Plan(since=held or "older", layout=store.migrate_layout(dry_run=True), record=held != _ours())
-    _offers(root, plan)
-    return plan
 
 
 def _template_texts() -> dict[str, dict[str, str]]:
@@ -168,12 +163,15 @@ def _template_texts() -> dict[str, dict[str, str]]:
                                     _bundled_files(name).items() if path not in base} for name in templates()}}
 
 
-def _offers(root: Path, plan: Plan) -> None:
-    """Add to `plan` each file of a template the workspace uses that this release has a newer definition of, told by
+def _planned(root: Path, store: Store) -> Plan:
+    """The plan of an upgrade of the workspace at `root`: its store's layout steps, whether to record this release, and
+    each file of a template the workspace uses that this release has a newer definition of, told by
     the files alone. A file is set beside the release text closest to it, this release's among them, the older on a
     tie, and offered unless that text is this release's: a file whose text matches no release is set beside the
     closest all the same. A missing file is offered only when no release before had it, and a file this release no
     longer has is listed as gone."""
+    held = store.state(RELEASE)
+    plan = Plan(since=held or "older", layout=store.migrate_layout(dry_run=True), record=held != _ours())
     history = json.loads((TEMPLATES / "history.json").read_text(encoding="utf-8"))
     texts, releases, new = history["texts"], history["releases"], _template_texts()
     past: dict[str, list[str]] = {}  # each path's texts in the releases before, the oldest first
@@ -198,6 +196,7 @@ def _offers(root: Path, plan: Plan) -> None:
                     None, text.splitlines(), lines, autojunk=False).ratio())
                 if before != after:
                     plan.offered[path] = (before, after)
+    return plan
 
 
 def _text(path: Path) -> str | None:

@@ -1541,6 +1541,14 @@ def test_the_lines_init_says_of_a_store_and_its_login_say_no_section_brain_or_pa
     screen = Script(["postgresql://u:pw-0123456@db.example/wiki", None])
     _store_login(root, screen, Printer(plain=True), "PostgreSQL", "postgres", "https://example.com/stores/postgres")
     lines += [*screen.said, *capsys.readouterr().out.splitlines()]
+    lines.append(CliRunner().invoke(main, ["status", "--workspace", str(root)]).output)  # its login not set yet
+    from cerebro.secrets import secrets_dir
+    from cerebro.trust import records
+
+    (secrets_dir().parent / "trusted.json").write_text(json.dumps([{k: v for k, v in entry.items() if k != "settings"}
+                                                                   for entry in records()]))  # as an older Cerebro kept it
+    lines.append(CliRunner().invoke(main, ["secrets", "set", "fireworks", "--workspace", str(root)], input="k\n").output)
+    assert "no login is kept" in lines[-2] and "trusted by an older Cerebro" in lines[-1], lines[-2:]
     assert any("database you make first" in line for line in lines) and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
