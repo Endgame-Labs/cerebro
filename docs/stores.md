@@ -1,6 +1,57 @@
 # Stores
 
-A store keeps everything Cerebro makes for a workspace: articles, records, logs and state. By default it's one SQLite file under `.cerebro/`. You can write your own store class, such as one on a shared database, and name it in `settings.yaml`.
+A store keeps everything Cerebro makes for a workspace: articles, records, logs and state. By default it's one SQLite file under `.cerebro/`. You can keep a workspace in Postgres instead, or write your own store class and name it in `settings.yaml`.
+
+## Keep a workspace in Postgres
+
+The Postgres store keeps the workspace and the facts Factoid reads from it in one Postgres database, which you back up as you back up any other. It's early. Run one `cerebro serve` for each workspace, as with SQLite.
+
+Install it beside Cerebro. Give the same `--with` each time you run `uv tool install` for Cerebro.
+
+```text
+$ uv tool install cerebro-core --with cerebro-store-postgres
+```
+
+Give each workspace a database of its own. Factoid's search needs the `vector` extension, from pgvector, and a superuser makes it once:
+
+```sql
+create role cerebro login password 'a-long-password';
+create database team_wiki owner cerebro;
+\c team_wiki
+create extension vector;
+```
+
+Use a password of 6 characters or more, so Cerebro can mask it. Put the connection string in a file, such as `url.txt`:
+
+```text
+postgresql://cerebro:a-long-password@localhost:5432/team_wiki
+```
+
+Keep it in the workspace's secrets store as `store`. Do this before `settings.yaml` names the store, since Cerebro opens the store to run any command on the workspace:
+
+```text
+$ cerebro secrets set store --workspace ~/wikis/team-wiki < url.txt
+kept     store in the workspace's secrets store
+```
+
+Then name the store in `settings.yaml`, and trust the workspace again:
+
+```yaml
+store:
+  class: postgres
+```
+
+```text
+$ cerebro trust ~/wikis/team-wiki
+read      sources/local.yaml: kind files, files local/**/*.md
+store     class postgres
+agents    0 agent files, each instructions to a model
+trusted   .../team-wiki
+```
+
+Cerebro makes its tables in the schema `cerebro` and Factoid's in `factoid`. `cerebro upgrade` backs both up inside the database, as `cerebro@<backup>` and `factoid@<backup>`, named for its backup folder, and `cerebro upgrade --undo` puts them back.
+
+To change the connection string, keep the new one while the one kept still opens the database. If the one kept doesn't open, take `store:` out of `settings.yaml` and run `cerebro trust`, keep the right one, then put `store:` back and run `cerebro trust` again.
 
 ## Plug in a store
 
@@ -66,6 +117,25 @@ trusted   .../team-wiki
 - A key the class doesn't take is refused with `settings.yaml store does not suit the ... store`.
 - `cerebro trust` names each key under `store:` but never prints its value, since a value can hold a password. `cerebro status` does the same while the workspace is untrusted.
 
+## Give your store a name
+
+A package can give its store a short name, as `cerebro-store-postgres` gives `postgres`. List the class under the `cerebro.stores` entry points in the package's `pyproject.toml`:
+
+```toml
+[project.entry-points."cerebro.stores"]
+shared = "shared_store:SharedStore"
+```
+
+On the class, say which store contract it keeps, `cerebro.store.CONTRACT`, and which Cerebro releases it runs on, from the first up to the one it doesn't run on:
+
+```python
+class SharedStore(SQLiteStore):
+    contract = 1
+    releases = ("0.1.11", "0.2")
+```
+
+Then `settings.yaml` names it as `class: shared`. Cerebro checks both as it loads the class, and refuses a store made for another Cerebro with what to install. A name no installed package gives is refused with the package to install, `cerebro-store-<name>`.
+
 ## What a store must do
 
 Subclass `cerebro.store.Store` and write every method below. Each one's docstring in `cerebro/store.py` says what it must give.
@@ -99,7 +169,7 @@ These helpers in `cerebro.store` do the parts every store shares:
 
 ## Defaults you can override
 
-These five work as they are. Override one when your store can do better.
+These six work as they are. Override one when your store can do better.
 
 | Method | Default | Override it to |
 |---|---|---|
@@ -107,6 +177,7 @@ These five work as they are. Override one when your store can do better.
 | `brief_wait(seconds)` | Writes wait as they always do | Bound this thread's writes, then raise `StoreBusy`, so a read never waits behind a pass |
 | `writer()` | This store | Give a second connection for the thread that logs requests after their answers |
 | `search_index()` | An index in memory, built again at each start | Give a `DurableIndex` your store keeps |
+| `facts_settings()` | Factoid keeps its own files under `.cerebro/factoid/` | Give Factoid's `store` and `search` settings, to keep its data beside yours |
 | `migrate_layout(dry_run)` | No step | Bring your own tables up to date, unless `dry_run`, with a line for each step. Cerebro runs on no store that gives one, and says to run `cerebro upgrade` |
 
 ## Backup and restore
@@ -125,7 +196,7 @@ You don't write anything for leases. Make sure every process that uses the store
 
 ## Test your store
 
-The shared suite, `tests/suites/store.py`, checks every required method and the masking. It's in Cerebro's repository, not in the package you install, so clone the repository to run it. Put your module at the clone's root. Add a file under `tests/` with two fixtures: `store` gives a new, empty store, and `reopen` opens it again as settings would.
+The shared suites ship with Cerebro, in `cerebro.suites`. `cerebro.suites.store` checks every required method and the masking. Add a file under `tests/` beside your module with two fixtures: `store` gives a new, empty store, and `reopen` opens it again as settings would.
 
 ```python
 # tests/test_shared_store.py
@@ -134,9 +205,9 @@ from pathlib import Path
 
 import pytest
 from shared_store import SharedStore
-from suites.store import *
 
 from cerebro.store import Store
+from cerebro.suites.store import *
 
 
 @pytest.fixture
@@ -150,9 +221,10 @@ def reopen(tmp_path: Path) -> Callable[[], Store]:
     return lambda: SharedStore.from_settings(tmp_path, file=str(tmp_path / "wiki.sqlite"))
 ```
 
+Run it from your store's folder:
+
 ```text
-$ uv sync
-$ PYTHONPATH=. uv run pytest tests/test_shared_store.py
+$ PYTHONPATH=. uv run --with cerebro-core --with pytest pytest tests/test_shared_store.py
 ```
 
-A store that keeps nothing past its process can give itself from `reopen`. The backup test is skipped for a store without `backup`.
+A store that keeps nothing past its process can give itself from `reopen`. The backup test is skipped for a store without `backup`. A store that gives its own search index runs `cerebro.suites.index` too, with an `index` fixture that gives a new, empty one.

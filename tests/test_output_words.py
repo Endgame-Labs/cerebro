@@ -91,8 +91,9 @@ def test_no_mcp_tool_description_and_no_read_names_a_section_or_a_hand_in(tmp_pa
 
 def test_every_message_the_code_spells_calls_a_part_a_part_and_names_no_hand_in() -> None:
     found = []
-    for path in sorted(SRC.rglob("*.py")):
-        name = path.relative_to(SRC).as_posix()
+    stores = SRC.parents[1] / "stores"  # the store packages kept beside Cerebro, whose lines a person reads too
+    for path in sorted([*SRC.rglob("*.py"), *stores.glob("*/src/**/*.py")]):
+        name = path.relative_to(SRC if path.is_relative_to(SRC) else stores).as_posix()
         allowed = SPELLED_ALONE.get(name, set())
         tree = ast.parse(path.read_text(encoding="utf-8"))
         docs = {id(node.body[0].value) for node in ast.walk(tree)

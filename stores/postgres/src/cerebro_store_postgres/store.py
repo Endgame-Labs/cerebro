@@ -70,9 +70,9 @@ def connection_string(root: Path) -> str:
     try:
         return open_secrets(workspace, root=root).get(SECRET)
     except SecretNotFound:
-        raise StoreError(f"the secrets store keeps no {SECRET}, the connection string the postgres store reads: "
-                         f"while settings.yaml names no store, keep it with cerebro secrets set {SECRET}, then name "
-                         "the store again") from None
+        raise StoreError(f"the secrets store keeps no {SECRET}, the connection string the postgres store reads: take "
+                         f"store: out of settings.yaml and run cerebro trust, keep it with cerebro secrets set {SECRET}, "
+                         "then put store: back and run cerebro trust again") from None
 
 
 def connected(dsn: str) -> psycopg.Connection[Any]:
