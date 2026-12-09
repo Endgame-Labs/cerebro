@@ -1125,8 +1125,8 @@ def _claim_line(p: Proposal) -> str:
 
 
 def _waiting(mine: list[Proposal], others: list[Proposal]) -> list[Evidence]:
-    """What waits for the person, as a curator is told after its first run: its own admits, then the archives and
-    merges of its collection."""
+    """What waits for the person, as a curator is told: its own admits, then the archives and merges of its
+    collection."""
     out = []
     if mine:
         lines = [("Admits you filed as proposals that no caller has decided yet, each on the day it was filed. "
@@ -1297,9 +1297,7 @@ def run_curator(agent: Agent, *, lookup: Lookup, store: Store, agent_run: AgentR
         return Curated(skipped=True)
     # after the digest: what woke a run, what was decided since the last and what it filed that waits are no change
     # of what it reads
-    waiting: list[Evidence] = []
-    if not proposing(store, agent.id):  # a curator in its own first run is shown nothing waiting
-        waiting = _waiting(*waiting_rows(store, agent))
+    waiting = _waiting(*waiting_rows(store, agent))
     evidence = _woke(curation.wake, accepted) + _decisions(store, agent) + evidence + waiting
     done.run = run_agent(agent, evidence, tools, agent_run=agent_run, store=store, ledger=ledger, model=model,
                          clock=clock)

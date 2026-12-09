@@ -1,6 +1,6 @@
 """A curator's authority: a file with no `authority:` line, or a kind its line leaves out, does nothing of that kind on
-its own, and what it would have done waits for a person. After its first run a curator is shown what it filed that
-waits for the person, so it does not file it again."""
+its own, and what it would have done waits for a person. A curator is shown what it filed that waits for the person,
+so it does not file it again."""
 
 from __future__ import annotations
 
@@ -172,11 +172,12 @@ def test_after_its_first_run_a_curator_is_shown_what_waits_and_an_admit_of_it_is
     assert "'proposed'" in reply and len(space.rows()) == filed + 1
 
 
-def test_a_curator_in_its_first_run_is_shown_nothing_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_curator_in_its_first_run_is_shown_the_admits_it_filed_that_wait(tmp_path: Path,
+                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
     space = Workspace(tmp_path, monkeypatch)
     space.curate(("admit", {"article": "things/alder", "frontmatter": {"title": "Alder"},
                             "reason": "Alder came up in two notes"}))  # filed in proposal mode
     assert [row["target"] for row in space.waiting()] == ["things/alder"]
     space.later()
     space.curate()
-    assert "Waiting for a caller" not in space.model.prompts[-1]
+    assert "Waiting for a caller" in space.model.prompts[-1] and "- Alder, filed " in space.model.prompts[-1]

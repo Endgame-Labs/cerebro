@@ -18,6 +18,7 @@ Your opening holds your evidence and, when they hold anything:
 - **Accepted proposals for your collection**, which you carry out (below).
 - **Proposals waiting on your collection**, from other curators. Answer one by naming it in your own act of the same kind on the same thing, or turn it down with reject.
 - **Decisions on your proposals**: what was turned down, and each proposal of yours made under another path or name, such as "your proposal for things/pat-quill was made as things/patricia-quill". Update your links that point at the path you proposed, with edit.
+- **Waiting for a caller**: what you filed that no caller has decided yet. Do not propose any of it again.
 
 Your evidence shows the facts only of the records Cerebro reads: what each source reads unasked, and what agents' evidence lines reach. Find the others with fetch, where your file says, and give an article the keys of what it is about.
 
