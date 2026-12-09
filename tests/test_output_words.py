@@ -1625,6 +1625,8 @@ def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: P
         except (CerebroError, NotImplementedError) as error:
             lines.append(str(error))
     store.close()
+    (root / upgrade.BACKUPS / "part").mkdir()  # as an upgrade a kill stopped before its manifest was kept
+    lines += upgrade.revert(root)
     lines += [upgrade.UpgradeError.__doc__ or "", "--dry-run and --revert do not go together: give one",
               str(upgrade._stopped("upgrade", "cerebro upgrade", OSError(28, "No space left on device"))),
               "cerebro upgrade is running on this workspace: try again once it ends"]

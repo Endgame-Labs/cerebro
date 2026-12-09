@@ -8,6 +8,8 @@ Write the agents that write your wiki. A context agent is one markdown file: its
 cerebro agents new projects/atlas
 ```
 
+This writes `agents/projects/atlas.md` with a placeholder prompt and `heartbeat: [manual]`, which runs it only by hand. Replace its contents with this:
+
 ```markdown
 ---
 evidence:
@@ -214,7 +216,7 @@ gives a clear winner, leave it out with that reason instead of guessing.
 - **`authority`** says what it may do on its own: `admit`, `archive`, `merge`, and `split`. An act within it lands at once. Anything set to `false` waits for you in `cerebro review`.
 - **When a curator carries out what you asked,** such as a tell, it acts on your authority, whatever its `authority:` line says.
 - A file with no `authority:` line does none of the four on its own, and a kind the line leaves out is `false`.
-- A curator's first list waits for you, even with `authority: { admit: true }`. Once you decide one of its admits, `authority` applies.
+- A curator's first list waits for you, even with `authority: { admit: true }`. Once you accept one of its admits, `authority` applies.
 - A curator never undoes your decision, yes or no, until a new fact or record about it arrives, whatever `authority` says.
 - A curator on `change` is not woken by its own acts, or by a decision you make on what it alone proposed: only by what else changes in what it reads. A record from a source, a tell, another agent's write, or a decision that covers other curators' proposals too, such as approving a first run's list, still wakes it, even while it runs.
 - A curator's `evidence:` is what it sifts to find the articles to admit. A change there wakes that curator, never a writer.
@@ -285,7 +287,7 @@ compiled_at: '2026-11-20T16:56:28Z'
 ---
 ```
 
-So an agent's `query { "source": "projects", "filters": { "launch_date": "2026-12-09" } }` finds it.
+So `query { "from": "projects", "launch_date": "2026-12-09" }` finds it.
 
 **A field follows the facts.** An agent sets a field from the facts it's given, so when a new fact moves the date, its next run sets the new one. A source's own fields reach agents the same way, as facts such as "The phase of Atlas is beta."
 
@@ -304,7 +306,7 @@ To relate an article to others, list their ids in its `linked` field. Only an ac
 The link is kept once, on the article that links. To find what links to an article, an agent queries a collection with `linked`:
 
 ```text
-query { "source": "people", "filters": { "linked": "projects/atlas" } }
+query { "from": "people", "linked": "projects/atlas" }
 ```
 
 In an agent file, `linked: this` finds what links to the article being written, and `articles: [this.linked]` loads the articles it links to. `read` counts what links to an article, by collection. An archived article is no longer counted or found, and nothing is edited. A link to an article that was merged leads to the one it was merged into.

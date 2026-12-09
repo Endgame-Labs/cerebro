@@ -173,7 +173,7 @@ def nothing_to_weigh(agent: Agent, *, lookup: Lookup, store: Store, functions: d
 def proposing(store: Store, agent: str) -> bool:
     """Whether the curator `agent`, by its id, runs in proposal mode: each admit it makes waits for a person, whatever
     its authority says. That holds for every curator while the workspace's first run, as `first_run`
-    keeps it, is undecided, and after it for a curator no admit of which a person has decided since it began. With no
+    keeps it, is undecided, and after it for a curator no admit of which a person has accepted since it began. With no
     first run kept, a curator is in proposal mode while it is late: its own first run is not over
     (`in_own_first_run`), and the workspace's is, by `pass_first_run` or `left_first_run`. A workspace that never began
     a first run and that nothing went past has no proposal mode."""
@@ -183,7 +183,7 @@ def proposing(store: Store, agent: str) -> bool:
     if session.get("status") != "done":
         return True
     since = str(session.get("at") or "")
-    return not any(p.kind == "article.admit" and p.by.name == agent and p.status in ("accepted", "rejected")
+    return not any(p.kind == "article.admit" and p.by.name == agent and p.status == "accepted"
                    and p.decided_by is not None and p.decided_by.kind == "person" and (p.decided_at or "") >= since
                    for p in proposals(store))
 

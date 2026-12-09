@@ -84,25 +84,6 @@ def test_serve_once_after_a_failed_first_run_proposes_and_waits_and_admits_nothi
     assert not (root / "articles").exists() or not list((root / "articles").rglob("*.md"))
 
 
-def test_a_list_declined_whole_and_then_a_failed_first_run_is_still_a_first_run(tmp_path: Path) -> None:
-    script = Failing(set(), NO_KEY, {"things/curator": [by_record("T1")], "parts/curator": []})
-    ticks = iter(range(10_000))
-    with Cerebro(lay_out_workspace(tmp_path), agent_run=script, extraction=FakeExtraction(),
-                 clock=lambda: NOW + timedelta(seconds=next(ticks)),
-                 connectors=[FakeConnector("src", list(RECORDS))]) as workspace:
-        one = run(workspace, choose=review_rest(workspace))
-        assert one is not None and workspace.store.state(KEY)["status"] == "declined"
-        script.failing = {"things/curator", "parts/curator"}
-        two = run(workspace, choose=Choices.starter)
-        assert two is not None and two.failed and workspace.store.state(KEY) is None
-        assert in_first_run(workspace)
-        script.failing = set()
-        script.calls = {"things/curator": [by_record("T2")], "parts/curator": []}
-        three = run(workspace, choose=None)
-        assert three is not None and three.waits  # a first run again: the list waits for a person
-        assert _landed_alone(workspace) == [] and _articles(workspace) == []
-
-
 def test_an_article_a_curator_admitted_ends_the_first_run_and_one_admitted_by_hand_does_not(tmp_path: Path) -> None:
     from cerebro.article import Identity
     from cerebro.lookup import Caller

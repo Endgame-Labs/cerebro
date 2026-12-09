@@ -1293,7 +1293,7 @@ def upgrade_command(root: Path | None, dry_run: bool, revert: bool) -> None:
     """Move a workspace's data forward to this release, after installing it.
 
     It backs up first, under .cerebro/backups/, then moves the store and the facts forward. It never changes your
-    agent files. When the release has newer agent definitions for them, it lays them out under
+    agent files. When the release has new or updated files for it, it lays them out under
     .cerebro/upgrade/<release>/, with an AGENTS.md that tells your coding agent how to bring them in. Stop serve first.
     With --dry-run, it shows what it would do, and changes nothing. --revert restores the store and the facts only:
     undo changes to your agent files your own way, such as with git."""

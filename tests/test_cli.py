@@ -639,7 +639,7 @@ def test_an_untrusted_workspace_with_code_runs_none_of_it_and_status_says_what_t
         f"workspace {root}",
         f"trust     not trusted, so cerebro runs nothing of it: cerebro trust {root} would allow this",
         "run       extensions.py", "run       facts/risk.py", f"store     class sqlite, {root}/.cerebro/cerebro.sqlite",
-        "agents    0 agent files, each instructions to a model"]
+        "agents    0 agent files, each instructions to a model, plus those of any app extensions.py loads"]
     trusted = CliRunner().invoke(main, ["trust", str(root)])
     assert trusted.output.splitlines() == status.output.splitlines()[2:] + [f"trusted   {root}"]
     loaded = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])

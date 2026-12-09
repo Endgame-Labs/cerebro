@@ -20,7 +20,7 @@ projects/standing  writer of projects/standing  heartbeat change
 1 agent, 0 refused.
 ```
 
-An app is Python code, so it runs only in a workspace you trust, as [Workspace](../workspace.md#trust) explains.
+An app is Python code, so it runs only in a workspace you trust, as [Workspace](../workspace.md#trust) explains. Claude Desktop reads its tool list only when it starts, so restart it after `cerebro trust` to see an app's tools.
 
 ## What an app can add
 
