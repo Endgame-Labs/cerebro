@@ -1,5 +1,6 @@
-"""Write the history of the template files each release laid down, which `cerebro upgrade` reads to tell a file a
-person never changed from one they edited, and to show what a release changed in it. Not part of the test suite.
+"""Write the history of the template files each release laid down, which `cerebro upgrade` reads to tell which
+release each of a workspace's files came from, and so which ones this release has newer definitions of. Not part of
+the test suite.
 
     uv run python checks/template_history.py v0.1.5 v0.1.6 v0.1.7 v0.1.8 v0.1.9 v0.1.10 0.1.11=origin/release-0.1.11
 

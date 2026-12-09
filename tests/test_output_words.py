@@ -1514,7 +1514,7 @@ def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: P
 
     from test_upgrade import FIXTURES, UPGRADE_DUE, _made_by
 
-    from cerebro import upgrade
+    from cerebro import __version__, upgrade
     from cerebro.errors import CerebroError
     from cerebro.fakes import MemoryStore
     from cerebro.store import RELEASE, SQLiteStore, Store, behind_line, release
@@ -1522,18 +1522,19 @@ def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: P
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b|\bpin\b|\bbind\b", re.IGNORECASE)
     root = tmp_path / "ws"
     _made_by(min(os.listdir(FIXTURES), key=release), root)
-    lines = upgrade.upgrade(root, dry_run=True) + upgrade.upgrade(root) + upgrade.upgrade(root) + upgrade.undo(root)
+    lines = upgrade.upgrade(root, dry_run=True) + upgrade.upgrade(root) + upgrade.upgrade(root)
+    lines += (root / upgrade.UPGRADE / __version__ / "AGENTS.md").read_text().splitlines()
+    lines += upgrade.revert(root)
     newer = MemoryStore()
     newer.set_state(RELEASE, "99.0.0")
-    lines = [line for line in lines if not line.startswith(" " * 12)]  # the template's own diff, as it is written
     lines += [UPGRADE_DUE, behind_line(newer, "0.1.11"),
               behind_line(SimpleNamespace(migrate_layout=lambda dry_run=False: ["a step"]), "0.1.11")]
     _made_by(min(os.listdir(FIXTURES), key=release), tmp_path / "other")
     upgrade.upgrade(tmp_path / "other")
     store = SQLiteStore(tmp_path / "other" / ".cerebro" / "cerebro.sqlite")
-    refusals = [lambda: store.set_state("later", 1), lambda: upgrade.undo(tmp_path / "other"),
+    refusals = [lambda: store.set_state("later", 1), lambda: upgrade.revert(tmp_path / "other"),
                 lambda: store.set_state("lease:#serve", {"by": "x", "until": "2999-01-01T00:00:00Z", "holder": ""}),
-                lambda: upgrade.upgrade(tmp_path / "other"), lambda: upgrade.undo(tmp_path / "ws"),
+                lambda: upgrade.upgrade(tmp_path / "other"), lambda: upgrade.revert(tmp_path / "ws"),
                 lambda: Store().backup("x"), lambda: Store().restore("x")]
     for refused in refusals:
         try:
@@ -1541,7 +1542,7 @@ def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: P
         except (CerebroError, NotImplementedError) as error:
             lines.append(str(error))
     store.close()
-    lines += [upgrade.UpgradeError.__doc__ or "", "--dry-run and --undo do not go together: give one",
+    lines += [upgrade.UpgradeError.__doc__ or "", "--dry-run and --revert do not go together: give one",
               str(upgrade._stopped("upgrade", "cerebro upgrade", OSError(28, "No space left on device"))),
               "cerebro upgrade is running on this workspace: try again once it ends"]
     assert len(lines) > 16, lines

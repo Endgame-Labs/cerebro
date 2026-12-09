@@ -38,7 +38,7 @@ __all__ = [
     "write_file",
 ]
 
-UPGRADE_LOCK = Path(".cerebro") / "upgrade.lock"  # what cerebro upgrade and its undo hold, from their start to their end
+UPGRADE_LOCK = Path(".cerebro") / "upgrade.lock"  # what cerebro upgrade and its revert hold, from their start to their end
 
 
 def make_folder(path: Path) -> None:
@@ -151,7 +151,7 @@ def _named(path: Path, root: Path) -> str:
 
 
 def held_from_upgrade(root: Path) -> int | None:
-    """Hold the workspace at `root` against cerebro upgrade and its undo for as long as the file this gives stays open:
+    """Hold the workspace at `root` against cerebro upgrade and its revert for as long as the file this gives stays open:
     their lock, taken shared, which they take whole. Raises BlockingIOError, asked without waiting, while one of them
     holds it. None where there is no such lock, or no folder to keep it in that this user may write, where no upgrade
     runs either."""
