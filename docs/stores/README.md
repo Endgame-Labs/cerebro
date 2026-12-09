@@ -36,10 +36,10 @@ name = "custom-store"
 version = "0.1.0"
 ```
 
-Install the folder into Cerebro's own environment. Cerebro imports the class from there, so a module that's only in a folder fails with `does not import`. With `--with-editable`, an edit to `custom_store.py` takes effect at the next command.
+Install the folder beside Cerebro, or Cerebro can't import the class. With `--with-editable`, an edit to `custom_store.py` takes effect at the next command.
 
 ```text
-$ uv tool install cerebro-core --with-editable ~/wikis/custom-store
+$ uv tool install 'cerebro-core>=0.1.12' --with-editable ~/wikis/custom-store
 ```
 
 Pass the same `--with-editable` each time you run `uv tool install` for Cerebro, or the store stops importing.
@@ -52,7 +52,7 @@ store:
   file: ~/wikis/data/team-wiki.sqlite
 ```
 
-Then trust the workspace again, since its store changed:
+Then trust the workspace again, since its store changed. Cerebro doesn't copy a workspace's data into a new store, so the workspace starts empty there.
 
 ```text
 $ cerebro trust ~/wikis/team-wiki
@@ -75,7 +75,7 @@ A package can give its store a short name, as `cerebro-store-postgres` gives `po
 custom = "custom_store:CustomStore"
 ```
 
-Set the Cerebro releases it runs on in its requirement on `cerebro-core`, from the first release it runs on up to the first it doesn't:
+Set the Cerebro releases it runs on in its requirement on `cerebro-core`, from the first release it runs on up to the first it doesn't. Cerebro refuses a named store whose package has no such requirement.
 
 ```toml
 [project]
@@ -93,7 +93,7 @@ Then `settings.yaml` can set `class: custom`. Cerebro checks the contract and th
 
 ## What a store must do
 
-Subclass `cerebro.store.Store` and implement every method below. Each method's docstring in `cerebro/store.py` says what it must return or raise.
+Subclass `cerebro.store.Store` and implement every method below. For each method's signature and docstring, and the fields of the data it takes, run `help(cerebro.store.Store)` and `help(cerebro.store.Identity)` and so on.
 
 | What | Methods |
 |---|---|
@@ -104,32 +104,23 @@ Subclass `cerebro.store.Store` and implement every method below. Each method's d
 | History | `cursor`, `changed_since` |
 | Backup | `backup`, `restore` |
 
-Cerebro calls each method without its underscore, such as `append`. That method checks and masks what it's given, then calls yours. So your store stores what it gets, as it gets it, and never masks anything itself.
-
-| You write | What Cerebro does before it calls it |
-|---|---|
-| `_create(identity)` | Refuses an id that could name a path outside its folder, and masks the title, keys and aliases |
-| `_set_identity(identity)` | Masks the title, keys and aliases |
-| `_write_compilation(compilation)` | Masks and cleans the text, the heading and each quote. Return nothing: Cerebro returns the lines cleaning gave |
-| `_set_field(article, name, prop)` | Refuses a value that isn't JSON data, masks the name and every text in the value, and turns `prop.at` into UTC text that sorts in time order |
-| `_query(collection, where, *, order_by, descending, limit, offset)` | Refuses an operator it doesn't know |
-| `_keep(record)` | Masks the text and fields. For `keep(record, unique=...)`, it also frees the unique values inside `exclusive()`. Return nothing |
-| `_keep_unread(source, records, drop)` | Drops each body and masks the fields |
-| `_append(log, data)` | Refuses data that isn't JSON, and masks every string. Return the `LogRow` |
-| `_set_state(key, value)` | Refuses data that isn't JSON. State isn't masked |
+Cerebro calls each method without its underscore, such as `append`, which checks and masks the data, then calls yours. Store what you're given as it is, and mask nothing. `_append` returns the `LogRow` it wrote. `_write_compilation` and `_keep` return nothing.
 
 Every store must also follow these rules:
 
-- **Make `exclusive()` block every other writer,** in this process and in every other process that uses the store. If the block raises, nothing in it is written. Blocks nest. A read inside a block must see the block's writes, since `keep(unique=...)` reads `records` and calls `_keep` inside one.
+- **Raise `StoreError` for an article that isn't there** when `_write_compilation` or `_set_field` writes to it, and for a taken id in `_create`.
+- **Make `exclusive()` block every other writer,** in this process and in every other process that uses the store. If the block raises, nothing in it is written. Blocks nest, and a nested block that raises is undone even when the outer block catches the error. A read inside a block must see the block's writes, since `keep(unique=...)` reads `records` and calls `_keep` inside one.
+- **Share the state and `exclusive()` with every process that uses the store,** on this machine or another. `cerebro serve` and each run hold a lease in the state, and `cerebro upgrade` refuses while one is held.
 - **Record every write for `changed_since`,** with the kind `article`, `record`, `log` or `state`.
-- **Sort `_query` results as Cerebro compares:** a list by its least item, numbers before text, and an article with no value last.
+- **Sort `_query` results by `order_key`:** a list by its least item, numbers before text, and an article with no value last.
 
-Import what your store needs from `cerebro.store`. Its `__all__` is the store contract, and `CONTRACT` is that contract's version. It holds the base class `Store`, the `SQLiteStore` to build on, the data your store keeps (`Article`, `Compilation`, `Identity`, `Property`, `Record`, `LogRow`, `Where`), `DurableIndex` and `Hit` for a search index of your own, and the errors Cerebro reads (`StoreError`, `SchemaError`, `StoreBusy`, `StoreUnwritable`). It also holds these helpers:
+Import only from `cerebro.store`. Its `__all__` is the store contract, numbered by `CONTRACT`. It holds `Store`, `SQLiteStore` to build on, the data your store keeps (`Article`, `Compilation`, `Identity`, `Property`, `Record`, `LogRow`, `Where`), `DurableIndex` and `Hit` for a search index of your own, and the errors Cerebro reads (`StoreError`, `SchemaError`, `StoreBusy`, `StoreUnwritable`). It also holds these helpers:
 
 | Helper | Use it to |
 |---|---|
 | `compares(value, op, want)` | Match a `_query` predicate, or a filter in `rows`, `latest` or `total`, as Cerebro compares |
 | `comparable(value)` | Get the number or lower-case text a value compares as, to index it |
+| `order_key(value)` | Get the key to sort `_query` results by a field |
 | `stands(field)` | Check whether a field's value stands. A protected field's never does, so don't index it for `_query` |
 | `utc_text(at)` | Turn a record's time into UTC text, to order `unread` |
 | `identity_from`, `compilation_from`, `property_from`, `record_from` | Read back a value you stored as JSON from `asdict` |
@@ -145,12 +136,12 @@ Each of these has a default that works. Override one when your store can do bett
 
 | Method | Default | Override it to |
 |---|---|---|
-| `exists(root, **keys)` | Returns True | Return False when the store doesn't exist yet, without creating it, so `cerebro trust` creates nothing |
+| `exists(root, **keys)` | Returns True | Return False when the store doesn't exist yet, without creating it, so a check of whether a workspace is trusted creates nothing. `cerebro trust` itself creates the store |
 | `brief_wait(seconds)` | Writes wait as long as they always do | Cap how long this thread's writes wait, then raise `StoreBusy`, so a read never waits behind a run |
 | `writer()` | Returns this store | Return a second connection, for the thread that logs requests after it answers them |
 | `search_index()` | An index in memory, built again at each start | Return a `DurableIndex` your store keeps |
 | `facts_settings()` | Factoid keeps its own files under `.cerebro/factoid/` | Return Factoid's `store` and `search` settings, so Factoid keeps its data beside yours |
-| `drop_backup(label)` | Does nothing | Delete the copy `backup(label)` made. Cerebro calls it when an upgrade stops before it changes anything. The default suits a store that keeps its copy in the upgrade's backup folder, which Cerebro deletes itself |
+| `drop_backup(label)` | Does nothing | Delete the copy `backup(label)` made, when an upgrade stops early. The default suits a copy kept in the upgrade's backup folder, which Cerebro deletes |
 | `migrate_layout(dry_run)` | Returns no steps | Bring your tables up to date, and return a line for each step. With `dry_run`, return the lines and change nothing. While it returns a step, Cerebro refuses to run and says to run `cerebro upgrade` |
 
 ## Backup and restore
@@ -160,12 +151,6 @@ Each of these has a default that works. Override one when your store can do bett
 - `backup(label)` copies the whole store and returns a reference to the copy. Keep the copy wherever you like, such as in the same database. The label holds only letters, digits, dots and dashes.
 - `restore(reference, check)` runs `check` and restores the copy in one locked step. Block every other writer, run `check` first, and let it raise to refuse. Then replace everything with the copy, layout included.
 - After a restore succeeds, delete the copy.
-
-## Leases
-
-While `cerebro serve` or a run is going, it holds a lease in the store's state. `cerebro upgrade` refuses while a lease is held, and holds every lease while it runs.
-
-You don't write anything for leases. Make sure every process that uses the store, on this machine or another, reads the same state and waits on the same `exclusive()`.
 
 ## Test your store
 
@@ -197,7 +182,7 @@ def reopen(tmp_path: Path) -> Callable[[], Store]:
 Run it from your store's folder:
 
 ```text
-$ PYTHONPATH=. uv run --with cerebro-core --with pytest pytest tests/test_custom_store.py
+$ PYTHONPATH=. uv run --with 'cerebro-core>=0.1.12' --with pytest pytest tests/test_custom_store.py
 ```
 
 - If your store loses its data when it closes, such as a store in memory, `reopen` can return the same `store`.
