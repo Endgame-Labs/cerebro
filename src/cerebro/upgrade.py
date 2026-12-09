@@ -246,7 +246,8 @@ def _announced(plan: Plan) -> list[str]:
     in, or none."""
     n = len(plan.offered)
     return [(f"notice    {_ours()} has {n} new agent definition{'s' * (n != 1)}: point your coding agent at "
-            f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring them in")] if n else []
+            f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring {'them' if n != 1 else 'it'} "
+            "in")] if n else []
 
 
 def _detail(plan: Plan, notices: list[str]) -> list[str]:

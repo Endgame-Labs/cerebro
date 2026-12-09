@@ -1459,8 +1459,8 @@ class Cerebro:
             return lines
         offers(self.root, plan := Plan(since=__version__))
         n = len(plan.offered)
-        return [(f"{__version__} has {n} new agent definition{'s' * (n != 1)}: run cerebro upgrade to lay them out "
-                "for your coding agent")] if n else []
+        return [(f"{__version__} has {n} new agent definition{'s' * (n != 1)}: run cerebro upgrade to lay "
+                 f"{'them' if n != 1 else 'it'} out for your coding agent")] if n else []
 
     def class_notices(self) -> list[str]:
         """A line for each agent file whose facts evidence filters on a kind of fact the facts layer does not give,
