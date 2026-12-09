@@ -258,18 +258,25 @@ def test_init_and_trust_refuse_a_store_the_facts_layer_cannot_open_beside_with_t
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = shelf(tmp_path, monkeypatch)
 
+    line, sql = "the Shelf DB database has no vector extension: run ", "create extension vector"
+
     def no_search(self: ShelfStore) -> dict[str, Any]:  # as a database with no vector extension
-        raise SchemaError("the Shelf DB database has no vector extension, which search needs")
+        refused = SchemaError(line + sql)
+        refused.commands = (sql,)
+        raise refused
 
     monkeypatch.setattr(ShelfStore, "facts_settings", no_search)
     refused = run("init", str(root), "--store", "shelf", input=LOGIN + "\n")  # another string is not the fix
     assert refused.exit_code == 1, refused.output
-    assert refused.output.endswith("Error: the Shelf DB database has no vector extension, which search needs\n")
+    assert refused.output.endswith(f"Error: {line}{sql}\n")
     assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
+    screen = Typed([LOGIN])
+    assert not _store_login(root, screen, "Shelf DB", "shelf-login", "")
+    assert screen.printer.key(sql) in screen.drawing.getvalue()  # the walk shows the SQL to run as a command
     assert run("secrets", "set", "shelf-login", "--workspace", str(root), input=LOGIN + "\n").exit_code == 0
     refused = run("trust", str(root))
     assert refused.exit_code == 1, refused.output
-    assert refused.output.endswith("Error: the Shelf DB database has no vector extension, which search needs\n")
+    assert refused.output.endswith(f"Error: {line}{sql}\n")
 
 
 def test_a_store_that_holds_another_workspaces_id_is_refused_and_keeps_it_though_trust_waited_for_its_login(
