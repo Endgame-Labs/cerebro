@@ -25,7 +25,7 @@ $ docker run -d --name cerebro-db -p 127.0.0.1:5432:5432 \
     -e POSTGRES_USER=cerebro -e POSTGRES_PASSWORD=a-long-password -e POSTGRES_DB=team_wiki \
     -v cerebro-db:/var/lib/postgresql/data \
     pgvector/pgvector:pg17
-$ docker exec cerebro-db psql -U cerebro -d team_wiki -c "create extension vector"
+$ docker exec cerebro-db psql -U cerebro -d team_wiki -c "create extension vector schema public"
 ```
 
 ### Homebrew on a Mac
@@ -37,7 +37,7 @@ $ brew install postgresql@18 pgvector
 $ brew services start postgresql@18
 $ export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
 $ psql postgres -c "create role cerebro login password 'a-long-password'" -c "create database team_wiki owner cerebro"
-$ psql team_wiki -c "create extension vector"
+$ psql team_wiki -c "create extension vector schema public"
 ```
 
 ### Ubuntu 24.04
@@ -48,12 +48,12 @@ Use Ubuntu's own Postgres 16 and pgvector packages:
 $ sudo apt install postgresql postgresql-16-pgvector
 $ sudo service postgresql start
 $ sudo -u postgres psql -c "create role cerebro login password 'a-long-password'" -c "create database team_wiki owner cerebro"
-$ sudo -u postgres psql -d team_wiki -c "create extension vector"
+$ sudo -u postgres psql -d team_wiki -c "create extension vector schema public"
 ```
 
 ### Other systems
 
-On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` instead. On a server you already run, create the role and the database the same way, and have a superuser run `create extension vector` in the database.
+On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` instead. On a server you already run, create the role and the database the same way, and have a superuser run `create extension vector schema public` in the database.
 
 ## Start a new workspace on Postgres
 

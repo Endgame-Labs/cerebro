@@ -4310,8 +4310,9 @@ def _settled(screen: Any, ask: Callable[..., Any] | None) -> Callable[..., Any] 
 
 def _failed_pass(workspace: Cerebro, error: BaseException) -> str:
     """The line a pass that raised is logged with, masked of every value the workspace's secrets store holds and of
-    any token's shape."""
-    return f"failed    the pass: {type(error).__name__}: {workspace.mask_every()(str(error))}"
+    any token's shape. Cerebro's own error is its line alone, which says what to do."""
+    named = "" if isinstance(error, CerebroError) else f"{type(error).__name__}: "
+    return f"failed    the pass: {named}{workspace.mask_every()(str(error))}"
 
 
 def _settings_first(root: Path | None) -> dict[str, Any] | None:

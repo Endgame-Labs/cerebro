@@ -147,12 +147,12 @@ class PostgresStore(Store):
         from factoid.stores import Postgres
 
         try:
-            with self._lock:
-                self.conn.execute("create extension if not exists vector schema public")
+            with self._connection() as db:
+                db.execute("create extension if not exists vector schema public")
         except psycopg.Error as error:
             raise StoreError(f"the store's database has no vector extension, which Factoid's search needs "
-                             f"({error_line(error, self.dsn)}): have a superuser run create extension vector in "
-                             "it") from None
+                             f"({error_line(error, self.dsn)}): have a superuser run create extension vector schema "
+                             "public in it") from None
         return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
 
     # -- transactions: a write under the advisory lock, and a read of one snapshot
@@ -168,7 +168,7 @@ class PostgresStore(Store):
     @contextmanager
     def _tx(self) -> Iterator[psycopg.Connection[Any]]:
         """One write under the store's lock; inside another, a savepoint of it."""
-        with self._lock:
+        with self._connection():
             if self._depth:
                 self._depth += 1
                 try:
@@ -207,7 +207,7 @@ class PostgresStore(Store):
 
     @contextmanager
     def _snapshot(self) -> Iterator[psycopg.Connection[Any]]:
-        with self._lock:
+        with self._connection():
             if self._depth:
                 yield self.conn
                 return
@@ -216,8 +216,24 @@ class PostgresStore(Store):
                 yield self.conn
 
     def _all(self, sql: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:
+        with self._connection() as db:
+            return db.execute(sql, params).fetchall()
+
+    @contextmanager
+    def _connection(self) -> Iterator[psycopg.Connection[Any]]:
+        """The store's connection under its lock, a new one when the server dropped the last outside a write. A drop
+        under way is said in one line and nothing is tried again, so a write it cut off is never applied twice."""
         with self._lock:
-            return self.conn.execute(sql, params).fetchall()
+            try:
+                if self.conn.broken and not self._depth:
+                    self.conn = connected(self.dsn)
+                    self.conn.execute("set search_path to cerebro")
+                yield self.conn
+            except psycopg.OperationalError as error:
+                if not self.conn.broken:
+                    raise
+                raise StoreError(f"the connection to the store's database was lost ({error_line(error, self.dsn)}): "
+                                 "what was under way did not finish, and the next try connects again") from None
 
     # -- articles
     @staticmethod
@@ -500,7 +516,7 @@ class PostgresStore(Store):
     def backup(self, label: str) -> str:
         """A copy of Cerebro's tables and Factoid's, as one snapshot read them, each in a schema `<schema>@<label>`, in
         place of a copy an upgrade stopped before it named it."""
-        with self._lock, self.conn.transaction():
+        with self._connection(), self.conn.transaction():
             self.conn.execute("set transaction isolation level repeatable read")
             self.drop_backup(label)
             for schema in self._held(SCHEMAS):
@@ -508,7 +524,7 @@ class PostgresStore(Store):
         return label
 
     def drop_backup(self, label: str) -> None:
-        with self._lock:
+        with self._connection():
             for schema in SCHEMAS:
                 copy = sql.Identifier(f"{schema}@{label}")
                 self.conn.execute(sql.SQL("drop schema if exists {} cascade").format(copy))

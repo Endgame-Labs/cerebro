@@ -1,22 +1,30 @@
 """The `Store` and `Index` suites Cerebro ships, on Postgres, then what only this store promises: a workspace opens it
 by name with its connection string from the secrets store, says what is wrong with no secret in a line, waits a brief
 wait for another writer, refuses a database it did not make for this workspace, and backs Factoid's tables up with its
-own."""
+own, and an open MCP session gets over a dropped connection."""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import psycopg
 import pytest
 from cerebro_store_postgres import PostgresStore
+from cerebro_store_postgres.schema import APPLICATION
 from cerebro_store_postgres.store import WRITE
+from click.testing import CliRunner
 from factoid.stores import Postgres
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from cerebro.cli import main
 from cerebro.search import DurableIndex
 from cerebro.secrets import open_secrets
 from cerebro.store import SchemaError, Store, StoreBusy, StoreError, open_store, store_exists
@@ -89,10 +97,11 @@ def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the
         raise psycopg.errors.InsufficientPrivilege("permission denied for a role with password hunter2-k3y")
 
     monkeypatch.setattr(store, "dsn", make_conninfo(store.dsn, password="hunter2-k3y"))
-    monkeypatch.setattr(store, "conn", SimpleNamespace(execute=refuse))
+    monkeypatch.setattr(store, "conn", SimpleNamespace(execute=refuse, broken=False))
     with pytest.raises(StoreError, match="has no vector extension, which Factoid's search needs") as refused:
         store.facts_settings()
     assert "hunter2" not in str(refused.value) and "[secret]" in str(refused.value)
+    assert str(refused.value).endswith(": have a superuser run create extension vector schema public in it")
 
 
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
@@ -161,3 +170,40 @@ def test_a_backup_label_names_a_copy_and_is_never_read_as_sql(store: PostgresSto
     store.drop_backup(hostile)
     store.restore(store.backup(hostile))
     assert store.state("kept") == 1 and store._held([f"cerebro@{hostile}"]) == []
+
+
+def test_an_open_mcp_session_says_a_dropped_connection_in_one_line_and_its_next_call_connects_again(
+        tmp_path: Path, dsn: str) -> None:
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")} | {
+        "XDG_CONFIG_HOME": str(tmp_path / "config"), "CEREBRO_SECRETS_STORE": "file",
+        "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring"}
+    root = tmp_path / "wiki"
+    for args, given in ((["init", str(root), "--store", "postgres", "--timezone", "UTC", "--no-cap"], None),
+                        (["secrets", "set", "postgres", "--workspace", str(root)], dsn)):
+        assert CliRunner().invoke(main, args, input=given, env=env).exit_code == 0
+    server = subprocess.Popen([sys.executable, "-c", "from cerebro.cli import main; main()", "mcp", "--workspace",
+                               str(root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, env=env)
+    assert server.stdin is not None and server.stdout is not None
+
+    def ask(id: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params}) + "\n")
+        server.stdin.flush()
+        return json.loads(server.stdout.readline())
+
+    query = {"name": "query", "arguments": {"from": "things"}}
+    try:
+        ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                              "clientInfo": {"name": "probe", "version": "0"}})
+        replies = [ask(2, "tools/call", query)]
+        with psycopg.connect(dsn, autocommit=True) as db:  # as a restart of the server drops it
+            db.execute("select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() "
+                       "and application_name = %s", (APPLICATION,))
+        replies += [ask(3, "tools/call", query), ask(4, "tools/call", query)]
+    finally:
+        _, err = server.communicate(timeout=30)
+    assert [reply["result"].get("isError", False) for reply in replies] == [False, True, False]
+    assert replies[1]["result"]["content"][0]["text"] == (
+        "Error executing tool query: the connection to the store's database was lost (terminating connection due to "
+        "administrator command): what was under way did not finish, and the next try connects again")
+    assert "Traceback" not in err, err
