@@ -137,6 +137,27 @@ def test_mcp_on_a_settings_file_that_does_not_check_serves_its_refusal_with_an_e
     assert replies[2]["result"] == {"content": [{"type": "text", "text": line}], "isError": True}
 
 
+def test_mcp_whose_store_refuses_its_first_read_answers_the_client_with_the_stores_line(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_mcp_unreadable import call, over_stdio
+
+    from cerebro.fakes import MemoryStore
+    from cerebro.store import SchemaError
+
+    class Lost(MemoryStore):  # a store that opens, then finds none of its tables
+        def state(self, key: str) -> Any:
+            raise SchemaError("the store can't find its tables")
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(
+        tmp_path, trusted=True, store=Lost(), extraction=FakeExtraction(), secrets=FakeSecrets()))
+    done: list[Result] = []
+    replies = over_stdio(monkeypatch, lambda: done.append(CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)])),
+                         [call(2, "find", '{"name":"x"}')], {"hello", 2})
+    assert replies[2]["result"] == {"content": [{"type": "text", "text": "the store can't find its tables"}],
+                                    "isError": True}, done
+
+
 def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_nothing_and_fails_loud(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(root: Path | None) -> Cerebro:

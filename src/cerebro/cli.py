@@ -4393,10 +4393,10 @@ def _settled(screen: Any, ask: Callable[..., Any] | None) -> Callable[..., Any] 
 
 def _failed_pass(workspace: Cerebro, error: BaseException) -> str:
     """The line a pass that raised is logged with, masked of every value the workspace's secrets store holds and of
-    any token's shape. Cerebro's own error is its line alone, which says what to do."""
+    any token's shape, its lines joined. Cerebro's own error is its line alone, which says what to do."""
     named = "" if isinstance(error, CerebroError) else f"{type(error).__name__}: "
     said = error.retry("the next pass tries again") if isinstance(error, Dropped) else str(error)
-    return f"failed    the pass: {named}{workspace.mask_every()(said)}"
+    return f"failed    the pass: {named}{' '.join(workspace.mask_every()(said).split())}"
 
 
 def _settings_first(root: Path | None) -> dict[str, Any] | None:
@@ -4797,9 +4797,12 @@ def mcp(root: Path | None) -> None:
     from .private import held_from_upgrade
     from .runner import held_open
 
+    opening = contextlib.ExitStack()
     try:
-        workspace = open_workspace(root)
+        workspace = opening.enter_context(open_workspace(root))
+        opening.enter_context(held_open(workspace))  # the first read of its store, which may refuse too
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
+        opening.close()
         refused = _refusal(error, root)
         refused.show()
         with contextlib.ExitStack() as opened:
@@ -4826,7 +4829,10 @@ def mcp(root: Path | None) -> None:
             if not serve_refused((root or Path.cwd()).resolve(), refused.format_message(), reopen):
                 raise SystemExit(refused.exit_code) from None
         return
-    with workspace, held_open(workspace):
+    except BaseException:
+        opening.close()
+        raise
+    with opening:
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
 

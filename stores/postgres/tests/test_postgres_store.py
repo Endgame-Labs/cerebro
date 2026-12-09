@@ -122,7 +122,21 @@ def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the
             as refused:
         store.facts_settings()
     assert "hunter2" not in str(refused.value) and "[secret]" in str(refused.value)
-    assert str(refused.value).endswith(": connect as a superuser and run create extension vector schema public")
+    assert str(refused.value).endswith(": connect as the database's owner and run create extension vector schema "
+                                       "public")
+
+
+def test_a_database_that_keeps_the_vector_extension_in_another_schema_is_refused_with_the_fix(dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as db:  # as Supabase's dashboard adds it
+        db.execute("create schema extensions; create extension vector schema extensions")
+    with pytest.raises(SchemaError) as refused:
+        PostgresStore(dsn, "wiki-1")
+    assert str(refused.value) == ("the PostgreSQL database keeps its vector extension in the schema extensions, where "
+                                  "search can't find it: connect as the database's owner and run alter extension "
+                                  "vector set schema public")
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("alter extension vector set schema public")
+    PostgresStore(dsn, "wiki-1").close()
 
 
 def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made_in_it(dsn: str) -> None:
@@ -142,6 +156,16 @@ def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made
         with psycopg.connect(dsn, autocommit=True) as db:
             db.execute(sql.SQL("drop role {}").format(sql.Identifier(role)))
     PostgresStore(dsn, "wiki-2").close()  # another workspace, once it can be made, takes the database
+
+
+def test_a_store_that_cannot_find_its_tables_says_to_use_the_databases_direct_address(store: PostgresStore) -> None:
+    store.conn.execute("set search_path to public")  # as a pooler in transaction mode hands over another connection
+    with pytest.raises(SchemaError) as refused:
+        store.state("n")
+    assert str(refused.value) == (
+        "the PostgreSQL store can't find its tables, as happens through a connection pooler in transaction mode: use "
+        "the database's direct address in the connection string, see "
+        "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers")
 
 
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(

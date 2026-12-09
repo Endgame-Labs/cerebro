@@ -1028,7 +1028,7 @@ def test_a_busy_stores_line_and_the_search_behind_note_say_no_section_brain_or_p
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
-def test_a_lost_connection_a_failed_facts_call_and_a_missing_vector_extension_say_no_section_brain_or_page() -> None:
+def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no_section_brain_or_page() -> None:
     import threading
     from types import SimpleNamespace
 
@@ -1041,14 +1041,18 @@ def test_a_lost_connection_a_failed_facts_call_and_a_missing_vector_extension_sa
     def failing(*args: Any) -> None:
         raise psycopg.OperationalError("server closed the connection unexpectedly")
 
+    def tables_lost(*args: Any) -> None:
+        raise psycopg.errors.UndefinedTable('relation "state" does not exist')
+
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     store, lines = object.__new__(PostgresStore), []
     store.dsn, store._lock, store._depth = "postgresql://u:pw-0123456@db.example/wiki", threading.RLock(), 1
-    store.conn = SimpleNamespace(execute=failing, broken=False)
-    with pytest.raises(Exception) as refused:
-        store.facts_settings()
-    lines.append(str(refused.value))
-    store.conn.broken = True
+    for execute in (failing, tables_lost, lambda *args: SimpleNamespace(fetchone=lambda: ("extensions",))):
+        store.conn = SimpleNamespace(execute=execute, broken=False)
+        with pytest.raises(Exception) as refused:
+            store.facts_settings()
+        lines.append(str(refused.value))
+    store.conn = SimpleNamespace(execute=failing, broken=True)
     for docs in (PostgresStore.docs_url, ""):  # a store with no page of its own, as SQLite
         store.docs_url = docs
         with pytest.raises(Dropped) as lost:
