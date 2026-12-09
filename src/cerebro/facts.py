@@ -1052,7 +1052,7 @@ class FactoidExtraction(Extraction):
     """The extraction handler on Factoid: one Factoid app per workspace, with its data under its `.cerebro/factoid/`.
 
     `model` is the workspace's extraction model, the default one if None. `store` is the workspace's store, where
-    what Factoid's checks dropped is kept, one row a document, and which says where Factoid keeps its own. `key` reads a provider's key by its name,
+    what Factoid's checks dropped is kept, one row a document. `key` reads a provider's key by its name,
     the secrets store first and then the environment, as the workspace reads its own models' keys; without it, the
     provider's own variable in the environment alone, never a key file of Factoid's. `client` stands in for Factoid's
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
@@ -1061,7 +1061,7 @@ class FactoidExtraction(Extraction):
     mask of every value the secrets store holds, for each request sent and each reply kept. `speakers` gives the
     speaker pattern a source's connector declares, by the source's name, and empty for one that declares none.
     `decision` is the workspace's decision model, and `bridge` answers for the models Factoid has no client for (see
-    `factoid_models`)."""
+    `factoid_models`). Factoid keeps its own data where `store.facts_settings` says."""
 
     def __init__(self, root: Path, model: ModelSpec | None = None, *, store: Any, client: Any = None,
                  key: Callable[[str], str] | None = None, kinds: list[type] | None = None,

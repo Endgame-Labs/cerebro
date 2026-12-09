@@ -60,7 +60,8 @@ def copied(db: Any, source: str, target: str) -> None:
         for name, made in db.execute("select conname, pg_get_constraintdef(oid) from pg_constraint where conrelid = "
                                      "%s::regclass and contype in ('p', 'u')", (old,)).fetchall():
             db.execute(f'alter table {new} add constraint "{name}" {made}')
-        on = db.execute("select ' ON ' || quote_ident(%s) || '.' || quote_ident(%s) || ' '", (source, table)).fetchone()[0]
+        on = db.execute("select ' ON ' || quote_ident(%s) || '.' || quote_ident(%s) || ' '",
+                        (source, table)).fetchone()[0]
         for (made,) in db.execute("select pg_get_indexdef(i.indexrelid) from pg_index i where i.indrelid = "
                                   "%s::regclass and not exists (select 1 from pg_constraint c where c.conindid = "
                                   "i.indexrelid)", (old,)).fetchall():

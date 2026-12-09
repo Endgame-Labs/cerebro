@@ -262,8 +262,9 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
     package = tmp_path / "shelf-0.1.0.dist-info"
     package.mkdir()
     (package / "METADATA").write_text("Metadata-Version: 2.1\nName: shelf\nVersion: 0.1.0\n")
-    (package / "entry_points.txt").write_text(f"[cerebro.stores]\nshelf = {__name__}:ShelfStore\n"
-                                              f"older = {__name__}:OlderShelfStore\nlater = {__name__}:LaterShelfStore\n")
+    (package / "entry_points.txt").write_text("[cerebro.stores]\n" + "".join(
+        f"{name} = {__name__}:{made}\n" for name, made in (("shelf", "ShelfStore"), ("older", "OlderShelfStore"),
+                                                           ("later", "LaterShelfStore"))))
     monkeypatch.syspath_prepend(str(tmp_path))
     with open_store(tmp_path, {"store": {"class": "shelf"}}) as store:
         assert type(store) is ShelfStore

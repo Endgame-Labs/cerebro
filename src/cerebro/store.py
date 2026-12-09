@@ -33,9 +33,10 @@ of the block goes to its constructor as a keyword argument, or to its `from_sett
       path: .cerebro/cerebro.sqlite
 
 Such a class subclasses `Store`, implements the contract its methods list, and passes the `Store` suite of
-`cerebro.suites`, as docs/stores.md says. A class found by name states the contract and the releases it supports. The SQLite store stamps its file with a schema version, and refuses a file of another version,
-which it never upgrades. Each write is one short transaction under the file's write lock. One that cannot take the lock
-in time raises `StoreBusy`, and one the file or its disk refuses raises `StoreUnwritable`.
+`cerebro.suites`, as docs/stores.md says. A class found by name states the contract and the releases it supports.
+The SQLite store stamps its file with a schema version, and refuses a file of another version, which it never
+upgrades. Each write is one short transaction under the file's write lock. One that cannot take the lock in time
+raises `StoreBusy`, and one the file or its disk refuses raises `StoreUnwritable`.
 """
 
 from __future__ import annotations

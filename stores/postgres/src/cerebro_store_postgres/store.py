@@ -70,9 +70,9 @@ def connection_string(root: Path) -> str:
     try:
         return open_secrets(workspace, root=root).get(SECRET)
     except SecretNotFound:
-        raise StoreError(f"the secrets store keeps no {SECRET}, the connection string the postgres store reads: take "
-                         f"store: out of settings.yaml and run cerebro trust, keep it with cerebro secrets set {SECRET}, "
-                         "then put store: back and run cerebro trust again") from None
+        raise StoreError(f"the secrets store keeps no {SECRET}, the connection string the postgres store reads: "
+                         "take store: out of settings.yaml and run cerebro trust, keep it with cerebro secrets set "
+                         f"{SECRET}, then put store: back and run cerebro trust again") from None
 
 
 def connected(dsn: str) -> psycopg.Connection[Any]:
@@ -150,8 +150,12 @@ class PostgresStore(Store):
         from factoid.postgres import PostgresIndex as FactsIndex
         from factoid.stores import Postgres
 
-        with self._lock:
-            self.conn.execute("create extension if not exists vector schema public")
+        try:
+            with self._lock:
+                self.conn.execute("create extension if not exists vector schema public")
+        except psycopg.Error as error:
+            raise StoreError(f"the store's database has no vector extension, which Factoid's search needs "
+                             f"({one_line(error)}): have a superuser run create extension vector in it") from None
         return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
 
     # -- transactions: a write under the advisory lock, and a read of one snapshot
@@ -183,7 +187,8 @@ class PostgresStore(Store):
                     yield self.conn
             except UNWRITABLE as error:
                 raise StoreUnwritable(f"the store cannot be written ({one_line(error)}). A command that only reads "
-                                      "still answers from it, and one that changes it goes once that is fixed") from None
+                                      "still answers from it, and one that changes it goes once that is "
+                                      "fixed") from None
             finally:
                 self._depth = 0
 
@@ -311,7 +316,8 @@ class PostgresStore(Store):
         value, rows = value if stands(field) else None, []
         for item in value if isinstance(value, list) else [value]:
             if (scalar := _scalar(item)) is not None:
-                rows.append((collection, article, field, *((scalar[1], None) if scalar[0] == "n" else (None, scalar[1]))))
+                num, txt = (scalar[1], None) if scalar[0] == "n" else (None, scalar[1])
+                rows.append((collection, article, field, num, txt))
         if rows:
             db.cursor().executemany("insert into property_values values (%s, %s, %s, %s, %s)", rows)
 

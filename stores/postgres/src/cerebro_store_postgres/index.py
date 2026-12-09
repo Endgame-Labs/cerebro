@@ -39,9 +39,10 @@ class PostgresIndex(DurableIndex):
         if not words or top_k <= 0:
             return []
         found: list[Hit] = []
+        query = " | ".join(f"'{w}'" for w in words)  # any of the words, each a lexeme alone
         for id, attributes, score in self.store._all(
                 "select id, attributes, ts_rank_cd(tsv, q) from search_rows, to_tsquery('english', %s) q "
-                "where namespace = %s and tsv @@ q order by 3 desc, id", (" | ".join(f"'{w}'" for w in words), namespace)):
+                "where namespace = %s and tsv @@ q order by 3 desc, id", (query, namespace)):
             if all(compares(attributes.get(key), "=", want) for key, want in (filters or {}).items()):
                 found.append(Hit(id, float(score), attributes))
                 if len(found) == top_k:
