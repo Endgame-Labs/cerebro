@@ -6,7 +6,7 @@ A store keeps everything Cerebro makes for a workspace: articles, records, logs 
 
 The Postgres store keeps the workspace and the facts Factoid reads from it in one Postgres database, which you back up as you back up any other. It's early. Run one `cerebro serve` for each workspace, as with SQLite.
 
-A workspace you already have keeps its data in its SQLite file. Named for it, the Postgres store starts empty.
+A workspace you already have keeps its data in its SQLite file. Named for it, the Postgres store starts empty. Once you've switched, you can delete `.cerebro/cerebro.sqlite`, `.cerebro/factoid/store.db` and `.cerebro/factoid/index.db`. Keep `.cerebro/factoid/calls.db`, Factoid's log of model calls, which Cerebro still uses.
 
 Install it beside Cerebro. Give the same `--with` each time you run `uv tool install` for Cerebro.
 
