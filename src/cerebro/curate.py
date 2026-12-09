@@ -1113,11 +1113,17 @@ def waiting_rows(store: Store, agent: Agent) -> tuple[list[Proposal], list[Propo
     return mine[::-1], others[::-1]
 
 
+def _named(p: Proposal) -> str:
+    """The name an admit gives, else its path."""
+    front = p.payload.get("frontmatter") if isinstance(p.payload.get("frontmatter"), dict) else {}
+    return str(front.get("title") or p.payload.get("title") or p.target)
+
+
 def _claim_line(p: Proposal) -> str:
     """An admit as a line of the opening: its name, then each of its keys with its values."""
     front = p.payload.get("frontmatter") if isinstance(p.payload.get("frontmatter"), dict) else {}
     keys = front.get("identity") if isinstance(front.get("identity"), dict) else {}
-    line = f"- {front.get('title') or p.payload.get('title') or p.target}"
+    line = f"- {_named(p)}"
     for key in sorted(keys):
         if isinstance(keys[key], list) and keys[key]:
             line += f", {key} {' '.join(map(str, keys[key]))}"
@@ -1125,8 +1131,8 @@ def _claim_line(p: Proposal) -> str:
 
 
 def _waiting(mine: list[Proposal], others: list[Proposal]) -> list[Evidence]:
-    """What waits for the person, as a curator is told after its first run: its own admits, then the archives and
-    merges of its collection."""
+    """What waits for the person, as a curator is told: its own admits, then the archives and merges of its
+    collection."""
     out = []
     if mine:
         lines = [("Admits you filed as proposals that no caller has decided yet, each on the day it was filed. "
@@ -1135,8 +1141,8 @@ def _waiting(mine: list[Proposal], others: list[Proposal]) -> list[Evidence]:
             into = p.target.rpartition("/")[0]
             elsewhere = f", into {into}" if into != p.by.name.rpartition("/")[0] else ""
             lines.append(f"{_claim_line(p)}{elsewhere}, filed {p.at[:10]}")
-        if len(mine) > MAX_WAITING:
-            lines.append(f"(and {len(mine) - MAX_WAITING} more waiting, not listed)")
+        if len(mine) > MAX_WAITING:  # every one is named, so none is filed again: the older by name alone
+            lines.append(f"Older, by name: {'; '.join(_named(p) for p in mine[MAX_WAITING:])}")
         out.append(Evidence(WAITING_LIST, lines, spelled="waiting", counted=[]))
     if others:
         lines = [("Archives, merges and splits of articles of your collection, each with its id, who filed it, its "
@@ -1297,9 +1303,7 @@ def run_curator(agent: Agent, *, lookup: Lookup, store: Store, agent_run: AgentR
         return Curated(skipped=True)
     # after the digest: what woke a run, what was decided since the last and what it filed that waits are no change
     # of what it reads
-    waiting: list[Evidence] = []
-    if not proposing(store, agent.id):  # a curator in its own first run is shown nothing waiting
-        waiting = _waiting(*waiting_rows(store, agent))
+    waiting = _waiting(*waiting_rows(store, agent))
     evidence = _woke(curation.wake, accepted) + _decisions(store, agent) + evidence + waiting
     done.run = run_agent(agent, evidence, tools, agent_run=agent_run, store=store, ledger=ledger, model=model,
                          clock=clock)

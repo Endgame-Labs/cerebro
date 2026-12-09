@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -65,7 +66,7 @@ def test_an_upgrade_refuses_while_serve_or_an_mcp_session_holds_the_workspace_or
 
 
 @pytest.mark.untrusted
-def test_the_upgrade_command_and_its_undo_refuse_a_folder_its_owner_has_not_trusted_alike_and_write_nothing_in_it(
+def test_upgrade_and_its_undo_refuse_a_folder_its_owner_has_not_trusted_alike_and_nothing_writes_in_it_or_through_it(
         tmp_path: Path) -> None:
     root = tmp_path / "ws"
     root.mkdir()
@@ -75,6 +76,14 @@ def test_the_upgrade_command_and_its_undo_refuse_a_folder_its_owner_has_not_trus
     assert said[0].exit_code == 1 and "is not a workspace you trust" in said[0].output, said[0].output
     assert (said[1].exit_code, said[1].output) == (1, said[0].output)
     assert os.listdir(root) == ["settings.yaml"]
+    made = scaffold.init(tmp_path / "made", environ={}).root  # its id claimed once it keeps a secret
+    open_secrets(str(load(made).settings["id"]), root=made).set("crm", "v")
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    shutil.copy(made / "settings.yaml", root / "settings.yaml")  # a copy, which trust refuses for the claimed id
+    (root / ".cerebro").symlink_to(victim)
+    assert CliRunner().invoke(main, ["trust", str(root)], prog_name="cerebro").exit_code == 1
+    assert os.listdir(victim) == []
 
 
 def test_a_link_put_where_the_upgrade_lock_goes_is_never_followed(tmp_path: Path) -> None:
@@ -93,6 +102,9 @@ def test_the_upgrade_command_upgrades_undoes_with_no_next_step_on_a_store_it_run
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
+    upgrade.upgrade(root)  # one that replaces no file
+    undone = CliRunner().invoke(main, ["upgrade", "--undo", "--workspace", str(root)], prog_name="cerebro")
+    assert undone.output == f"undone    the upgrade to {cerebro.__version__}: the store and the facts are as they were\n"
     history = json.loads((scaffold.TEMPLATES / "history.json").read_text())  # its guide as the first release had it
     first = history["releases"][min(history["releases"], key=release)]["base"]["AGENTS.md"]
     (root / "AGENTS.md").write_text(history["texts"][first])
@@ -413,29 +425,37 @@ def test_nothing_opens_the_workspace_while_undo_runs_and_undo_still_ends_exact(t
     upgrade.upgrade(root)
     real, said = upgrade._factoid_back, []
 
-    def opened_meanwhile(*args: object) -> None:  # a command, and an MCP client's session, as Factoid's files go back
-        for command in (["status"], ["mcp"]):
+    def opened_meanwhile(*args: object) -> None:  # each command that opens or writes it, as Factoid's files go back
+        for command in (["status"], ["mcp"], ["agents", "new", "things/curator"], ["sources", "new", "papers"],
+                        ["prompts", "eject", "rules"], ["trust"], ["init"]):
             said.append(CliRunner().invoke(main, [*command, "--workspace", str(root)], prog_name="cerebro"))
         real(*args)  # type: ignore[arg-type]
 
     monkeypatch.setattr(upgrade, "_factoid_back", opened_meanwhile)
     upgrade.undo(root)
     assert [(r.exit_code, r.output) for r in said] == [
-        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 2
+        (1, "Error: cerebro upgrade is running on this workspace: try again once it ends\n")] * 7
     assert _held(root) == before
 
 
+LATER = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {},
+         "io.modelcontextprotocol/clientInfo": {"name": "pipe", "version": "1"}}  # what each request of that era carries
 
-def test_an_mcp_session_started_while_an_upgrade_runs_answers_once_the_upgrade_ends(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+
+@pytest.mark.parametrize("meta", [{}, LATER], ids=["handshake", "listen"])
+def test_an_mcp_session_started_while_an_upgrade_runs_answers_once_the_upgrade_ends_with_an_open_sessions_tools(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, meta: dict[str, Any]) -> None:
     import fcntl
 
+    import anyio
     from mcp.server.stdio import stdio_server
-    from test_mcp_unreadable import Pipe, call
+    from test_mcp_unreadable import Pipe
 
     import cerebro.mcp
 
     root = scaffold.init(tmp_path / "ws", environ={}).root
+    notes = Path(__file__).resolve().parents[1] / "apps" / "notes"
+    (root / "extensions.py").write_text(f"from cerebro import load_app\n\nnotes = load_app({str(notes)!r})\n")
     lock = os.open(root / ".cerebro" / "upgrade.lock", os.O_RDWR | os.O_CREAT)
     fcntl.flock(lock, fcntl.LOCK_EX)  # as an upgrade holds it, from its start to its end
     pipe = Pipe()
@@ -443,19 +463,37 @@ def test_an_mcp_session_started_while_an_upgrade_runs_answers_once_the_upgrade_e
     monkeypatch.setattr("cerebro.cli.open_workspace", _opens)
     served = threading.Thread(target=CliRunner().invoke, args=(main, ["mcp", "--workspace", str(root)]), daemon=True)
     served.start()
-    pipe.lines.put('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",'
-                   '"capabilities":{},"clientInfo":{"name":"pipe","version":"1"}}}\n')
-    pipe.lines.put('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-    replies = [pipe.replies.get(timeout=10)]
-    pipe.lines.put(call(2, "query", '{"from":"agent-runs"}') + "\n")
-    replies.append(pipe.replies.get(timeout=10))
+
+    def asked(id: int, method: str, **params: Any) -> list[dict[str, Any]]:
+        """What the session sends once asked, up to its reply."""
+        params = {**params, "_meta": meta} if meta else params
+        pipe.lines.put(json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params}) + "\n")
+        sent = [pipe.replies.get(timeout=10)]
+        while sent[-1].get("id") != id and method != "subscriptions/listen":  # which answers with a notice alone
+            sent.append(pipe.replies.get(timeout=10))
+        return sent
+
+    if meta:
+        hello = asked(1, "subscriptions/listen", notifications={"toolsListChanged": True})
+    else:
+        hello = asked(1, "initialize", protocolVersion="2025-06-18", capabilities={},
+                      clientInfo={"name": "pipe", "version": "1"})
+        pipe.lines.put('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+    refused = asked(2, "tools/call", name="query", arguments={"from": "agent-runs"}) + asked(3, "tools/list")
     os.close(lock)  # the upgrade ends
-    pipe.lines.put(call(3, "query", '{"from":"agent-runs"}') + "\n")
-    replies.append(pipe.replies.get(timeout=10))
+    opened = asked(4, "tools/call", name="query", arguments={"from": "agent-runs"}) + asked(5, "tools/list")
     pipe.lines.put(None)
     served.join(10)
-    assert replies[1]["result"]["content"][0]["text"] == "cerebro upgrade is running on this workspace: try again once it ends"
-    assert not replies[2]["result"].get("isError"), replies[2]
+    with _opens(root) as workspace:
+        normal = [tool.model_dump(by_alias=True, mode="json", exclude_none=True)
+                  for tool in anyio.run(workspace.mcp_server().list_tools)]
+    assert meta or hello[0]["result"]["capabilities"]["tools"] == {"listChanged": True}
+    assert refused[0]["result"]["content"][0]["text"] == "cerebro upgrade is running on this workspace: try again once it ends"
+    assert "note" not in [tool["name"] for tool in refused[1]["result"]["tools"]]
+    assert [said.get("method") or said["id"] for said in opened] == ["notifications/tools/list_changed", 4, 5], opened
+    assert not opened[1]["result"].get("isError") and opened[2]["result"]["tools"] == normal, opened
+    assert "note" in [tool["name"] for tool in normal]
+
 
 def test_undo_puts_factoid_back_while_it_still_holds_every_lease(tmp_path: Path,
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
@@ -615,12 +653,13 @@ def test_an_untouched_file_saved_with_other_line_endings_is_replaced_and_each_ed
     assert [line for line in upgrade.upgrade(root) if line.startswith("merge")] == [merge]
 
 
-def test_an_upgrade_or_its_dry_run_of_a_store_that_cannot_back_itself_up_refuses_alike_and_leaves_nothing(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("lacks", ["backup", "restore"])
+def test_an_upgrade_or_its_dry_run_of_a_store_without_backup_or_restore_refuses_alike_and_leaves_nothing(
+        lacks: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = scaffold.init(tmp_path / "ws", environ={}).root
     with SQLiteStore(root / DEFAULT_PATH) as store:
         store.set_state(RELEASE, None)  # as a workspace an older Cerebro made
-    monkeypatch.setattr(SQLiteStore, "backup", store_module.Store.backup)
+    monkeypatch.setattr(SQLiteStore, lacks, getattr(store_module.Store, lacks))
     for dry_run in (True, False):
         with pytest.raises(NotImplementedError, match="cannot back itself up, so cerebro upgrade changed nothing"):
             upgrade.upgrade(root, dry_run=dry_run)
