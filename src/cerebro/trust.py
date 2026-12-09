@@ -181,7 +181,8 @@ def allows(root: Path) -> list[str]:
     lines += [f"models    {line}" for line in route_lines(_settings(root))]
     agents = root / "agents"
     count = sum(1 for _ in agents.rglob("*.md")) if agents.is_dir() else 0
-    lines.append(f"agents    {count} agent file{'' if count == 1 else 's'}, each instructions to a model")
+    apps = ", plus those of any app extensions.py loads" if "extensions.py" in code_files(root) else ""  # not run here
+    lines.append(f"agents    {count} agent file{'' if count == 1 else 's'}, each instructions to a model{apps}")
     return lines
 
 
