@@ -2,6 +2,19 @@
 
 Keep a workspace in one Postgres database instead of SQLite files: its articles, records and logs, and Factoid's facts too. You back it up as you back up any other database. The Postgres store is early, so expect changes before 1.0. Run one `cerebro serve` for each workspace, as with SQLite.
 
+## Contents
+
+- [Install](#install)
+- [Run Postgres](#run-postgres)
+- [Start a new workspace on Postgres](#start-a-new-workspace-on-postgres)
+- [Set the connection string](#set-the-connection-string)
+- [Connection poolers](#connection-poolers)
+- [Move a workspace you already have](#move-a-workspace-you-already-have)
+- [What's in the database](#whats-in-the-database)
+- [Change the connection string](#change-the-connection-string)
+- [Delete the old SQLite files](#delete-the-old-sqlite-files)
+- [Troubleshooting](#troubleshooting)
+
 ## Install
 
 Install the store beside Cerebro:
@@ -12,9 +25,9 @@ $ uv tool install cerebro-core --with cerebro-store-postgres
 
 Pass the same `--with` each time you run `uv tool install` for Cerebro, or Cerebro can't find the store.
 
-## Run Postgres on your machine
+## Run Postgres
 
-Each workspace needs a database of its own, with the `vector` extension from pgvector, which Factoid's search needs. Each way below creates a database `team_wiki` owned by a role `cerebro`.
+Each workspace needs a database of its own, with the `vector` extension from pgvector, which Factoid's search needs. Run Postgres on your machine with Docker, Homebrew or Ubuntu, or use a hosted one such as Neon or Supabase. Each way on your machine creates a database `team_wiki` owned by a role `cerebro`.
 
 ### Docker
 
@@ -55,6 +68,39 @@ $ sudo -u postgres psql -d team_wiki -c "create extension vector schema public"
 
 On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` instead. On a server you already run, create the role and the database the same way, and have a superuser run `create extension vector schema public` in the database.
 
+### Neon
+
+In your Neon project, click **Connect**. Turn off **Connection pooling**, so the host has no `-pooler` in it, and turn on **Show password**, since the string shows `********` in place of the password until you do. Copy that string.
+
+Then add the extension as the database's owner, `neondb_owner`, the role the string connects as. Run this in Neon's **SQL Editor**, or with `psql` and the string:
+
+```sql
+create extension vector schema public;
+```
+
+### Supabase
+
+In your Supabase project, click **Connect**. Copy one of these strings:
+
+- **Session pooler**, on port 5432, with a host that ends in `pooler.supabase.com`. It works over IPv4 too, as [Supabase's IPv4 page](https://supabase.com/docs/guides/platform/ipv4-address) says.
+- **Direct connection**, with the host `db.<project>.supabase.co`. It works only from a network with IPv6, unless you buy the IPv4 add-on, as [Supabase's IPv4 page](https://supabase.com/docs/guides/platform/ipv4-address) says.
+
+Don't use the **Transaction pooler** on port 6543: see [Connection poolers](#connection-poolers).
+
+Then add the extension as the database's owner, `postgres`. Run this in Supabase's **SQL Editor**, or with `psql` and the string:
+
+```sql
+create extension vector schema public;
+```
+
+If you turned on `vector` on the dashboard's **Extensions** page instead, Supabase put it in the schema `extensions`, where search can't find it. Move it as `postgres`, in the SQL Editor or over the session pooler:
+
+```sql
+alter extension vector set schema public;
+```
+
+Cerebro doesn't use Supabase's Data API, so you can turn it off in your project's settings.
+
 ## Start a new workspace on Postgres
 
 Make the database first, as above. Then name the store when you create the workspace:
@@ -89,13 +135,13 @@ The first command after that creates the workspace's tables.
 
 ## Set the connection string
 
-Each way above gives this connection string:
+Each way on your machine gives this connection string:
 
 ```text
 postgresql://cerebro:a-long-password@localhost:5432/team_wiki
 ```
 
-Use the server's direct address, not a connection pooler such as PgBouncer. Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`. `secrets set` asks for the value at a hidden prompt:
+Use the database's direct address, or a pooler in session mode, as [Connection poolers](#connection-poolers) says. Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`. `secrets set` asks for the value at a hidden prompt:
 
 ```text
 $ cerebro secrets set postgres --workspace ~/wikis/team-wiki
@@ -104,6 +150,20 @@ kept     postgres in the workspace's secrets store
 ```
 
 Off a terminal, it reads the value from standard input instead.
+
+## Connection poolers
+
+A connection pooler sits between Cerebro and Postgres, and shares a few connections to the database among many clients. PgBouncer is one, and Neon and Supabase each run one.
+
+A pooler in session mode keeps one connection to the database for Cerebro while Cerebro stays connected. Cerebro works through it, such as PgBouncer in session mode or Supabase's session pooler on port 5432.
+
+A pooler in transaction mode can swap the connection between one step and the next. Cerebro loses what it set on the connection, and stops with this line:
+
+```text
+Error: the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in transaction mode: use the database's direct address, see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers
+```
+
+Neon's pooled address, whose host has `-pooler` in it, and Supabase's transaction pooler on port 6543 are both in transaction mode. Save the direct address, or a pooler in session mode, with `cerebro secrets set postgres`. Support for poolers in transaction mode is planned.
 
 ## Move a workspace you already have
 
@@ -184,16 +244,47 @@ Save the right string with one command, and the next command uses it:
 $ cerebro secrets set postgres --workspace ~/wikis/team-wiki
 ```
 
+### The store can't find its tables
+
+```text
+Error: the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in transaction mode: use the database's direct address, see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers
+```
+
+Save the database's direct address, or a pooler in session mode, as [Connection poolers](#connection-poolers) says.
+
+### A table is missing
+
+```text
+Error: the PostgreSQL store is missing one of its tables (relation "state" does not exist): see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
+```
+
+Check these before you restore anything:
+
+- The connection string goes to the database's direct address, or to a pooler in session mode, as [Connection poolers](#connection-poolers) says.
+- The table is there: run `psql team_wiki -c "\dt cerebro.*"` and look for the name in the line.
+
+If the table is gone, something other than Cerebro dropped it. Restore the database from a backup.
+
 ### The `vector` extension is missing
 
 ```text
-Error: the PostgreSQL database has no vector extension, which search needs (permission denied to create extension "vector" HINT: Must be superuser to create this extension.): connect as a superuser and run create extension vector schema public
+Error: the PostgreSQL database has no vector extension, which search needs (permission denied to create extension "vector" HINT: Must be superuser to create this extension.): connect as the database's owner or a superuser and run create extension vector schema public
 ```
 
-Cerebro adds the extension itself only when its role is a superuser. Otherwise have a superuser run this in the workspace's database:
+Cerebro adds the extension itself when its role may. Otherwise run this in the workspace's database as its owner, as on Neon and Supabase, or as a superuser on a server you run yourself:
 
 ```text
 $ psql team_wiki -c "create extension vector schema public"
 ```
 
-Keep `schema public`, since search looks for the extension there. In any other schema, a search fails with `type "vector" does not exist`.
+### The `vector` extension is in another schema
+
+```text
+Error: the vector extension is in the schema extensions, where search can't find it: connect as the database's owner or a superuser and run alter extension vector set schema public
+```
+
+Search looks for the extension in the schema `public`. Move it there as its owner or a superuser:
+
+```text
+$ psql team_wiki -c "alter extension vector set schema public"
+```

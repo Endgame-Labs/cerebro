@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import re
+import secrets
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
@@ -78,6 +79,13 @@ def refused(error: psycopg.Error, dsn: str) -> StoreError:
                       f"the PostgreSQL database does not open ({error_line(Exception(said), dsn)})")
 
 
+def owner_runs(said: str, command: str) -> SchemaError:
+    """A refusal that says to run the SQL `command` as the database's owner or a superuser, shown as a command."""
+    refused = SchemaError(f"{said}: connect as the database's owner or a superuser and run {command}")
+    refused.commands = (command,)
+    return refused
+
+
 def connected(dsn: str) -> psycopg.Connection[Any]:
     try:
         return psycopg.connect(dsn, autocommit=True, application_name=APPLICATION, prepare_threshold=None)
@@ -121,8 +129,10 @@ class PostgresStore(Store):
         """Make the tables in a new database, and refuse one that holds another program's, another layout or another
         workspace. A store made already is only read, so an open never waits behind another process's write."""
         made = {"application": APPLICATION, "layout": LAYOUT, "workspace": self.workspace}
-        if self._meta() == made:
+        if (found := self._meta()) == made:
             return
+        if found is None:
+            self._unshared()
         with self.brief_wait(OPEN_WAIT), self._tx() as db:
             db.execute("create schema if not exists cerebro")
             if (meta := self._meta()) is None:
@@ -139,6 +149,35 @@ class PostgresStore(Store):
             elif meta.get("workspace") != self.workspace:
                 raise SchemaError(f"the store's database holds the workspace {meta.get('workspace')}, not this one, "
                                   f"{self.workspace}: give each workspace a database of its own")
+
+    def _unshared(self) -> None:
+        """Refuse a pooler that hands this connection's session to another client, as one in transaction mode does:
+        tables made in one session would not be found from the next. A pooler may not hand it on, so this can pass."""
+        mark = secrets.token_hex(8)
+        self._all("select set_config('cerebro.session', %s, false)", (mark,))
+        with connected(self.dsn) as other:
+            if other.execute("select current_setting('cerebro.session', true)").fetchone()[0] == mark:
+                raise self._pooled()
+
+    def _pooled(self) -> SchemaError:
+        return SchemaError(f"the {self.title} store can't find its tables, likely because the connection string goes "
+                           "through a pooler in transaction mode: use the database's direct address, see "
+                           f"{self.docs_url}#connection-poolers")
+
+    def _missing(self, error: psycopg.Error) -> SchemaError:
+        """A table the store did not find: it stands in its schema, so the session lost its search path, or it is
+        gone."""
+        if self._stands(error):
+            return self._pooled()
+        return SchemaError(f"the {self.title} store is missing one of its tables ({str(error).partition(chr(10))[0]}): "
+                           f"see {self.docs_url}#troubleshooting")
+
+    def _stands(self, error: BaseException) -> bool:
+        """Whether the table `error` says does not exist stands in the schema cerebro, read from a server's English
+        message."""
+        named = re.search(r'relation "([^"]+)" does not exist', str(error))
+        return named is not None and bool(self._all(
+            "select to_regclass('cerebro.' || quote_ident(%s)) is not null", (named[1],))[0][0])
 
     def _meta(self) -> dict[str, str] | None:
         if not self._all("select to_regclass('cerebro.meta') is not null")[0][0]:
@@ -168,10 +207,14 @@ class PostgresStore(Store):
         try:
             with self._connection() as db:
                 db.execute("create extension if not exists vector schema public")
+                schema = db.execute("select extnamespace::regnamespace::text from pg_extension where extname = "
+                                    "'vector'").fetchone()[0]
         except psycopg.Error as error:
-            raise SchemaError(f"the {self.title} database has no vector extension, which search needs "
-                              f"({error_line(error, self.dsn)}): connect as a superuser and run create extension "
-                              "vector schema public") from None
+            raise owner_runs(f"the {self.title} database has no vector extension, which search needs "
+                             f"({error_line(error, self.dsn)})", "create extension vector schema public") from None
+        if schema != "public":
+            raise owner_runs(f"the vector extension is in the schema {schema}, where search can't find it",
+                             "alter extension vector set schema public")
 
     # -- transactions: a write under the advisory lock, and a read of one snapshot
     @contextmanager
@@ -247,6 +290,10 @@ class PostgresStore(Store):
                     self.conn = connected(self.dsn)
                     self.conn.execute("set search_path to cerebro")
                 yield self.conn
+            except errors.UndefinedTable as error:
+                if self._depth:  # said once the write is rolled back, where the session can be asked
+                    raise
+                raise self._missing(error) from None
             except psycopg.OperationalError as error:
                 if not self.conn.broken:
                     raise

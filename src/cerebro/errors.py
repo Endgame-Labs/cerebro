@@ -12,6 +12,8 @@ __all__ = ["ArgumentsRefused", "CerebroError", "Dropped"]
 class CerebroError(Exception):
     """An error whose message is one line written for a person or an agent to act on."""
 
+    commands: tuple[str, ...] = ()  # what its line says to run outside Cerebro, shown as a command at a terminal
+
 
 class ArgumentsRefused(CerebroError, ValueError):
     """A call refused for what it was sent, which a different call may get answered: a context agent's tool that

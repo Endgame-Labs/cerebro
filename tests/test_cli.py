@@ -137,6 +137,33 @@ def test_mcp_on_a_settings_file_that_does_not_check_serves_its_refusal_with_an_e
     assert replies[2]["result"] == {"content": [{"type": "text", "text": line}], "isError": True}
 
 
+def test_mcp_whose_store_refuses_its_first_read_answers_the_client_with_the_stores_line(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_mcp_unreadable import call, over_stdio
+
+    from cerebro.fakes import MemoryStore
+    from cerebro.store import SchemaError
+
+    class Lost(MemoryStore):  # a store that opens, then finds none of its tables
+        def state(self, key: str) -> Any:
+            raise SchemaError("the store can't find its tables")
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    def lost() -> Cerebro:
+        return Cerebro(tmp_path, trusted=True, store=Lost(), extraction=FakeExtraction(), secrets=FakeSecrets())
+
+    opened, closed = lost(), []
+    monkeypatch.setattr(opened, "close", lambda: closed.append(Cerebro.close(opened)))
+    opens = iter([opened])  # the first open, then a fresh one for each call that opens it again
+    monkeypatch.setattr(cli, "open_workspace", lambda root: next(opens, None) or lost())
+    done: list[Result] = []
+    replies = over_stdio(monkeypatch, lambda: done.append(CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)])),
+                         [call(2, "find", '{"name":"x"}')], {"hello", 2})
+    assert replies[2]["result"] == {"content": [{"type": "text", "text": "the store can't find its tables"}],
+                                    "isError": True}, done
+    assert closed, "the workspace that refused was left open"
+
+
 def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_nothing_and_fails_loud(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(root: Path | None) -> Cerebro:
@@ -987,6 +1014,42 @@ def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.Monke
     monkeypatch.setattr(cli, "_terminal_out", lambda: False)
     cli._echo(LONG)
     assert capsys.readouterr().out == LONG + "\n"
+
+
+def test_a_refusal_that_names_another_programs_command_accents_it_at_a_terminal_and_plain_keeps_it_plain(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import io
+    import sys
+
+    import click
+
+    from cerebro.output import Styles
+    from cerebro.store import SchemaError
+
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setattr("click.utils.should_strip_ansi", lambda *a, **k: False)  # a terminal keeps the styles
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("COLORFGBG", raising=False)
+    error = SchemaError("the thing is missing: run make thing as its owner")
+    error.commands = ("make thing",)
+
+    def piped() -> click.ClickException:  # as init reads a store's login from standard input
+        monkeypatch.setattr(sys, "stdin", io.StringIO("postgresql://cerebro@db/wiki"))
+        with pytest.raises(click.ClickException) as refused:
+            cli._piped_login(Path("wiki"), "Thing", "thing")
+        return refused.value
+
+    monkeypatch.setattr(cli, "_asking", lambda: False)
+    monkeypatch.setattr(cli, "_kept_login", lambda *args: (_ for _ in ()).throw(error))
+    for refuse in (lambda: cli._refusal(error, None), piped):
+        for plain in (False, True):
+            with click.Context(cli.status).scope() as ctx:
+                ctx.meta[cli.PLAIN] = plain
+                refuse().show()
+            said = capsys.readouterr().err
+            key = Styles("256", True).paint("key", "make thing")
+            assert said == f"Error: {str(error) if plain else str(error).replace('make thing', key)}\n", said
 
 
 def test_status_and_reviews_lines_accent_each_command_they_name_and_plain_keeps_them_plain(

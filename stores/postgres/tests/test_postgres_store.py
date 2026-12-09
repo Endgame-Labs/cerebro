@@ -122,7 +122,22 @@ def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the
             as refused:
         store.facts_settings()
     assert "hunter2" not in str(refused.value) and "[secret]" in str(refused.value)
-    assert str(refused.value).endswith(": connect as a superuser and run create extension vector schema public")
+    assert str(refused.value).endswith(": connect as the database's owner or a superuser and run create extension "
+                                       "vector schema public")
+    assert refused.value.commands == ("create extension vector schema public",)
+
+
+def test_a_database_that_keeps_the_vector_extension_in_another_schema_is_refused_with_the_fix(dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as db:  # as Supabase's dashboard adds it
+        db.execute("create schema extensions; create extension vector schema extensions")
+    with pytest.raises(SchemaError) as refused:
+        PostgresStore(dsn, "wiki-1")
+    assert str(refused.value) == ("the vector extension is in the schema extensions, where search can't find it: "
+                                  "connect as the database's owner or a superuser and run alter extension "
+                                  "vector set schema public")
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("alter extension vector set schema public")
+    PostgresStore(dsn, "wiki-1").close()
 
 
 def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made_in_it(dsn: str) -> None:
@@ -142,6 +157,43 @@ def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made
         with psycopg.connect(dsn, autocommit=True) as db:
             db.execute(sql.SQL("drop role {}").format(sql.Identifier(role)))
     PostgresStore(dsn, "wiki-2").close()  # another workspace, once it can be made, takes the database
+
+
+def test_a_store_that_cannot_find_a_table_says_whether_its_session_lost_the_schema_or_the_table_is_gone(
+        store: PostgresStore) -> None:
+    docs = "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md"
+    store.conn.execute("set search_path to public")  # as a pooler in transaction mode hands over another connection
+    with pytest.raises(SchemaError) as refused, store.exclusive():  # said once the write around it is rolled back
+        store.state("n")
+    assert str(refused.value) == (
+        "the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in "
+        f"transaction mode: use the database's direct address, see {docs}#connection-poolers")
+    store.conn.execute("set search_path to cerebro; drop table state")
+    with pytest.raises(SchemaError) as refused:
+        store.set_state("n", 1)
+    assert str(refused.value) == ('the PostgreSQL store is missing one of its tables (relation "state" does not '
+                                  f"exist): see {docs}#troubleshooting")
+
+
+def test_a_new_database_behind_a_pooler_that_shares_its_session_is_refused_before_any_table_is_made(
+        dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import nullcontext
+
+    from cerebro_store_postgres import store as module
+
+    first: list[psycopg.Connection[Any]] = []
+
+    def sharing(dsn: str) -> Any:  # as a pooler in transaction mode hands the next client the session one left
+        if first:
+            return nullcontext(first[0])
+        first.append(module.psycopg.connect(dsn, autocommit=True))
+        return first[0]
+
+    monkeypatch.setattr(module, "connected", sharing)
+    with pytest.raises(SchemaError, match="^the PostgreSQL store can't find its tables, likely because"):
+        PostgresStore(dsn, "wiki-1")
+    with psycopg.connect(dsn, autocommit=True) as db:
+        assert db.execute("select to_regnamespace('cerebro')").fetchone() == (None,)
 
 
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(

@@ -83,6 +83,21 @@ def open_workspace(root: Path | None) -> Cerebro:
     return Cerebro(root)
 
 
+class _Commands(click.ClickException):
+    """A refusal whose line names commands to run, each in the accent when standard error is a terminal that takes
+    styles, unless --plain, NO_COLOR or TERM=dumb asks for plain text."""
+
+    def __init__(self, message: str, commands: Sequence[str]):
+        super().__init__(message)
+        self.commands, self.styles = commands, _styles(err=True)
+
+    def show(self, file: Any = None) -> None:
+        from .output import accent_commands
+
+        line = accent_commands(lambda command: self.styles.paint("key", command), self.format_message(), self.commands)
+        click.echo(f"Error: {line}", err=True)
+
+
 class _Whole(click.ClickException):
     """A refusal that names a folder, printed whole, any part from a workspace's files capped where it is put in."""
 
@@ -195,6 +210,8 @@ def _refusal(error: Exception, root: Path | None) -> click.ClickException:
         error.message = shown(mask(error.message), None if isinstance(error, _Whole) else LINE_CAP)
         return error
     said = " ".join(mask(str(error)).split())
+    if isinstance(error, CerebroError) and error.commands:
+        return _Commands(shown(_or_init(said, root)), error.commands)
     return click.ClickException(shown(_or_init(said, root)) or "refused, with no reason given")
 
 
@@ -300,14 +317,15 @@ def _said_before_a_wait(line: str) -> None:
 ACCENT = "cerebro.accent"  # in the context's meta: this command's lines accent each command they name
 
 
-def _styles() -> Any:
-    """The styles of a command whose lines accent what they name, at a terminal, unless --plain, NO_COLOR or
-    TERM=dumb asks for plain text, else plain ones. The background is read from the environment, never asked of the
-    terminal."""
+def _styles(err: bool = False) -> Any:
+    """The styles of a command whose lines accent what they name, or with `err` of a refusal, at a terminal, unless
+    --plain, NO_COLOR or TERM=dumb asks for plain text, else plain ones. The background is read from the environment,
+    never asked of the terminal."""
     from .output import Styles, color_profile, dark_from
 
     ctx = click.get_current_context(silent=True)
-    if not _terminal_out() or ctx is None or not ctx.meta.get(ACCENT) or ctx.meta.get(PLAIN) or \
+    if not (sys.stderr.isatty() if err else _terminal_out()) or ctx is None or not (err or ctx.meta.get(ACCENT)) or \
+            ctx.meta.get(PLAIN) or \
             os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
         return Styles(None)
     return Styles(color_profile(os.environ.get), dark_from(None, os.environ.get))
@@ -895,7 +913,7 @@ def _store_login(root: Path, screen: Any, title: str, name: str, docs: str) -> b
     from urllib.parse import urlsplit
 
     from .keys import typed, view
-    from .output import Mark
+    from .output import Mark, accent_commands
 
     intro = [f"Cerebro keeps this workspace in one {title} database you make first"
              + (f": see {docs}" if docs else ".")]
@@ -917,7 +935,7 @@ def _store_login(root: Path, screen: Any, title: str, name: str, docs: str) -> b
                 try:
                     _kept_login(root, name, value)
                 except CerebroError as error:
-                    step.fail(_login_refused(error, value))
+                    step.fail(accent_commands(screen.printer.key, _login_refused(error, value), error.commands))
                     screen.note("")  # a blank line before the prompt asks again
                     continue
                 step.done(STORE_KEPT.format(title))
@@ -973,7 +991,7 @@ def _piped_login(root: Path, title: str, name: str) -> bool:
     except CerebroError as error:
         fix = "" if isinstance(error, SchemaError) else (f": run cerebro secrets set {name} --workspace "
                                                          f"{shell_path(root)} with the right string")
-        raise click.ClickException(_login_refused(error, value) + fix) from None
+        raise _Commands(_login_refused(error, value) + fix, error.commands) from None
     _echo("store     " + STORE_KEPT.format(title))
     return True
 
@@ -1340,7 +1358,8 @@ def status(root: Path | None, as_json: bool) -> None:
             _print_json({"root": str(target), "trusted": False, "allows": allowed})
             return
         _echo(f"workspace {target}", cap=None)
-        _echo(f"trust     not trusted, so cerebro runs nothing of it: cerebro trust {shell_path(target)} would allow this",
+        said = trusting.MOVED if trusting.calls_moved(target) else "not trusted"
+        _echo(f"trust     {said}, so cerebro runs nothing of it: cerebro trust {shell_path(target)} would allow this",
               cap=None)
         for line in allowed:
             _echo(line, cap=None)
@@ -4393,10 +4412,10 @@ def _settled(screen: Any, ask: Callable[..., Any] | None) -> Callable[..., Any] 
 
 def _failed_pass(workspace: Cerebro, error: BaseException) -> str:
     """The line a pass that raised is logged with, masked of every value the workspace's secrets store holds and of
-    any token's shape. Cerebro's own error is its line alone, which says what to do."""
+    any token's shape, its lines joined. Cerebro's own error is its line alone, which says what to do."""
     named = "" if isinstance(error, CerebroError) else f"{type(error).__name__}: "
     said = error.retry("the next pass tries again") if isinstance(error, Dropped) else str(error)
-    return f"failed    the pass: {named}{workspace.mask_every()(said)}"
+    return f"failed    the pass: {named}{' '.join(workspace.mask_every()(said).split())}"
 
 
 def _settings_first(root: Path | None) -> dict[str, Any] | None:
@@ -4797,9 +4816,12 @@ def mcp(root: Path | None) -> None:
     from .private import held_from_upgrade
     from .runner import held_open
 
+    opening = contextlib.ExitStack()
     try:
-        workspace = open_workspace(root)
+        workspace = opening.enter_context(open_workspace(root))
+        opening.enter_context(held_open(workspace))  # the first read of its store, which may refuse too
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
+        opening.close()
         refused = _refusal(error, root)
         refused.show()
         with contextlib.ExitStack() as opened:
@@ -4826,7 +4848,10 @@ def mcp(root: Path | None) -> None:
             if not serve_refused((root or Path.cwd()).resolve(), refused.format_message(), reopen):
                 raise SystemExit(refused.exit_code) from None
         return
-    with workspace, held_open(workspace):
+    except BaseException:
+        opening.close()
+        raise
+    with opening:
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
 
