@@ -1557,8 +1557,6 @@ class PydanticRun(AgentRun):
         job = {k: v for k, v in self.settings.items() if k == "max_retries"}
         settings = {**job, **model_settings(agent.model)} if own else self.settings
         name = model if isinstance(model, str) else getattr(model, "model_name", "")
-        if name.startswith("fireworks:"):  # runs of one agent share their instructions: one replica keeps their cache
-            settings = {**settings, "extra_headers": {**settings.get("extra_headers", {}), "x-session-affinity": agent.id}}
         if name.startswith("anthropic:"):  # Claude caches only what a request asks: each turn repeats all before it
             settings = {**settings, "cache": True}
         route = self.gateway.route(name.partition(":")[0]) if self.gateway is not None and ":" in name else None
