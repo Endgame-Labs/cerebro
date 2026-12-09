@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
-from suites.store import *
 
 from cerebro import Cerebro
 from cerebro.article import Compilation, Identity, Property
@@ -25,6 +24,7 @@ from cerebro.connector import Record
 from cerebro.fakes import MemoryIndex, MemoryStore
 from cerebro.search import ARTICLES
 from cerebro.store import (
+    CONTRACT,
     DEFAULT_PATH,
     OPEN_WAIT,
     LogRow,
@@ -38,6 +38,7 @@ from cerebro.store import (
     open_store,
     store_exists,
 )
+from cerebro.suites.store import *
 from cerebro.tokens import Tokens
 from cerebro.trust import trust, trusted, workspace_id
 
@@ -242,6 +243,37 @@ def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) 
         assert isinstance(store, PluggedStore) and (store.root, store.shards) == (tmp_path, 4)
 
 
+class ShelfStore(MemoryStore):
+    """A store a package installed beside Cerebro gives by name, made for this Cerebro."""
+
+    contract, releases = CONTRACT, ("0.0.1", "99")
+
+
+class OlderShelfStore(ShelfStore):
+    contract = CONTRACT - 1
+
+
+class LaterShelfStore(ShelfStore):
+    releases = ("98", "99")
+
+
+def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_for_another_cerebro(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package = tmp_path / "shelf-0.1.0.dist-info"
+    package.mkdir()
+    (package / "METADATA").write_text("Metadata-Version: 2.1\nName: shelf\nVersion: 0.1.0\n")
+    (package / "entry_points.txt").write_text(f"[cerebro.stores]\nshelf = {__name__}:ShelfStore\n"
+                                              f"older = {__name__}:OlderShelfStore\nlater = {__name__}:LaterShelfStore\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with open_store(tmp_path, {"store": {"class": "shelf"}}) as store:
+        assert type(store) is ShelfStore
+    for name, made in (("older", f"store contract {CONTRACT - 1} and Cerebro 0.0.1 up to 99"),
+                       ("later", f"store contract {CONTRACT} and Cerebro 98 up to 99")):
+        with pytest.raises(StoreSettingsError, match=f"^settings.yaml store.class {name} is shelf 0.1.0, made for "
+                                                     f"{made}, and this is Cerebro .* install a shelf made for it$"):
+            open_store(tmp_path, {"store": {"class": name}})
+
+
 @pytest.mark.parametrize(("block", "says"), [
     ("sqlite", "settings.yaml store is not a map"),
     ({"paht": "x.db"}, "does not suit the sqlite store .*paht"),
@@ -253,6 +285,7 @@ def test_a_workspace_plugs_in_its_own_store_by_naming_its_class(tmp_path: Path) 
     ({"class": ":SQLiteStore"}, "store.class :SQLiteStore is not a Store class"),
     ({"class": "cerebro.store:SQLiteStore:x"}, "is not a Store class"),
     ({"class": "cerebro.store.NoSuchStore"}, "store.class cerebro.store.NoSuchStore is not a Store class"),
+    ({"class": "nosuch"}, "store.class nosuch is not installed: install cerebro-store-nosuch beside Cerebro$"),
     ({"class": "cerebro.fakes.MemoryStore", "shards": 2}, "does not suit the .*MemoryStore store .*shards"),
 ])
 def test_store_settings_no_store_can_open_are_refused_with_one_line(tmp_path: Path, block: object, says: str) -> None:

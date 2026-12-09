@@ -14,7 +14,6 @@ from cerebro.search import ARTICLES, sync
 from cerebro.store import PropertyError, Store, StoreError, Where
 
 YOU = Caller("you", "person")
-SYNC = Caller("crm", "source")
 AGENT = Caller("projects/article", "agent")
 T1, T2 = "2026-11-01T09:00:00Z", "2026-11-02T09:00:00Z"
 T1_UTC = "2026-11-01T09:00:00.000000Z"  # T1 as the store keeps a time

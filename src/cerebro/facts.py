@@ -28,7 +28,8 @@ the whole process. Each model call reads its key as Cerebro reads keys, goes to 
 held to a few tries and a time. What the calls spent comes back with the facts, for the ledger.
 
 Factoid keeps its data under the workspace's `.cerebro/factoid/`, and that holds each record's text: in its store,
-its chunk index and its log of model calls.
+its chunk index and its log of model calls. A workspace's store may keep Factoid's store and index beside its own, as
+`Store.facts_settings` says.
 """
 
 from __future__ import annotations
@@ -1051,7 +1052,7 @@ class FactoidExtraction(Extraction):
     """The extraction handler on Factoid: one Factoid app per workspace, with its data under its `.cerebro/factoid/`.
 
     `model` is the workspace's extraction model, the default one if None. `store` is the workspace's store, where
-    what Factoid's checks dropped is kept, one row a document. `key` reads a provider's key by its name,
+    what Factoid's checks dropped is kept, one row a document, and which says where Factoid keeps its own. `key` reads a provider's key by its name,
     the secrets store first and then the environment, as the workspace reads its own models' keys; without it, the
     provider's own variable in the environment alone, never a key file of Factoid's. `client` stands in for Factoid's
     model client, as in Factoid's own tests, so a test makes no model call. `kinds` is the workspace's kinds of fact,
@@ -1080,12 +1081,13 @@ class FactoidExtraction(Extraction):
         models = factoid_models(model, key, gateway, decision, bridge)
         # a call queued past Factoid's own wait is asked again, so it runs no more at once than its providers do
         at_once = min(PROVIDERS[s.provider].at_once for s in (model, decision) if s is not None)
-        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": at_once})
+        # its folder named on the settings, since one handed to Factoid makes it keep SQLite files whatever they name
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": at_once,
+                                                           "data_dir": str(self.data), **store.facts_settings()})
         make_folder(self.data)
-        with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its three SQLite files
+        with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its files or tables
             try:
-                self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root,
-                                   data_dir=self.data)
+                self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root)
             except PermissionError as error:
                 cause = error.__cause__  # SQLite's refusal to write is how Factoid's index says an older one wrote it
                 if isinstance(cause, sqlite3.OperationalError) and cause.sqlite_errorcode == sqlite3.SQLITE_READONLY:

@@ -23,7 +23,8 @@ the SQLite store at `.cerebro/cerebro.sqlite` in the workspace folder:
     store:
       path: .cerebro/cerebro.sqlite    # the SQLite file; a relative path is under the workspace folder
 
-A higher volume workspace plugs in its own store by naming its class, importable as `module:Class`. Every other key
+A higher volume workspace plugs in its own store by naming its class, importable as `module:Class`, or by the name a
+package installed beside Cerebro gives it under the `cerebro.stores` entry points, as `class: postgres`. Every other key
 of the block goes to its constructor as a keyword argument, or to its `from_settings`, with the workspace folder as
 `root`, if it overrides that, as the SQLite store's does when it is named so:
 
@@ -31,8 +32,8 @@ of the block goes to its constructor as a keyword argument, or to its `from_sett
       class: cerebro.store:SQLiteStore
       path: .cerebro/cerebro.sqlite
 
-Such a class subclasses `Store`, implements the contract its methods list, and passes the `Store` suite, as
-docs/stores.md says. The SQLite store stamps its file with a schema version, and refuses a file of another version,
+Such a class subclasses `Store`, implements the contract its methods list, and passes the `Store` suite of
+`cerebro.suites`, as docs/stores.md says. A class found by name states the contract and the releases it supports. The SQLite store stamps its file with a schema version, and refuses a file of another version,
 which it never upgrades. Each write is one short transaction under the file's write lock. One that cannot take the lock
 in time raises `StoreBusy`, and one the file or its disk refuses raises `StoreUnwritable`.
 """
@@ -56,6 +57,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, astuple, dataclass, fields, replace
 from datetime import UTC, datetime
+from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import Any, Self
 
@@ -68,7 +70,7 @@ from .search import DurableIndex, Hit, Index
 from .window import utc_text
 
 __all__ = [
-    "DEFAULT_PATH", "LOGS", "OPS", "RELEASE", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError",
+    "CONTRACT", "DEFAULT_PATH", "LOGS", "OPS", "RELEASE", "SCHEMA_VERSION", "SETTINGS_KEYS", "LogRow", "PropertyError",
     "SQLiteIndex", "SQLiteStore", "SchemaError", "Store", "StoreError", "StoreSettingsError", "Where", "behind_line",
     "check_id", "check_value", "check_where", "compares", "made_unique", "open_store", "order_key", "own_key",
     "release", "scrubbed", "store_exists", "update_state", "utc",
@@ -83,6 +85,8 @@ OPS = ("=", "<", "<=", ">", ">=", "in")
 LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
+
+CONTRACT = 1  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
 
 
 class StoreError(CerebroError, ValueError):
@@ -295,6 +299,10 @@ class Store:
 
     scrub: Callable[[str], str] | None = None
     masks: Callable[[], Callable[[str], str]] | None = None
+    # What a class a package gives by name supports, checked as it loads: the `CONTRACT` it keeps, and the releases of
+    # Cerebro it runs on, from the first to the first it does not.
+    contract: int | None = None
+    releases: tuple[str, str] | None = None
 
     def scrubbing(self) -> Callable[[str], str] | None:
         """The mask one write uses: of every value the secrets store holds when `masks` is set, else `scrub`."""
@@ -567,6 +575,11 @@ class Store:
         memory, built again at each start: give a durable `DurableIndex` to keep it."""
         return SQLiteIndex()
 
+    def facts_settings(self) -> dict[str, Any]:
+        """Where the facts layer keeps its own data, beside this store's: Factoid's `store` and `search` settings. The
+        default names neither, so Factoid keeps its files under the workspace's `.cerebro/factoid/`."""
+        return {}
+
 def update_state(store: Store, key: str, change: Callable[[Any], Any]) -> Any:
     """Change the value kept under `key` as one write: `change` is handed the value as it stands, read inside the
     store's exclusive block, and gives the new one, so a writer in another thread or process that lands between a read
@@ -638,7 +651,20 @@ def _fits(call: Any, name: str, *args: Any, **options: Any) -> None:
                                  "or check its spelling") from None
 
 
+STORES = "cerebro.stores"  # the entry points a package names its store classes under
+PACKAGE = "cerebro-store-{}"  # the package that gives a store by its name, as Cerebro's own store packages are named
+
+
 def _store_class(name: str) -> type[Store]:
+    """The class `store.class` names: as `module:Class`, or by the name a package installed beside Cerebro gives it,
+    which must support this Cerebro."""
+    point = None
+    if ":" not in name and "." not in name:
+        point = next(iter(entry_points(group=STORES, name=name)), None)
+        if point is None:
+            raise StoreSettingsError(f"settings.yaml store.class {name} is not installed: install "
+                                     f"{PACKAGE.format(name)} beside Cerebro")
+        name = point.value
     module, _, attr = name.partition(":") if ":" in name else name.rpartition(".")
     try:
         found = getattr(importlib.import_module(module), attr, None) if module and attr else None
@@ -648,7 +674,24 @@ def _store_class(name: str) -> type[Store]:
     if not (isinstance(found, type) and issubclass(found, Store)):
         raise StoreSettingsError(f"settings.yaml store.class {name} is not a Store class: name a subclass of "
                                  "cerebro.store.Store as module:Class")
+    if point is not None:
+        _supported(found, point)
     return found
+
+
+def _supported(found: type[Store], point: EntryPoint) -> None:
+    """Refuse a class a package gives by name unless it keeps this `CONTRACT` and runs on this release, as it states.
+    A Cerebro of no release, run from a tree, checks the contract alone."""
+    from . import __version__
+
+    low, below = found.releases or ("", "")
+    first, last, ours = release(low), release(below), release(__version__)
+    if found.contract != CONTRACT or first is None or last is None or (ours is not None and not first <= ours < last):
+        package = point.dist  # each point `entry_points` gives names the package it came in
+        raise StoreSettingsError(f"settings.yaml store.class {point.name} is {package.name} {package.version}, made "
+                                 f"for store contract {found.contract} and Cerebro {low or '?'} up to {below or '?'}, "
+                                 f"and this is Cerebro {__version__} with store contract {CONTRACT}: install a "
+                                 f"{package.name} made for it")
 
 
 def open_store(root: Path, settings: dict[str, Any] | None = None) -> Store:

@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from suites.index import *
 
 from cerebro.article import Compilation, Identity
 from cerebro.fakes import MemoryIndex, MemoryStore
@@ -26,6 +25,7 @@ from cerebro.search import (
     sync,
 )
 from cerebro.store import SQLiteIndex, SQLiteStore, Store
+from cerebro.suites.index import *
 
 
 @pytest.fixture(params=["memory", "sqlite", "sqlite-alone"])
