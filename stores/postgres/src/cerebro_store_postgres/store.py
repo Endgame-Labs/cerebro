@@ -294,7 +294,7 @@ class PostgresStore(Store):
                 if self._depth:  # said once the write is rolled back, where the session can be asked
                     raise
                 raise self._missing(error) from None
-            except psycopg.OperationalError as error:
+            except psycopg.Error as error:  # through a pooler, a drop can arrive as another error on a broken connection
                 if not self.conn.broken:
                     raise
                 raise StoreLost(f"lost the connection to the {self.title} database ({error_line(error, self.dsn)})",

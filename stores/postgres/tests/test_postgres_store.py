@@ -284,6 +284,21 @@ def test_each_way_into_the_store_says_a_dropped_connection_in_its_line_and_the_n
     call()
 
 
+def test_a_drop_a_pooler_passes_on_as_another_driver_error_is_said_as_a_drop_and_the_next_call_connects_again(
+        store: PostgresStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Cut:  # as PgBouncer in session mode leaves the connection once the server behind it restarts
+        broken = False
+
+        def execute(self, *args: object) -> None:
+            self.broken = True
+            raise psycopg.InternalError("received 2 results from command 'BEGIN'")
+
+    monkeypatch.setattr(store, "conn", Cut())
+    with pytest.raises(StoreError, match=r"^lost the connection to the PostgreSQL database \(received 2 results"):
+        store.state("n")
+    assert store.state("n") is None
+
+
 def test_a_write_a_dropped_connection_cut_off_is_never_carried_on_over_a_new_connection(
         store: PostgresStore, dsn: str) -> None:
     with pytest.raises(StoreError, match="^lost the connection to the PostgreSQL database"), store.exclusive():
