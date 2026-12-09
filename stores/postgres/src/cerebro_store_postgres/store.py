@@ -78,6 +78,13 @@ def refused(error: psycopg.Error, dsn: str) -> StoreError:
                       f"the PostgreSQL database does not open ({error_line(Exception(said), dsn)})")
 
 
+def owner_runs(said: str, command: str) -> SchemaError:
+    """A refusal that says to run the SQL `command` as the database's owner or a superuser, shown as a command."""
+    refused = SchemaError(f"{said}: connect as the database's owner or a superuser and run {command}")
+    refused.commands = (command,)
+    return refused
+
+
 def connected(dsn: str) -> psycopg.Connection[Any]:
     try:
         return psycopg.connect(dsn, autocommit=True, application_name=APPLICATION, prepare_threshold=None)
@@ -171,13 +178,11 @@ class PostgresStore(Store):
                 schema = db.execute("select extnamespace::regnamespace::text from pg_extension where extname = "
                                     "'vector'").fetchone()[0]
         except psycopg.Error as error:
-            raise SchemaError(f"the {self.title} database has no vector extension, which search needs "
-                              f"({error_line(error, self.dsn)}): connect as the database's owner and run create "
-                              "extension vector schema public") from None
+            raise owner_runs(f"the {self.title} database has no vector extension, which search needs "
+                             f"({error_line(error, self.dsn)})", "create extension vector schema public") from None
         if schema != "public":
-            raise SchemaError(f"the {self.title} database keeps its vector extension in the schema {schema}, where "
-                              "search can't find it: connect as the database's owner and run alter extension vector "
-                              "set schema public")
+            raise owner_runs(f"the vector extension is in the schema {schema}, where search can't find it",
+                             "alter extension vector set schema public")
 
     # -- transactions: a write under the advisory lock, and a read of one snapshot
     @contextmanager
@@ -254,9 +259,9 @@ class PostgresStore(Store):
                     self.conn.execute("set search_path to cerebro")
                 yield self.conn
             except errors.UndefinedTable:  # the session's search_path lost, as a pooler in transaction mode loses it
-                raise SchemaError(f"the {self.title} store can't find its tables, as happens through a connection "
-                                  "pooler in transaction mode: use the database's direct address in the connection "
-                                  f"string, see {self.docs_url}#connection-poolers") from None
+                raise SchemaError(f"the {self.title} store can't find its tables, likely because the connection string "
+                                  "goes through a pooler in transaction mode: use the database's direct address, see "
+                                  f"{self.docs_url}#connection-poolers") from None
             except psycopg.OperationalError as error:
                 if not self.conn.broken:
                     raise

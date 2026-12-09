@@ -83,6 +83,21 @@ def open_workspace(root: Path | None) -> Cerebro:
     return Cerebro(root)
 
 
+class _Commands(click.ClickException):
+    """A refusal whose line names commands to run, each in the accent when standard error is a terminal that takes
+    styles, unless --plain, NO_COLOR or TERM=dumb asks for plain text."""
+
+    def __init__(self, message: str, commands: Sequence[str]):
+        super().__init__(message)
+        self.commands, self.styles = commands, _styles(err=True)
+
+    def show(self, file: Any = None) -> None:
+        from .output import accent_commands
+
+        line = accent_commands(lambda command: self.styles.paint("key", command), self.format_message(), self.commands)
+        click.echo(f"Error: {line}", err=True)
+
+
 class _Whole(click.ClickException):
     """A refusal that names a folder, printed whole, any part from a workspace's files capped where it is put in."""
 
@@ -195,6 +210,8 @@ def _refusal(error: Exception, root: Path | None) -> click.ClickException:
         error.message = shown(mask(error.message), None if isinstance(error, _Whole) else LINE_CAP)
         return error
     said = " ".join(mask(str(error)).split())
+    if isinstance(error, CerebroError) and error.commands:
+        return _Commands(shown(_or_init(said, root)), error.commands)
     return click.ClickException(shown(_or_init(said, root)) or "refused, with no reason given")
 
 
@@ -300,14 +317,15 @@ def _said_before_a_wait(line: str) -> None:
 ACCENT = "cerebro.accent"  # in the context's meta: this command's lines accent each command they name
 
 
-def _styles() -> Any:
-    """The styles of a command whose lines accent what they name, at a terminal, unless --plain, NO_COLOR or
-    TERM=dumb asks for plain text, else plain ones. The background is read from the environment, never asked of the
-    terminal."""
+def _styles(err: bool = False) -> Any:
+    """The styles of a command whose lines accent what they name, or with `err` of a refusal, at a terminal, unless
+    --plain, NO_COLOR or TERM=dumb asks for plain text, else plain ones. The background is read from the environment,
+    never asked of the terminal."""
     from .output import Styles, color_profile, dark_from
 
     ctx = click.get_current_context(silent=True)
-    if not _terminal_out() or ctx is None or not ctx.meta.get(ACCENT) or ctx.meta.get(PLAIN) or \
+    if not (sys.stderr.isatty() if err else _terminal_out()) or ctx is None or not (err or ctx.meta.get(ACCENT)) or \
+            ctx.meta.get(PLAIN) or \
             os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
         return Styles(None)
     return Styles(color_profile(os.environ.get), dark_from(None, os.environ.get))
@@ -973,7 +991,7 @@ def _piped_login(root: Path, title: str, name: str) -> bool:
     except CerebroError as error:
         fix = "" if isinstance(error, SchemaError) else (f": run cerebro secrets set {name} --workspace "
                                                          f"{shell_path(root)} with the right string")
-        raise click.ClickException(_login_refused(error, value) + fix) from None
+        raise _Commands(_login_refused(error, value) + fix, error.commands) from None
     _echo("store     " + STORE_KEPT.format(title))
     return True
 

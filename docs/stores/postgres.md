@@ -160,7 +160,7 @@ A pooler in session mode keeps one connection to the database for Cerebro while 
 A pooler in transaction mode can swap the connection between one step and the next. Cerebro loses what it set on the connection, and stops with this line:
 
 ```text
-Error: the PostgreSQL store can't find its tables, as happens through a connection pooler in transaction mode: use the database's direct address in the connection string, see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers
+Error: the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in transaction mode: use the database's direct address, see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers
 ```
 
 Neon's pooled address, whose host has `-pooler` in it, and Supabase's transaction pooler on port 6543 are both in transaction mode. Save the direct address, or a pooler in session mode, with `cerebro secrets set postgres`. Support for poolers in transaction mode is planned.
@@ -244,13 +244,21 @@ Save the right string with one command, and the next command uses it:
 $ cerebro secrets set postgres --workspace ~/wikis/team-wiki
 ```
 
+### The store can't find its tables
+
+```text
+Error: the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in transaction mode: use the database's direct address, see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers
+```
+
+Save the database's direct address, or a pooler in session mode, as [Connection poolers](#connection-poolers) says.
+
 ### The `vector` extension is missing
 
 ```text
-Error: the PostgreSQL database has no vector extension, which search needs (permission denied to create extension "vector" HINT: Must be superuser to create this extension.): connect as the database's owner and run create extension vector schema public
+Error: the PostgreSQL database has no vector extension, which search needs (permission denied to create extension "vector" HINT: Must be superuser to create this extension.): connect as the database's owner or a superuser and run create extension vector schema public
 ```
 
-Cerebro adds the extension itself when its role may. Otherwise run this in the workspace's database as its owner, as on Neon and Supabase. On a server you run yourself, run it as a superuser:
+Cerebro adds the extension itself when its role may. Otherwise run this in the workspace's database as its owner, as on Neon and Supabase, or as a superuser on a server you run yourself:
 
 ```text
 $ psql team_wiki -c "create extension vector schema public"
@@ -259,10 +267,10 @@ $ psql team_wiki -c "create extension vector schema public"
 ### The `vector` extension is in another schema
 
 ```text
-Error: the PostgreSQL database keeps its vector extension in the schema extensions, where search can't find it: connect as the database's owner and run alter extension vector set schema public
+Error: the vector extension is in the schema extensions, where search can't find it: connect as the database's owner or a superuser and run alter extension vector set schema public
 ```
 
-Search looks for the extension in the schema `public`. Move it there as the line says. On a server you run yourself, run it as a superuser:
+Search looks for the extension in the schema `public`. Move it there as its owner or a superuser:
 
 ```text
 $ psql team_wiki -c "alter extension vector set schema public"

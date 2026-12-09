@@ -454,10 +454,12 @@ def commands_at(line: str) -> list[tuple[int, int]]:
     return spans
 
 
-def accent_commands(paint: Callable[[str], str], line: str) -> str:
-    """`line` with each command of this program it names painted, as `p.key` paints a command to run."""
+def accent_commands(paint: Callable[[str], str], line: str, also: Sequence[str] = ()) -> str:
+    """`line` with each command of this program it names painted, as `p.key` paints a command to run, and each of
+    `also`, another program's command it names."""
     out, at = [], 0
-    for start, end in commands_at(line):
+    others = [(m.start(), m.end()) for command in also for m in re.finditer(re.escape(command), line)]
+    for start, end in sorted([*commands_at(line), *others]):
         out += [line[at:start], paint(line[start:end])]
         at = end
     return "".join([*out, line[at:]])

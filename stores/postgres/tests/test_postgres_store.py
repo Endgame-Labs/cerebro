@@ -122,8 +122,9 @@ def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the
             as refused:
         store.facts_settings()
     assert "hunter2" not in str(refused.value) and "[secret]" in str(refused.value)
-    assert str(refused.value).endswith(": connect as the database's owner and run create extension vector schema "
-                                       "public")
+    assert str(refused.value).endswith(": connect as the database's owner or a superuser and run create extension "
+                                       "vector schema public")
+    assert refused.value.commands == ("create extension vector schema public",)
 
 
 def test_a_database_that_keeps_the_vector_extension_in_another_schema_is_refused_with_the_fix(dsn: str) -> None:
@@ -131,8 +132,8 @@ def test_a_database_that_keeps_the_vector_extension_in_another_schema_is_refused
         db.execute("create schema extensions; create extension vector schema extensions")
     with pytest.raises(SchemaError) as refused:
         PostgresStore(dsn, "wiki-1")
-    assert str(refused.value) == ("the PostgreSQL database keeps its vector extension in the schema extensions, where "
-                                  "search can't find it: connect as the database's owner and run alter extension "
+    assert str(refused.value) == ("the vector extension is in the schema extensions, where search can't find it: "
+                                  "connect as the database's owner or a superuser and run alter extension "
                                   "vector set schema public")
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute("alter extension vector set schema public")
@@ -163,8 +164,8 @@ def test_a_store_that_cannot_find_its_tables_says_to_use_the_databases_direct_ad
     with pytest.raises(SchemaError) as refused:
         store.state("n")
     assert str(refused.value) == (
-        "the PostgreSQL store can't find its tables, as happens through a connection pooler in transaction mode: use "
-        "the database's direct address in the connection string, see "
+        "the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in "
+        "transaction mode: use the database's direct address, see "
         "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers")
 
 
