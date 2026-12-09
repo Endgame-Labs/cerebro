@@ -110,7 +110,7 @@ def test_the_upgrade_command_says_what_it_offers_linked_at_a_terminal_reverts_an
         store.set_state(RELEASE, "0.1.10")
     ours, guide = cerebro.__version__, f".cerebro/upgrade/{cerebro.__version__}/AGENTS.md"
     said = [f"upgraded  to {ours}. cerebro upgrade --revert restores the previous store and facts",
-            (f"notice    {ours} has 1 new agent definition: point your coding agent at {guide} for instructions on how "
+            (f"notice    {ours} has 1 new or updated file: point your coding agent at {guide} for instructions on how "
             "to bring it in")]
 
     def run(*flags: str) -> str:
@@ -367,8 +367,8 @@ def test_an_upgrade_that_changed_nothing_has_its_store_drop_the_backup_it_made(t
 
     stopped_at(SQLiteStore, "backup", 1)  # as a store that keeps its copy outside the backup's folder
     stopped_at(upgrade, "_copy", 2)  # once the store is backed up, before the manifest is written
-    with pytest.raises(UpgradeError, match="no upgrade to revert"):
-        upgrade.revert(root)
+    assert upgrade.revert(root) == [(f"removed   .cerebro/backups/{dropped[-1]}/, the part-made backup of an upgrade "
+                                     "that stopped before it changed anything, so it had nothing to revert")]
     assert [label.rpartition("-2026")[2] for label in dropped] == ["0101-000000", "0102-000000"]
     stopped_at(upgrade, "_take", 3)  # once the manifest is written, before the upgrade took the workspace
     upgrade.revert(root)
@@ -674,7 +674,7 @@ def test_a_cloned_workspace_is_ready_once_its_upgrade_offers_each_newer_definiti
         assert UPGRADE_DUE in workspace.status()["notices"]
     assert [line for line in upgrade.upgrade(root, dry_run=True) if line.startswith("offer")] == [
         f"offer     {path}: a new definition in {ours}" for path in changed]
-    notice = (f"notice    {ours} has 3 new agent definitions: point your coding agent at .cerebro/upgrade/{ours}/"
+    notice = (f"notice    {ours} has 3 new or updated files: point your coding agent at .cerebro/upgrade/{ours}/"
               "AGENTS.md for instructions on how to bring them in")
     assert upgrade.upgrade(root)[-1] == notice
     assert files() == before and quiet()
@@ -689,7 +689,7 @@ def test_a_cloned_workspace_is_ready_once_its_upgrade_offers_each_newer_definiti
         (root / path).write_text(template[path].read_text())
     shutil.rmtree(into)  # as the coding agent does once it brought in what it would, and skipped the rest
     assert quiet()
-    assert upgrade.upgrade(root) == [current, notice.replace("3 new agent definitions", "1 new agent definition").replace(
+    assert upgrade.upgrade(root) == [current, notice.replace("3 new or updated files", "1 new or updated file").replace(
         "bring them in", "bring it in")]
     assert upgrade.revert(root) == [f"revert    upgrade to {ours} reverted: previous store and facts have been restored"]
 

@@ -61,8 +61,8 @@ For each file:
 
 1. Fold the release's change into the person's file, and keep their own edits. Add a new definition as it is, unless
    the person has a file of their own in its place.
-2. Check every source the copy names, in a `source:` list or a line that asks a source for something, against the
-   files in `sources/`. Use the person's own source names, and leave out what reads a source they do not have.
+2. Where the release's copy names a source, as in `source: [local, slack]`, check that the person has it: their
+   sources are the files in `sources/`. Use their name for it, and leave out what reads a source they lack.
 3. Skip a change that does not fit this workspace, and tell the person which and why.
 
 Then run `cerebro agents list` and fix what it says. Last, remove this folder, `.cerebro/upgrade/{release}/`.
@@ -153,8 +153,6 @@ def _ours() -> str:
     return __version__
 
 
-
-
 def _template_texts() -> dict[str, dict[str, str]]:
     """The files of each template as this release lays them down, by the path each takes in a workspace: `base`, which
     every workspace gets, then each template's own."""
@@ -237,7 +235,7 @@ def _announced(plan: Plan) -> list[str]:
     """The line that says how many definitions an upgrade laid out, and where a coding agent reads how to bring them
     in, or none."""
     n = len(plan.offered)
-    return [(f"notice    {_ours()} has {n} new agent definition{'s' * (n != 1)}: point your coding agent at "
+    return [(f"notice    {_ours()} has {n} new or updated file{'s' * (n != 1)}: point your coding agent at "
             f"{UPGRADE.as_posix()}/{_ours()}/AGENTS.md for instructions on how to bring {'them' if n != 1 else 'it'} "
             "in")] if n else []
 
@@ -396,12 +394,17 @@ def _backup(root: Path, folder: Path, store: Store, plan: Plan) -> None:
     _kept(folder, manifest)
 
 
-def _drop_stopped(root: Path, store: Store) -> None:
-    """Drop each backup a kill stopped before its manifest was kept, when the upgrade had changed nothing yet."""
-    for stopped in (root / BACKUPS).glob("*/"):
+def _drop_stopped(root: Path, store: Store) -> list[str]:
+    """Drop each backup a kill stopped before its manifest was kept, when the upgrade had changed nothing yet, and
+    give a line for each."""
+    said: list[str] = []
+    for stopped in sorted((root / BACKUPS).glob("*/")):
         if not (stopped / "manifest.json").is_file():
             store.drop_backup(stopped.name)
             shutil.rmtree(stopped)
+            said.append(f"removed   {stopped.relative_to(root)}/, the part-made backup of an upgrade that stopped "
+                        "before it changed anything, so it had nothing to revert")
+    return said
 
 
 def _copy(source: Path, target: Path) -> None:
@@ -409,8 +412,6 @@ def _copy(source: Path, target: Path) -> None:
     make_folder(target.parent)
     make_file(target)
     shutil.copyfile(source, target)
-
-
 
 
 def revert(root: Path) -> list[str]:
@@ -427,8 +428,10 @@ def revert(root: Path) -> list[str]:
 
 def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
     with open_store(root, settings) as store:
-        _drop_stopped(root, store)
+        removed = _drop_stopped(root, store)
     folder = _latest(root)
+    if folder is None and removed:  # cleaning up was all there was to do
+        return removed
     if folder is None:
         raise UpgradeError(f"there is no upgrade to revert: {BACKUPS}/ holds no backup")
     manifest = _manifest(folder)
