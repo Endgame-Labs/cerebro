@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -112,7 +113,7 @@ def test_sync_follows_the_store_adding_each_written_article_and_dropping_a_part_
     store.write_compilation(Compilation("projects/apollo", "Risks", "The budget.", by="projects/article"))
     mark = sync(index, store)
     assert mark == store.cursor() and found(index, "budget") == ["projects/apollo#1"]
-    assert sync(index, store) == mark and asked == [0, mark]  # nothing new: it reads on from where it was
+    assert sync(index, store) == mark and asked == [0]  # nothing new: it reads nothing
     store.delete_compilation("projects/apollo", "Risks")
     store.create(Identity("projects/vega", "projects", "Vega"))
     sync(index, store)
@@ -121,6 +122,58 @@ def test_sync_follows_the_store_adding_each_written_article_and_dropping_a_part_
     sync(index, store)
     assert found(index, "vega") == ["projects/vega#0"] and index.search(ARTICLES, "budget", 5)[0].attributes == {
         "article": "projects/vega", "collection": "projects", "title": "Vega", "heading": "Overview"}
+
+
+def test_a_write_from_another_thread_is_not_held_while_sync_reads_the_articles(
+        pair: tuple[Index, Store], monkeypatch: pytest.MonkeyPatch) -> None:
+    index, store = pair
+    store.create(Identity("projects/apollo", "projects", "Apollo"))
+    read, held = store.article, []
+
+    def reading(id: str) -> object:
+        writer = threading.Thread(target=store.set_state, args=("elsewhere", 1))
+        writer.start()
+        writer.join(2)
+        held.append(writer.is_alive())
+        return read(id)
+
+    monkeypatch.setattr(store, "article", reading)
+    sync(index, store)
+    assert held == [False] and found(index, "apollo") == ["projects/apollo#0"]
+
+
+def test_a_sync_that_finds_another_sync_marked_while_it_read_reads_on_and_indexes_every_earlier_write(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    with SQLiteStore() as store:
+        index = SQLiteIndex(store)
+        store.create(Identity("things/xray", "things", "Xray"))
+        sync(index, store)
+        store.write_compilation(Compilation("things/xray", "Overview", "Its second words.", by="things/article"))
+        theirs = store.cursor()  # where another process's sync, which read before the next write, marks
+        store.create(Identity("things/yankee", "things", "Yankee"))
+        read = store.article
+
+        def reading(id: str) -> object:
+            if index.synced(ARTICLES) < theirs:
+                index.mark(ARTICLES, theirs)
+            return read(id)
+
+        monkeypatch.setattr(store, "article", reading)
+        assert sync(index, store) == store.cursor() and found(index, "yankee") == ["things/yankee#0"]
+
+
+def test_sync_reads_a_store_whose_cursor_moved_back_as_after_a_revert(monkeypatch: pytest.MonkeyPatch) -> None:
+    with SQLiteStore() as store:
+        index = SQLiteIndex()  # an index of its own, which the store's restore leaves as it was
+        store.create(Identity("projects/apollo", "projects", "Apollo"))
+        copy = store.backup("before")
+        store.create(Identity("projects/vega", "projects", "Vega"))
+        mark = sync(index, store)
+        store.restore(copy)
+        asked, read = [], store.changed_since
+        monkeypatch.setattr(store, "changed_since", lambda cursor: asked.append(cursor) or read(cursor))
+        sync(index, store)
+        assert store.cursor() < mark and asked == [mark]
 
 
 def test_sync_of_a_store_file_reopened_reads_on_from_its_cursor_and_drops_a_part_lost_meanwhile(
@@ -256,7 +309,6 @@ sync(SQLiteIndex(store), store)
 def test_a_sync_and_a_write_from_another_process_never_leave_older_text_indexed(tmp_path: Path) -> None:
     import subprocess
     import sys
-    import time
 
     from cerebro.article import Compilation, Identity
     from cerebro.search import ARTICLES, sync
@@ -268,15 +320,15 @@ def test_a_sync_and_a_write_from_another_process_never_leave_older_text_indexed(
     store.write_compilation(Compilation("things/alder", "Overview", "old pineapple", by="w", at="2026-11-18T00:00:00Z"))
     index, read, other = SQLiteIndex(store), store.article, []
 
-    def slow(id: str) -> object:  # another process writes newer text while this sync holds the older
+    def slow(id: str) -> object:  # another process writes newer text and syncs it while this sync holds the older
         got = read(id)
-        other.append(subprocess.Popen([sys.executable, "-c", OTHER, str(path)]))
-        time.sleep(0.15)  # long enough for it to load the store's modules and reach its write
+        other.append(subprocess.run([sys.executable, "-c", OTHER, str(path)], check=False, timeout=60).returncode)
         return got
 
     store.article = slow  # type: ignore[method-assign]
     sync(index, store)
     store.article = read  # type: ignore[method-assign]
-    assert other[0].wait(timeout=30) == 0
+    assert other == [0]
     assert [hit.id for hit in index.search(ARTICLES, "mango", 5)] == ["things/alder#0"]
+    assert index.search(ARTICLES, "pineapple", 5) == []
     store.close()

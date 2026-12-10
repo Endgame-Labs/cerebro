@@ -813,7 +813,9 @@ class StoreLookup(Lookup):
             hits = self.extraction.search(words, TOP)
         except BudgetSpent as error:
             return {}, [], [f"the facts were not searched, so these are articles alone: {error}"]
-        current = {f.id: f for f in self.extraction.facts(ids=[hit.id for hit in hits]) if f.status in LIVE}
+        carried = [hit.attributes["fact"] for hit in hits if "fact" in hit.attributes]  # as the search read them
+        unread = self.extraction.facts(ids=[hit.id for hit in hits if "fact" not in hit.attributes])
+        current = {f.id: f for f in [*carried, *unread] if f.status in LIVE}
         kept = [Hit(hit.id, hit.score, hit.attributes | {"source": current[hit.id].source,
                                                         "record": current[hit.id].record,
                                                         "text": current[hit.id].text})
@@ -1127,8 +1129,8 @@ class StoreLookup(Lookup):
                     result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
                 if compiled := compiled_at(article):
                     result.compiled_at[article.identity.id] = self._in_zone(compiled)
-                    since = reads(self.store, self.extraction, article.identity.id,  # type: ignore[arg-type]
-                                  since=_after_last_run(article)) if mine else []
+                    after = _after_last_run(article)
+                    since = [f for f in mine if said_last(f) >= after]  # as `since` keeps them
                     result.facts_since_compiled[article.identity.id] = len(since)
                     if since:
                         result.since_written[article.identity.id] = since

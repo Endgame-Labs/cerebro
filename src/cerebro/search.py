@@ -146,32 +146,46 @@ _syncing = threading.Lock()
 
 def sync(index: Index, store: Store) -> int:
     """Bring `index` up to `store`: re-index each article written since the cursor last reached, and drop the rows
-    of a heading it no longer has. Gives the cursor it reached. It reads and writes inside one exclusive block of the
-    store, so a sync in another process cannot write newer text that this one then writes older text over."""
-    with _syncing, store.exclusive():
-        kept = _Kept(index.synced(ARTICLES)) if isinstance(index, DurableIndex) \
-            else _kept.setdefault(index, {}).setdefault(ARTICLES, _Kept())
-        changed, later = store.changed_since(kept.cursor)
-        for kind, id in changed:
-            if kind != "article":
-                continue
-            article = store.article(id)
-            rows = chunks(article) if article is not None else []
-            now = [row["id"] for row in rows]
-            if isinstance(index, DurableIndex):  # its filter ignores case, and an id does not
-                before = [row for row in index.ids(ARTICLES, {"article": id}) if row.rpartition("#")[0] == id]
-            else:
-                before = kept.rows.get(id, [])
-            if stale := [row for row in before if row not in now]:
-                index.delete(ARTICLES, stale)
-            if rows:
-                index.upsert(ARTICLES, rows)
-            kept.rows[id] = now
-        if later != kept.cursor:
-            if isinstance(index, DurableIndex):
-                index.mark(ARTICLES, later)
-            kept.cursor = later
-        return later
+    of a heading it no longer has. Gives the cursor it reached. It reads outside the store's exclusive block, so a
+    write never waits on a long rebuild, and writes inside it only while the index's cursor is where it read from: a
+    sync in another process that got there first wrote text at least as new, and this one reads on from where that one
+    reached. A store whose cursor is where the last sync reached is not read: one that moved back, as after a revert,
+    is."""
+    kept = _kept.setdefault(index, {}).setdefault(ARTICLES, _Kept())
+
+    def synced() -> int:
+        return index.synced(ARTICLES) if isinstance(index, DurableIndex) else kept.cursor
+
+    if store.cursor() == (start := synced()):
+        return start
+    with _syncing:
+        while (start := synced()) != store.cursor():
+            changed, later = store.changed_since(start)
+            stale, rows, now = [], [], {}
+            for id in (id for kind, id in changed if kind == "article"):
+                article = store.article(id)
+                mine = chunks(article) if article is not None else []
+                now[id] = [row["id"] for row in mine]
+                if isinstance(index, DurableIndex):  # its filter ignores case, and an id does not
+                    before = [row for row in index.ids(ARTICLES, {"article": id}) if row.rpartition("#")[0] == id]
+                else:
+                    before = kept.rows.get(id, [])
+                stale += [row for row in before if row not in now[id]]
+                rows += mine
+            with store.exclusive():
+                if synced() != start:  # another sync marked while this one read: read on from where it reached
+                    continue
+                if stale:
+                    index.delete(ARTICLES, stale)
+                if rows:
+                    index.upsert(ARTICLES, rows)
+                kept.rows.update(now)
+                if later != start:
+                    if isinstance(index, DurableIndex):
+                        index.mark(ARTICLES, later)
+                    kept.cursor = later
+            return later
+        return start
 
 
 def ranked(index: Index, namespace: str, text: str, top_k: int, filters: dict[str, Any] | None = None,
