@@ -1106,9 +1106,10 @@ class FactoidExtraction(Extraction):
             except PermissionError as error:
                 cause = error.__cause__  # SQLite's refusal to write is how Factoid's index says an older one wrote it
                 if isinstance(cause, sqlite3.OperationalError) and cause.sqlite_errorcode == sqlite3.SQLITE_READONLY:
-                    raise CerebroError(f"after the upgrade, this workspace's search index must be rebuilt once, and "
-                                       f"{self.data} can't be written here: run any cerebro command where it can be, "
-                                       "such as cerebro status") from None
+                    raise CerebroError(f"this workspace's search index is from an older Cerebro and must be rebuilt "
+                                       f"once, but you don't have permission to write to {self.data}: give your "
+                                       "account write access to it, or run cerebro status once as an account that has "
+                                       "it") from None
                 raise CerebroError(str(error)) from None
             if self._client is not None:
                 app.client = self._client

@@ -693,6 +693,8 @@ SALES_KEPT: dict[str, dict[str, str]] = {
         "VENDORED": "the name of that list of folders",
         "accounts/fireworks/": "a provider's own model path",
     },
+    "facts.py": {"account write access to it, or run cerebro status once as an account that has":
+                 "an operating system's account, not a sales one"},
     "models.py": {"accounts/fireworks/": "a provider's own model path"},
     "private.py": {"other accounts on this": "an operating system's account, not a sales one"},
     "run.py": {"accounts/fireworks/": "a provider's own model path"},

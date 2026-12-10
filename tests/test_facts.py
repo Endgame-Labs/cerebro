@@ -121,8 +121,9 @@ def refused_older_index(root: Path, monkeypatch: pytest.MonkeyPatch) -> CerebroE
 def test_an_older_index_that_cannot_be_written_is_refused_in_one_line_that_says_to_open_it_writable(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     said = str(refused_older_index(tmp_path, monkeypatch))
-    assert said == (f"after the upgrade, this workspace's search index must be rebuilt once, and {tmp_path / STATE} "
-                    "can't be written here: run any cerebro command where it can be, such as cerebro status"), said
+    assert said == ("this workspace's search index is from an older Cerebro and must be rebuilt once, but you don't "
+                    f"have permission to write to {tmp_path / STATE}: give your account write access to it, or run "
+                    "cerebro status once as an account that has it"), said
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise PermissionError("not yours")
 
