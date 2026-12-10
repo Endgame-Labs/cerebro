@@ -81,7 +81,17 @@ from .lookup import (
 from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenCount, YesNo, read_model
 from .models import Decision as Decided
 from .private import SIDE_FILES, held_from_upgrade, tighten
-from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
+from .project import (
+    Project,
+    WorkspaceError,
+    agent_notices,
+    closed_if_it_fails,
+    fiscal_now,
+    load,
+    min_grounding,
+    read_fiscal,
+    read_ours,
+)
 from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
 from .reply import outside
@@ -435,87 +445,88 @@ class Cerebro:
                  secrets: Secrets | None = None, http: httpx.Client | None = None, decider: Decider | None = None,
                  trusted: bool | None = None):
         project = load(root, trusted=trusted)
-        try:  # a load that fails closes the store the trust check opened and lets the upgrade hold go
-            self.clock = clock or system_clock
-            pinned(self.clock())  # a CEREBRO_TODAY that is no date is refused as the workspace opens
-            self.root = project.root
-            self.settings = project.settings
-            self.models = project.models
-            self.zone = project.zone
-            self.index = index
-            self.gateway = Gateway(read_providers(self.settings), self.clock, project.zone, secret=self._header_secret,
-                                   mask=self.mask_every)
-            self._own_extraction = extraction is None
-            own_id = self.settings.get("id")
-            self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
-            self.mask = environment_mask()
-            self._logins: dict[str, Callable[[str], list[str]]] = {}  # each source's login name, and how its kind reads it
-            every = functools.partial(login_secrets, self._logins)
-            self.every = EveryValue(self.secrets, every) if self.secrets is not None else None
-            try:
-                self.ours: Ours = read_ours(self.root)
-            except WorkspaceError as error:  # reads go on: `status`, a pass and a compile name the fault
-                self.ours, self._unread = Ours((), ()), str(error)
-            else:
-                self._unread = ""
-            self._http, self._own_http = http, False
-            self.reader: Any = None  # the lease serve or cerebro mcp holds while it answers, made sure of before each call
-            self.sf_run: Callable[..., Any] | None = None  # how a command-line login runs, so a test can stand in
-            self.script_start: Callable[[Launch], Finished] = start  # how a script line's script runs, likewise
-            self.imap_connect: Callable[[str], Any] | None = None  # how a mail login opens its connection, likewise
-            self.mcp_open: Callable[..., McpClient] = McpClient  # how an MCP session opens, from a `Reach`, likewise
-            self._mcp: dict[str, McpClient] = {}
-            self._mcp_lock = threading.Lock()
-            sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
-            self._logins.update(logins_of(sources.files, store_names(self.root)[1]))
-            if self.every is not None:
-                self.every.refresh()  # read again with each source's own parse
-            self.connectors = self._masked_connectors(sources, connectors)
-            self._own_run = agent_run is None
-            self.agent_run = self._agent_run(agent_run)
-            self.apps = [*project.apps, *(app for app in apps if not any(app is mine for mine in project.apps))]
-            check_apps(self.apps)
-            for kind in (kind for app in self.apps for kind in app.kinds if kind in self.connectors):
-                raise WorkspaceError(f"an app declares kind {kind}, which is already a source of this workspace: rename one")
-            self.refused = list(project.refused) + sources.refused
-            self.notices = list(project.notices) + sources.notices + prompts.outdated(self.root)
-            self.notices += [f"sources/{name}: {c.lists_nothing}, so a pass does not list it"
-                             for name, c in self.connectors.items() if c.lists_nothing]
-            if isinstance(self.secrets, FileSecrets) and secrets is None and self.secrets.path.exists():
-                why = ("CEREBRO_SECRETS_STORE=file asks for it" if os.environ.get(STORE_ENV) == "file"
-                       else "no keychain is usable here")
-                self.notices.append(f"secrets: {why}, so this workspace's keys and logins are kept in plain text in "
-                                    f"{self.secrets.where()}, which only your user can read")
-            if decides := decides_apart(self.models):
-                decision = self.models["decision"]
-                self.notices.append(f"models.decision is {decision.provider} {decision.model}, but extraction decides on "
-                                    f"facts with {decides.provider} {decides.model}")
-            found = decider if decider is not None else self._decider()
-            self.decider = MaskedDecider(found, self.mask_every) if found is not None else None
-            self.exposed, self.agents, refused, self.notices = self._agents_and_functions(project, self.notices)
-            self.refused += refused
-            self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
-            self.store = self._open_store(store, project.store)
-            self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"], store=self.store,
-                                                              key=self._compile_key, kinds=project.kinds,
-                                                              gateway=self.gateway, mask=self.mask_quoted,
-                                                              masks=self.mask_every,
-                                                              speakers=lambda source: getattr(
-                                                                  self.connectors.get(source), "speaker_pattern", ""),
-                                                              decision=self.models["decision"], bridge=self._bridge())
-            self.ledger = Ledger(self.store, project.caps, self.gateway.check, project.zone)
-            self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
-            kinds = [kind for app in self.apps for kind in app.kinds]
-            if self.index is None:  # the store's own search index, made here and not in a read
-                self.index = self.store.search_index()
-            self.lookup = self._lookup(kinds)
-            self.handle = Workspace(self.lookup, self.store, kinds, self.clock, mask=self.mask_every)
-            self._depths()
-        except BaseException:
-            if project.store is not None:
-                project.store.close()
-            self._let_upgrade_go()
-            raise
+        with closed_if_it_fails(project.store):
+            self._made(project, store, index, agent_run, extraction, connectors, apps, clock, secrets, http, decider)
+
+    def _made(self, project: Project, store: Store | None, index: Index | None, agent_run: AgentRun | None,
+              extraction: Extraction | None, connectors: Iterable[Connector], apps: Iterable[App], clock: Clock | None,
+              secrets: Secrets | None, http: httpx.Client | None, decider: Decider | None) -> None:
+        """The workspace made from its loaded `project`, with what `__init__` was handed."""
+        self.clock = clock or system_clock
+        pinned(self.clock())  # a CEREBRO_TODAY that is no date is refused as the workspace opens
+        self.root = project.root
+        self.settings = project.settings
+        self.models = project.models
+        self.zone = project.zone
+        self.index = index
+        self.gateway = Gateway(read_providers(self.settings), self.clock, project.zone, secret=self._header_secret,
+                               mask=self.mask_every)
+        self._own_extraction = extraction is None
+        own_id = self.settings.get("id")
+        self.secrets = secrets if secrets is not None or not own_id else open_secrets(str(own_id), root=self.root)
+        self.mask = environment_mask()
+        self._logins: dict[str, Callable[[str], list[str]]] = {}  # each source's login name, and how its kind reads it
+        every = functools.partial(login_secrets, self._logins)
+        self.every = EveryValue(self.secrets, every) if self.secrets is not None else None
+        try:
+            self.ours: Ours = read_ours(self.root)
+        except WorkspaceError as error:  # reads go on: `status`, a pass and a compile name the fault
+            self.ours, self._unread = Ours((), ()), str(error)
+        else:
+            self._unread = ""
+        self._http, self._own_http = http, False
+        self.reader: Any = None  # the lease serve or cerebro mcp holds while it answers, made sure of before each call
+        self.sf_run: Callable[..., Any] | None = None  # how a command-line login runs, so a test can stand in
+        self.script_start: Callable[[Launch], Finished] = start  # how a script line's script runs, likewise
+        self.imap_connect: Callable[[str], Any] | None = None  # how a mail login opens its connection, likewise
+        self.mcp_open: Callable[..., McpClient] = McpClient  # how an MCP session opens, from a `Reach`, likewise
+        self._mcp: dict[str, McpClient] = {}
+        self._mcp_lock = threading.Lock()
+        sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
+        self._logins.update(logins_of(sources.files, store_names(self.root)[1]))
+        if self.every is not None:
+            self.every.refresh()  # read again with each source's own parse
+        self.connectors = self._masked_connectors(sources, connectors)
+        self._own_run = agent_run is None
+        self.agent_run = self._agent_run(agent_run)
+        self.apps = [*project.apps, *(app for app in apps if not any(app is mine for mine in project.apps))]
+        check_apps(self.apps)
+        for kind in (kind for app in self.apps for kind in app.kinds if kind in self.connectors):
+            raise WorkspaceError(f"an app declares kind {kind}, which is already a source of this workspace: rename one")
+        self.refused = list(project.refused) + sources.refused
+        self.notices = list(project.notices) + sources.notices + prompts.outdated(self.root)
+        self.notices += [f"sources/{name}: {c.lists_nothing}, so a pass does not list it"
+                         for name, c in self.connectors.items() if c.lists_nothing]
+        if isinstance(self.secrets, FileSecrets) and secrets is None and self.secrets.path.exists():
+            why = ("CEREBRO_SECRETS_STORE=file asks for it" if os.environ.get(STORE_ENV) == "file"
+                   else "no keychain is usable here")
+            self.notices.append(f"secrets: {why}, so this workspace's keys and logins are kept in plain text in "
+                                f"{self.secrets.where()}, which only your user can read")
+        if decides := decides_apart(self.models):
+            decision = self.models["decision"]
+            self.notices.append(f"models.decision is {decision.provider} {decision.model}, but extraction decides on "
+                                f"facts with {decides.provider} {decides.model}")
+        found = decider if decider is not None else self._decider()
+        self.decider = MaskedDecider(found, self.mask_every) if found is not None else None
+        self.exposed, self.agents, refused, self.notices = self._agents_and_functions(project, self.notices)
+        self.refused += refused
+        self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
+        self.store = self._open_store(store, project.store)
+        self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"], store=self.store,
+                                                          key=self._compile_key, kinds=project.kinds,
+                                                          gateway=self.gateway, mask=self.mask_quoted,
+                                                          masks=self.mask_every,
+                                                          speakers=lambda source: getattr(
+                                                              self.connectors.get(source), "speaker_pattern", ""),
+                                                          decision=self.models["decision"], bridge=self._bridge())
+        self.ledger = Ledger(self.store, project.caps, self.gateway.check, project.zone)
+        self.asker: Rewriter | None = None  # what `ask_model` asks, the extraction model when None
+        kinds = [kind for app in self.apps for kind in app.kinds]
+        if self.index is None:  # the store's own search index, made here and not in a read
+            self.index = self.store.search_index()
+        self.lookup = self._lookup(kinds)
+        self.handle = Workspace(self.lookup, self.store, kinds, self.clock, mask=self.mask_every)
+        self._depths()
 
     def _depths(self) -> None:
         """Hand each connector how far back and ahead it lists, now that the agents are read, as `reach.depth_of`
@@ -608,14 +619,18 @@ class Cerebro:
                 self._upgrade_held = held_from_upgrade(self.root)
             except BlockingIOError as error:
                 raise WorkspaceError(str(error)) from None
-            self.notices += tighten(self._private_paths(), self.root)
-            store = checked or open_store(self.root, self.settings)
-            from . import __version__
+            try:
+                self.notices += tighten(self._private_paths(), self.root)
+                store = checked or open_store(self.root, self.settings)
+                from . import __version__
 
-            if line := behind_line(store, __version__):
-                store.close()
-                raise SchemaError(line)
-            adopt(self.root, store)
+                if line := behind_line(store, __version__):
+                    store.close()
+                    raise SchemaError(line)
+                adopt(self.root, store)
+            except BaseException:
+                self._let_upgrade_go()
+                raise
         store.scrub, store.masks = self.mask, self._store_masks
         return store
 
