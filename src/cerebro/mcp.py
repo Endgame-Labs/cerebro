@@ -952,8 +952,8 @@ class _Surface:
                 return False
             return asked.rpartition("/")[0] in curated if "/" in asked else bool(asked)
         if name in ("find", "read") and result is not None and hit:
-            articles = [self.workspace.store.article(id) for id in (result.matches if isinstance(result, FindResult)
-                                                                 else [a.identity.id for a in result.articles])]
+            articles = [self.workspace.store.article(id) for id in result.matches] if isinstance(result, FindResult) \
+                else list(result.articles)
             facts = getattr(result, "facts", [])
             return bool(articles) and not facts and all(
                 a is not None and a.identity.status == "archived" and a.identity.collection in curated
@@ -1354,9 +1354,9 @@ class Counts:
             return None
         store = self.workspace.store
         try:
-            if store.cursor() < last[0] or store.state(STORE_MARK) != last[1]:
+            if (now := store.cursor()) < last[0] or store.state(STORE_MARK) != last[1]:
                 return None
-            changed, at = store.changed_since(last[0])
+            changed, at = store.changed_since(last[0]) if now != last[0] else ([], now)
         except NotImplementedError:
             return None
         return set(changed), at
