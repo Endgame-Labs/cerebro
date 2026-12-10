@@ -318,7 +318,7 @@ def trusted(root: Path, keep: bool = False) -> bool | Store:
         store = _existing_store(Path(root).resolve())
         held = store.state(ID_KEY) if store is not None else None  # a read: it never waits behind a write
         held = held if isinstance(held, str) else None
-    except CerebroError as error:
+    except BaseException as error:
         from .store import login_unset
 
         if store is not None:
