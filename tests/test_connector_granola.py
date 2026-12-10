@@ -348,6 +348,10 @@ def test_a_login_that_is_gone_and_a_tool_error_stop_with_a_line_that_says_what_t
     server.replies["search_meetings"] = Reply("Something went sideways, try later.")
     with pytest.raises(ReplyError):
         connector.list()
+    server.replies["search_meetings"] = Reply('<pagination has_more="true" next_cursor="c-1"/>\n<meetings_data count="0">'
+                                              "\n</meetings_data>")
+    with pytest.raises(ToolError, match="granola gave the same page cursor twice for search_meetings"):
+        connector.list()
 
 
 def test_a_cursor_from_elsewhere_is_refused_and_a_changed_source_file_lists_every_record_anew(server: StandIn) -> None:

@@ -284,6 +284,7 @@ class GranolaConnector(Connector):
                 arguments["folder_id"] = folder
             if mine:
                 arguments |= MINE
+            seen: set[str] = set()
             while arguments:
                 reply = self._ask("search_meetings", arguments)
                 if reply.is_error:
@@ -293,6 +294,10 @@ class GranolaConnector(Connector):
                     if meeting.start is None or meeting.start >= floor:
                         found.setdefault(meeting.id, meeting)
                 after = next_page(reply.text)
+                if after in seen:
+                    raise ToolError(f"{self.name}: granola gave the same page cursor twice for search_meetings, which "
+                                    "would page forever: list again later, and report it if it repeats")
+                seen.add(after)
                 arguments = {"cursor": after} if after else {}  # a cursor keeps the range and filters it was given
         return found
 
