@@ -2810,7 +2810,7 @@ def _paused(workspace: Cerebro, layer: str, result: PassResult, error: BaseExcep
 def _crossed(workspace: Cerebro, layer: str, result: PassResult) -> None:
     """Keep the crossing of the cap that holds `layer`, as the first refusal met it, so a pass that ends after
     midnight still names it."""
-    if (crossing := next((c for c in workspace.ledger.reached(workspace.clock()) if c["layer"] == layer),
+    if (crossing := next((c for c in workspace.ledger.today(workspace.clock()).reached() if c["layer"] == layer),
                          None)) is not None:
         result.crossed[layer] = crossing
 
@@ -2905,9 +2905,9 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
     kept.pop("gone", None)
     workspace.ledger.zone = zone
     now = workspace.clock()
-    was = {reached["cap"] for reached in workspace.ledger.reached(now)}
+    was = {reached["cap"] for reached in workspace.ledger.today(now).reached()}
     workspace.ledger.caps = caps
-    still = {reached["cap"] for reached in workspace.ledger.reached(now)}
+    still = {reached["cap"] for reached in workspace.ledger.today(now).reached()}
     for layer in LAYERS:
         if f"{layer}_daily_usd" in was - still and say is not None:
             usd = caps.of(layer)

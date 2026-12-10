@@ -413,7 +413,7 @@ def _passes(workspace: Cerebro) -> Callable[[PassResult], None]:
     last: list[Any] = []  # the stop lines said last, the crossings they name, and the caps they were said under
 
     def printed(result: PassResult) -> None:
-        if last and not result.stops and not workspace.ledger.reached(workspace.clock()):
+        if last and not result.stops and not workspace.ledger.today(workspace.clock()).reached():
             if last[2] == workspace.ledger.caps:  # the same caps, so a new day lifted them: a raise says its own line
                 _echo("Daily budgets: a new day began, so model calls resume")
             last.clear()
@@ -1379,9 +1379,10 @@ def status(root: Path | None, as_json: bool) -> None:
 
     with open_workspace(root) as workspace:
         click.get_current_context().call_on_close(latest.refresh())  # for the next status: this one reads what is kept
-        data = workspace.status()
+        spend = workspace.ledger.today(workspace.clock())
+        data = workspace.status(spend)
         data["cursors"] = workspace.cursors()
-        data |= standing.gather(workspace, data)
+        data |= standing.gather(workspace, data, spend)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
         aside = workspace.masked(first_run.set_aside(workspace))
@@ -1394,7 +1395,7 @@ def status(root: Path | None, as_json: bool) -> None:
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
         now = workspace.clock()
-        plan = {layer for layer in LAYERS if workspace.ledger.on_plan(workspace.clock(), layer)}
+        plan = {layer for layer in LAYERS if spend.on_plan(layer)}
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
         _print_json(data)

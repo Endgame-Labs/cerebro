@@ -232,7 +232,7 @@ def test_agents_run_tells_a_runs_own_budget_from_a_daily_cap(
 
     monkeypatch.setattr(space, "open", opener(space, Own(space)))
     ran = space.cli(monkeypatch, "agents", "run", COMPOSER)
-    assert "daily budget" not in ran.output and not space.open().ledger.reached(space.clock())
+    assert "daily budget" not in ran.output and not space.open().ledger.today(space.clock()).reached()
     if text:  # what it handed in before its budget ran out landed
         assert ran.exit_code == 0 and "failed" not in ran.output, ran.output
         return
