@@ -391,6 +391,42 @@ def test_a_connection_the_server_ended_while_it_was_idle_is_replaced_before_a_ca
     assert together(lambda: store.state("n")) == []
 
 
+def test_a_burst_of_calls_holds_four_connections_at_most_and_each_call_waits_its_turn_and_lands(
+        wired: PostgresStore, wires: list[Wire], dsn: str) -> None:
+    import threading
+
+    def write(n: int) -> None:
+        with wired.brief_wait(10):
+            wired.set_state(f"n{n}", n)
+
+    with psycopg.connect(dsn, autocommit=True) as other, other.transaction():
+        other.execute("select pg_advisory_xact_lock(%s)", (WRITE,))  # each call holds its connection while it waits
+        writers = [threading.Thread(target=write, args=(n,)) for n in range(12)]
+        for writer in writers:
+            writer.start()
+        assert served(dsn, more_than=3) == 4
+    for writer in writers:
+        writer.join(10)
+    assert sum(not wire.closed for wire in wires) == 4  # the one a new database's open checks its session on is closed
+    assert wired.states(f"n{n}" for n in range(12)) == {f"n{n}": n for n in range(12)}
+
+
+def test_a_store_whose_connections_are_past_the_first_1024_files_of_its_process_reads_as_any_other(dsn: str) -> None:
+    resource = pytest.importorskip("resource")
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if 0 <= hard < 1200:
+        pytest.skip("the process may not hold 1200 files")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1200) if hard < 0 else min(max(soft, 1200), hard), hard))
+    held = [os.open(os.devnull, os.O_RDONLY) for _ in range(1100)]  # as a busy server holds many sockets
+    try:
+        with PostgresStore(dsn, "wiki-1") as store:
+            assert (store.state("n"), store.state("n")) == (None, None)
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
         store: PostgresStore, dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as other, other.transaction():
@@ -468,14 +504,16 @@ def read(dsn: str, query: str) -> list[tuple[Any, ...]]:
         return db.execute(query).fetchall()
 
 
-def served(dsn: str) -> int:
-    """How many connections of the store the server still serves, once those it is ending have ended."""
+def served(dsn: str, more_than: int = -1) -> int:
+    """How many connections of the store the server serves: once those it is ending have ended, or once there are
+    more than `more_than`, waiting a while for either."""
     import time
 
     with psycopg.connect(dsn, autocommit=True) as db:
         for _ in range(50):
-            if not (count := db.execute("select count(*) from pg_stat_activity where datname = current_database() and "
-                                        "application_name = %s", (APPLICATION,)).fetchone()[0]):
+            count = db.execute("select count(*) from pg_stat_activity where datname = current_database() and "
+                               "application_name = %s", (APPLICATION,)).fetchone()[0]
+            if count == 0 if more_than < 0 else count > more_than:
                 break
             time.sleep(0.1)
     return count

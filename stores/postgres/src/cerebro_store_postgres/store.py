@@ -13,7 +13,7 @@ import json
 import math
 import re
 import secrets
-import select
+import selectors
 import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
@@ -55,6 +55,7 @@ from cerebro.store import (
 from .schema import APPLICATION, LAYOUT, SCHEMAS, TABLES, copied
 
 WAIT = 30.0  # seconds a write waits for another process's before it says the store is busy
+CONNECTIONS = 4  # the most a store holds at once: it bounds what a hosted database or a session pooler sees
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
 
 
@@ -90,7 +91,11 @@ def owner_runs(said: str, command: str) -> SchemaError:
 
 def ended(conn: psycopg.Connection[Any]) -> bool:
     """Whether the server ended an idle connection: it sends one nothing unasked, so anything to read is its last."""
-    return conn.broken or bool(select.select([conn], [], [], 0)[0])
+    if conn.broken:
+        return True
+    with selectors.DefaultSelector() as waiting:  # not select(), which takes no descriptor past 1023
+        waiting.register(conn, selectors.EVENT_READ)
+        return bool(waiting.select(0))
 
 
 def connected(dsn: str) -> psycopg.Connection[Any]:
@@ -112,7 +117,7 @@ class PostgresStore(Store):
     def __init__(self, dsn: str, workspace: str):
         self.dsn, self.workspace, self._closed = dsn, workspace, False
         self._lock, self._waits, self._inside = threading.RLock(), threading.local(), threading.local()
-        self._idle = [connected(dsn)]
+        self._idle, self._slots = [connected(dsn)], threading.BoundedSemaphore(CONNECTIONS)
         try:
             self._stamp()
         except psycopg.Error as error:
@@ -340,11 +345,12 @@ class PostgresStore(Store):
     @contextmanager
     def _connection(self) -> Iterator[psycopg.Connection[Any]]:
         """The connection this thread's call is on: inside another call, that one's, else an idle one, else a new one,
-        and one the server ended while it was idle, as a restart or a hosted database's pause does, is closed and
-        replaced before a call takes it. A drop under way is said in one line and nothing is tried again, so a write it
-        cut off is never applied twice."""
+        once fewer than `CONNECTIONS` are in calls. One the server ended while it was idle, as a restart or a hosted
+        database's pause does, is closed and replaced before a call takes it. A drop under way is said in one line and
+        nothing is tried again, so a write it cut off is never applied twice."""
         conn = getattr(self._inside, "conn", None)
-        taken = conn is None
+        if taken := conn is None:
+            self._slots.acquire()
         try:
             if taken:
                 with self._lock:
@@ -367,13 +373,15 @@ class PostgresStore(Store):
             raise StoreLost(f"lost the connection to the {self.title} database ({error_line(error, self.dsn)})",
                             self.docs_url) from None
         finally:
-            if taken and conn is not None:
+            if taken:
                 self._inside.conn = None
-                with self._lock:
-                    if self._closed or conn.broken:
-                        conn.close()
-                    else:
-                        self._idle.append(conn)
+                if conn is not None:
+                    with self._lock:
+                        if self._closed or conn.broken:
+                            conn.close()
+                        else:
+                            self._idle.append(conn)
+                self._slots.release()
 
     # -- articles
     @staticmethod
