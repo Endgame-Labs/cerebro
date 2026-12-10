@@ -256,10 +256,11 @@ def _when(p: Proposal) -> str:
 
 
 def _latest(rows: Iterable[Proposal]) -> Proposal | None:
-    """The latest decision of `rows`: of two at one time, the one the other names, which it carried out."""
+    """The latest decision of `rows`, in the log's order: of two at one time, the one the other names, which it
+    carried out, else the later in the log, since a time goes to the second."""
     rows = list(rows)
     named = {id for p in rows for id in p.cites}
-    return max(rows, key=lambda p: (_when(p), p.id in named), default=None)
+    return max(reversed(rows), key=lambda p: (_when(p), p.id in named), default=None)
 
 
 def record_at(store: Store, source: str, id: str) -> str:
