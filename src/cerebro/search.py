@@ -147,7 +147,12 @@ _syncing = threading.Lock()
 def sync(index: Index, store: Store) -> int:
     """Bring `index` up to `store`: re-index each article written since the cursor last reached, and drop the rows
     of a heading it no longer has. Gives the cursor it reached. It reads and writes inside one exclusive block of the
-    store, so a sync in another process cannot write newer text that this one then writes older text over."""
+    store, so a sync in another process cannot write newer text that this one then writes older text over. A store
+    whose cursor is where the last sync reached is not read: one that moved back, as after a revert, is."""
+    synced = index.synced(ARTICLES) if isinstance(index, DurableIndex) else \
+        _kept.get(index, {}).get(ARTICLES, _Kept()).cursor
+    if store.cursor() == synced:
+        return synced
     with _syncing, store.exclusive():
         kept = _Kept(index.synced(ARTICLES)) if isinstance(index, DurableIndex) \
             else _kept.setdefault(index, {}).setdefault(ARTICLES, _Kept())

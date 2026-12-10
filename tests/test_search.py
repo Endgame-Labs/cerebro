@@ -112,7 +112,7 @@ def test_sync_follows_the_store_adding_each_written_article_and_dropping_a_part_
     store.write_compilation(Compilation("projects/apollo", "Risks", "The budget.", by="projects/article"))
     mark = sync(index, store)
     assert mark == store.cursor() and found(index, "budget") == ["projects/apollo#1"]
-    assert sync(index, store) == mark and asked == [0, mark]  # nothing new: it reads on from where it was
+    assert sync(index, store) == mark and asked == [0]  # nothing new: it reads nothing
     store.delete_compilation("projects/apollo", "Risks")
     store.create(Identity("projects/vega", "projects", "Vega"))
     sync(index, store)
@@ -121,6 +121,20 @@ def test_sync_follows_the_store_adding_each_written_article_and_dropping_a_part_
     sync(index, store)
     assert found(index, "vega") == ["projects/vega#0"] and index.search(ARTICLES, "budget", 5)[0].attributes == {
         "article": "projects/vega", "collection": "projects", "title": "Vega", "heading": "Overview"}
+
+
+def test_sync_reads_a_store_whose_cursor_moved_back_as_after_a_revert(monkeypatch: pytest.MonkeyPatch) -> None:
+    with SQLiteStore() as store:
+        index = SQLiteIndex()  # an index of its own, which the store's restore leaves as it was
+        store.create(Identity("projects/apollo", "projects", "Apollo"))
+        copy = store.backup("before")
+        store.create(Identity("projects/vega", "projects", "Vega"))
+        mark = sync(index, store)
+        store.restore(copy)
+        asked, read = [], store.changed_since
+        monkeypatch.setattr(store, "changed_since", lambda cursor: asked.append(cursor) or read(cursor))
+        sync(index, store)
+        assert store.cursor() < mark and asked == [mark]
 
 
 def test_sync_of_a_store_file_reopened_reads_on_from_its_cursor_and_drops_a_part_lost_meanwhile(
