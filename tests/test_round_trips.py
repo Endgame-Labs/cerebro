@@ -267,10 +267,10 @@ def test_a_pass_over_a_source_read_narrow_makes_no_more_store_calls_for_more_pag
 
 
 THING = "---\nevidence:\n  - facts: { about: this }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n"
-INDEX = "---\nevidence:\n  - articles: [things]\n    text_only: true\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n"
+INDEX = "---\nevidence:\n  - articles: [things]\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n"
 
 
-def test_a_pass_that_finds_nothing_new_makes_no_more_store_calls_for_more_facts_and_few_more_for_more_articles(
+def test_a_pass_that_finds_nothing_new_makes_no_more_store_calls_for_more_facts_and_keeps_to_a_budget_an_article(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):
         monkeypatch.setenv(name, "stand-in")
@@ -294,5 +294,6 @@ def test_a_pass_that_finds_nothing_new_makes_no_more_store_calls_for_more_facts_
             ws.run_once()
             return sum(tally.values())
 
-        assert settled(range(2), range(2)) <= 176 and settled(range(2), range(2, 8)) <= 176  # 2 facts each, then 8
-        assert settled(range(2, 6), range(8)) <= 288  # six articles
+        two = settled(range(2), range(2))
+        assert two <= 202 and settled(range(2), range(2, 8)) <= two  # 2 facts an article, then 8: no more calls
+        assert settled(range(2, 6), range(8)) <= two + 4 * 41  # at most 41 calls for each article more

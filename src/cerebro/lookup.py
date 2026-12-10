@@ -201,7 +201,7 @@ class Lookup:
         finds for its words first, best first, and drops none. With `linked` off and no `matching`, as a caller
         outside the workspace reads, an article comes with the facts learned since it was last written, in
         `since_written`, and not with its linked facts: a fact or record asked for by id still gives its facts. With
-        `facts` off, as a line that reads articles as text reads them, an article comes with none of its facts."""
+        `facts` off, an article comes with none of its facts."""
         raise NotImplementedError
 
     def tell(self, caller: Caller, text: str, target: str | None = None, as_: str | None = None,
@@ -1124,7 +1124,7 @@ class StoreLookup(Lookup):
                 continue
             if article is not None:
                 result.articles.append(article)
-                if not facts:
+                if not facts:  # nor with its compiled_at or facts_since_compiled
                     continue
                 mine = reads(self.store, self.extraction, article.identity.id) if self.extraction else []
                 if linked or place is not None:
