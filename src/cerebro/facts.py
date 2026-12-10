@@ -1382,7 +1382,7 @@ class FactoidExtraction(Extraction):
                                 if (found := app.store.entity_by_key(key, str(value)))}
                     ids = list(dict.fromkeys(id for entity in sorted(entities)
                                              for id in app.store.fact_ids_about(entity, include_retired=True)))
-                    held = app.load_facts(ids)
+                    held = [f for f in (app.load_fact(id) for id in ids) if f is not None]
                 elif record is not None and (docs := self._documents(source, record)) is not None:  # one record's
                     # own facts, by its documents: by document alone, since with a status SQLite reads each that has it
                     held = [f for doc in docs for f in app.list_facts(document_id=doc)]
@@ -1463,7 +1463,7 @@ class FactoidExtraction(Extraction):
     def _load(self, ids: list[str]) -> list[Fact]:
         """The facts with these ids, whatever their status, in that order. An id Factoid does not hold is left out."""
         with self._in() as app:
-            return self._read_all(app, app.load_facts(ids))
+            return self._read_all(app, [f for f in (app.load_fact(id) for id in ids) if f is not None])
 
     def _read_all(self, app: Any, facts: list[Any]) -> list[Fact]:
         """Each of these Factoid facts as `_read` gives it, the kinds and the documents of the lot read in one call
