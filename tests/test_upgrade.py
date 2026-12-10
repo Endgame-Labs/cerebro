@@ -303,6 +303,18 @@ def test_revert_goes_through_after_read_only_calls_and_refuses_once_something_ca
         assert workspace.ledger.spent(workspace.clock(), "evaluation") > 0
 
 
+def test_revert_from_a_backup_whose_manifest_marks_no_spend_refuses_once_a_search_spent(tmp_path: Path) -> None:
+    root = tmp_path / "ws"
+    _made_by(max(os.listdir(FIXTURES), key=release), root)
+    upgrade.upgrade(root)
+    kept = next((root / upgrade.BACKUPS).glob("*/manifest.json"))
+    kept.write_text(json.dumps({k: v for k, v in json.loads(kept.read_text()).items() if k != "spend"}))
+    with _opens(root) as workspace:
+        workspace.ledger.keep("extraction", workspace.clock(), workspace.models["extraction"], 0.001, "search")
+    with pytest.raises(UpgradeError, match="the store holds what came in since the upgrade.*nothing was reverted"):
+        upgrade.revert(root)
+
+
 def test_an_upgrade_a_kill_stopped_is_finished_or_reverted_from_its_first_backup(tmp_path: Path,
                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "ws"
