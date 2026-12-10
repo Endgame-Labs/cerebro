@@ -398,6 +398,8 @@ class PostgresStore(Store):
             raise self._missing(error) from None
         except psycopg.Error as error:  # through a pooler, a drop can arrive as another error on a broken connection
             if not conn.broken:
+                if isinstance(error, errors.OperationalError):  # the server ended the statement, as a timeout does
+                    raise StoreError(error_line(error, self.dsn)) from None
                 raise
             raise StoreLost(f"lost the connection to the {self.title} database ({error_line(error, self.dsn)})",
                             self.docs_url) from None

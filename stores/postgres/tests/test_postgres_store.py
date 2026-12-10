@@ -145,6 +145,18 @@ def test_the_drivers_common_failures_each_read_as_one_plain_line_and_any_other_a
         assert str(refused(error, dsn)) == said
 
 
+def test_a_statement_the_server_ends_on_a_sound_connection_is_said_in_a_line_with_the_password_masked(
+        wired: PostgresStore, wires: list[Wire], monkeypatch: pytest.MonkeyPatch) -> None:
+    def cancel(*args: object) -> None:  # as a role's statement_timeout ends a call, quoting the password
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout for hunter2-k3y")
+
+    monkeypatch.setattr(wired, "dsn", make_conninfo(wired.dsn, password="hunter2-k3y"))
+    for wire in wires:
+        wire.execute = cancel
+    with pytest.raises(StoreError, match=r"^canceling statement due to statement timeout for \[secret\]$"):
+        wired.state("n")
+
+
 def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the_password_masked(
         wired: PostgresStore, wires: list[Wire], monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: object) -> None:  # as a server whose refusal quotes the password
