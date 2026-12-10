@@ -296,7 +296,7 @@ def _meetings_json(top: Any) -> list[Meeting] | None:
         meeting = Meeting(id=text("id", "meeting_id", "note_id"), title=text("title", "name"),
                           updated=text("updated_at", "updated"),
                           calendar_event_id=text("calendar_event_id", "calendarEventId"), url=text("url"),
-                          start=parse_time(text("date", "start", "start_time", "created_at")),
+                          start=parse_time(text("meeting_at", "date", "start", "start_time", "created_at")),
                           summary=text("summary"), notes=text("private_notes", "notes"))
         if not meeting.id:
             raise ReplyError("a meeting in the granola reply has no id: the reply is not one this connector reads")
