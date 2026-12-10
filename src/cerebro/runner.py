@@ -438,8 +438,8 @@ def held_open(workspace: Cerebro) -> Iterator[Reader]:
                 reader.hold()
             except StoreBusy:
                 pass
-            except Exception:
-                logging.getLogger(__name__).error("renewing a reader's lease failed", exc_info=workspace.safe_error())
+            except Exception:  # noqa: BLE001 - said in one line, and the next renewal goes on
+                logging.getLogger(__name__).error("renewing a reader's lease failed: %s", workspace.safe_error())
 
     with contextlib.suppress(StoreBusy):  # the first call takes it, or is refused
         reader.ready()
@@ -977,8 +977,10 @@ def _holding(workspace: Cerebro, agents: list[Agent], token: str) -> Iterator[No
         while not stop.wait(RENEW):
             try:
                 _renew(workspace, agents, token)
-            except Exception:
-                logging.getLogger(__name__).error("renewing the leases of a run failed", exc_info=workspace.safe_error())
+            except StoreBusy:  # another process is writing: the lease outlasts a missed renewal
+                pass
+            except Exception:  # noqa: BLE001 - said in one line, and the next renewal goes on
+                logging.getLogger(__name__).error("renewing the leases of a run failed: %s", workspace.safe_error())
 
     keeper = threading.Thread(target=keep, name="cerebro-leases", daemon=True)
     if agents:
