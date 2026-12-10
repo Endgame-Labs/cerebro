@@ -89,7 +89,8 @@ def test_init_with_a_store_names_it_and_trusts_the_workspace_before_its_login_ke
     (["--store", "shlef"], "--store shlef is not a store installed beside Cerebro: check its spelling"),
     (["--store", "shelf", "--template", "gtm", "--preview-days", "7"],
      ("--preview-days needs the first run, which can't start until the Shelf DB connection string is set: run init "
-      "without --preview-days, then cerebro secrets set shelf-login, then cerebro serve --once")),
+      "without --preview-days, then cerebro secrets set shelf-login --workspace {root}, then cerebro serve --once "
+      "--workspace {root}")),
     (["--store", "shelf"], ("already keeps its data in SQLite: to move it to Shelf DB, set store: in its "
                             "settings.yaml, then run cerebro trust")),  # one there keeps the store it has
 ])
@@ -101,8 +102,18 @@ def test_init_with_a_store_it_cannot_use_yet_is_refused_and_writes_nothing(
         assert run("init", str(root), *ANSWERS).exit_code == 0
     before = sorted(tmp_path.rglob("*"))
     done = run("init", str(root), *args, *([] if there else ANSWERS))
-    assert done.exit_code == 1 and says in done.output, done.output
+    assert done.exit_code == 1 and says.format(root=shell_path(root.resolve())) in done.output, done.output
     assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_init_with_a_store_and_preview_days_begins_the_first_run_once_its_login_is_piped_in(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.first_run import KEY
+
+    root = shelf(tmp_path, monkeypatch)
+    done = run("init", str(root), "--store", "shelf", "--template", "gtm", "--preview-days", "7", input=LOGIN + "\n")
+    assert done.exit_code == 0, done.output
+    assert ShelfStore.held[root.resolve()].state(KEY)["days"] == 7
 
 
 @pytest.mark.parametrize(("store", "piped"), [([], LOGIN), (["--store", "shelf"], None)],

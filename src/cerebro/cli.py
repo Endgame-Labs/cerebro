@@ -851,7 +851,7 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True, store: 
         ctx.invoke(serve, root=target, once=True, port=None, host=None, allowed=(), under_init=True)
 
     waits = _store_waits(target)
-    if waits is not None and not asking and not (store and _piped_login(target, *waits[:2])):
+    if waits is not None and not asking and not (store and _piped_login(target, *waits[:2], _piped())):
         ctx.meta[ACCENT] = True  # its commands in the accent, as the upgrade notice's
         _echo(FIRST_WAITS.format(*waits), cap=None)  # nothing runs until the store opens
         return
@@ -978,13 +978,18 @@ def _login_refused(error: BaseException, login: str) -> str:
     return one_line(Scrubber.of(login_parts(login))(str(error)), limit=1000)
 
 
-def _piped_login(root: Path, title: str, name: str) -> bool:
-    """Off a terminal, the login of the workspace's store read from standard input, as cerebro secrets set reads a
-    value, and kept once the store opens with it: False for empty input, and the store's line when it does not open,
-    with the command that keeps another where another string is the fix: not for a database that is not ready."""
+def _piped() -> str:
+    """Off a terminal, what standard input gives, as cerebro secrets set reads a value; "" at a terminal."""
+    return "" if _asking() else sys.stdin.read().strip()
+
+
+def _piped_login(root: Path, title: str, name: str, value: str) -> bool:
+    """The login of the workspace's store, as `_piped` read it, kept once the store opens with it: False for empty
+    input, and the store's line when it does not open, with the command that keeps another where another string is
+    the fix: not for a database that is not ready."""
     from .store import SchemaError
 
-    if _asking() or not (value := sys.stdin.read().strip()):
+    if not value:
         return False
     try:
         _kept_login(root, name, value)
@@ -1202,10 +1207,13 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     if days is not None and not scaffold.has_curator(template):
         raise click.ClickException("--preview-days sets the days a first run previews, and only a workspace with a "
                                    "curator has a first run: add --template gtm, or drop --preview-days")
-    if days is not None and store not in (None, "sqlite"):
+    login = "" if store in (None, "sqlite") else _piped()  # read before anything is written
+    if days is not None and store not in (None, "sqlite") and not login:
+        flag = f"--workspace {shell_path(target)}"
         raise click.ClickException(f"--preview-days needs the first run, which can't start until the "
                                    f"{named.title or store} connection string is set: run init without --preview-days, "
-                                   f"then cerebro secrets set {named.login_name or store}, then cerebro serve --once")
+                                   f"then cerebro secrets set {named.login_name or store} {flag}, then cerebro serve "
+                                   f"--once {flag}")
     if _asking() and not _answered(click.get_current_context()):
         from . import guided
 
@@ -1220,17 +1228,17 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
                          timezone=timezone, domains=domains, environ=os.environ,
                          command=_own_command(), name=your_name, email=email, org=org, provider=provider,
                          store=store)
-    if days is not None:  # its first run begins now, with the days it previews, and serve --once carries it on
+    waits, refused = _store_waits(done.root), None
+    try:  # the store's own line first, where it is seen; once it refuses, no next line assumes it opens
+        piped = waits is not None and _piped_login(done.root, *waits[:2], login)
+    except click.ClickException as error:
+        refused, piped = _refusal(error, done.root), False
+        refused.show()
+    if days is not None and refused is None:  # its first run begins once the store opens: serve --once carries it on
         from . import first_run
 
         with open_workspace(done.root) as workspace:
             first_run.begin(workspace, days)
-    waits, refused = _store_waits(done.root), None
-    try:  # the store's own line first, where it is seen; once it refuses, no next line assumes it opens
-        piped = waits is not None and _piped_login(done.root, *waits[:2])
-    except click.ClickException as error:
-        refused, piped = _refusal(error, done.root), False
-        refused.show()
     _init_summary(done, timezone)
     if line := _public_mail(email, org, domains):
         _echo(f"check     {line}")

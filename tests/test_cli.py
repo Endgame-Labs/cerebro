@@ -1066,7 +1066,6 @@ def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.Monke
 
 def test_a_refusal_that_names_another_programs_command_accents_it_at_a_terminal_and_plain_keeps_it_plain(
         monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import io
     import sys
 
     import click
@@ -1082,13 +1081,11 @@ def test_a_refusal_that_names_another_programs_command_accents_it_at_a_terminal_
     error = SchemaError("the thing is missing: run make thing as its owner")
     error.commands = ("make thing",)
 
-    def piped() -> click.ClickException:  # as init reads a store's login from standard input
-        monkeypatch.setattr(sys, "stdin", io.StringIO("postgresql://cerebro@db/wiki"))
+    def piped() -> click.ClickException:  # as init keeps a store's login read from standard input
         with pytest.raises(click.ClickException) as refused:
-            cli._piped_login(Path("wiki"), "Thing", "thing")
+            cli._piped_login(Path("wiki"), "Thing", "thing", "postgresql://cerebro@db/wiki")
         return refused.value
 
-    monkeypatch.setattr(cli, "_asking", lambda: False)
     monkeypatch.setattr(cli, "_kept_login", lambda *args: (_ for _ in ()).throw(error))
     for refuse in (lambda: cli._refusal(error, None), piped):
         for plain in (False, True):
