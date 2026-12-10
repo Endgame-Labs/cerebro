@@ -156,30 +156,6 @@ def test_a_count_where_the_stores_cursor_did_not_move_reads_no_change_feed(
         assert (counts.collections(), counts.waiting()) == ({"things": 1}, 0) and asked == []
 
 
-def test_a_read_takes_the_last_count_while_another_call_counts_and_a_call_that_wrote_waits_for_its_own(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import threading
-
-    with make_workspace(tmp_path / "desk", "memory") as workspace:
-        counts = Counts(workspace)
-        assert counts.waiting() == 0
-        admit(workspace, "p_1", "things/alder")
-        entered, release, awaiting = threading.Event(), threading.Event(), workspace.awaiting
-        monkeypatch.setattr(workspace, "awaiting", lambda: entered.set() or release.wait(5) and awaiting())
-        other = threading.Thread(target=counts.waiting)
-        other.start()
-        assert entered.wait(5) and counts.waiting(fresh=False) == 0  # the count under way is not waited for
-        admit(workspace, "p_2", "things/birch")
-        mine: list[int] = []
-        wrote = threading.Thread(target=lambda: mine.append(counts.waiting()))
-        wrote.start()
-        wrote.join(0.2)
-        assert mine == []  # it waits for the count under way, then counts its own proposal
-        release.set()
-        other.join(5), wrote.join(5)
-        assert mine == [2]
-
-
 def backup(source: Path, onto: Path) -> None:
     """Copy one SQLite file onto another in place, as a restore with SQLite's backup does."""
     with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(onto)) as dst:

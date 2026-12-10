@@ -1327,8 +1327,8 @@ def proposals_note(waiting: int) -> str:
         f"proposal, and decide {them} with decide."
 
 
-STORE_MARK = own_key("counted", "store")
-READS = ("find", "query", "read")  # the tools that file and decide no proposal  # a value made once per store, so a store replaced in place reads as another
+STORE_MARK = own_key("counted", "store")  # a value made once per store, so a store replaced in place reads as another
+READS = ("find", "query", "read")  # the tools that file and decide no proposal
 
 
 class Counts:

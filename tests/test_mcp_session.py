@@ -371,3 +371,44 @@ def test_a_first_runs_proposed_article_moves_the_count_when_its_proposal_is_deci
     propose(workspace.store, dataclasses.replace(orion, id="p_harbor", target="places/harbor",
                                              payload={"collection": "places", "name": "Harbor"}))
     assert line() == "Its collections are places (1), projects (2)." and workspace.query(YOU, "places", {}).count == 1
+
+
+def test_while_a_count_is_under_way_a_read_answers_with_the_last_count_and_a_decide_waits_for_a_fresh_one(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    workspace = waiting(workspace_at(tmp_path / "desk"), "p_a1")
+    token = workspace.make_token("desk").token
+    holding, entered, release, awaiting = [False], threading.Event(), threading.Event(), workspace.awaiting
+
+    def held() -> int:
+        if holding[0]:
+            holding[0] = False
+            entered.set()
+            release.wait(30)
+        return awaiting()
+
+    monkeypatch.setattr(workspace, "awaiting", held)
+
+    def answer(session: Session, tool: str, arguments: dict[str, Any]) -> tuple[threading.Thread, list[Any]]:
+        got: list[Any] = []
+        thread = threading.Thread(target=lambda: got.append(session.call(tool, arguments)))
+        thread.start()
+        return thread, got
+
+    with serving(workspace) as client:
+        sessions = [Session(client, token) for _ in range(3)]
+        waiting(workspace, "p_a2", target="projects/apollo")
+        holding[0] = True
+        counting, _ = answer(sessions[0], "find", {"name": "Apollo"})  # its count holds until released
+        assert entered.wait(30)
+        read, found = answer(sessions[1], "find", {"name": "Apollo"})
+        read.join(4)
+        decide, decided = answer(sessions[2], "decide", {"accept": ["p_a1", "p_a2"]})
+        decide.join(1)
+        answered_while_held = (bool(found), bool(decided))
+        release.set()
+        for thread in (counting, read, decide):
+            thread.join(30)
+    assert answered_while_held == (True, False)  # the read took the last count; the decide waited for its own
+    assert [block["text"] for block in decided[0]["content"]][1:] == ["No proposals waiting for a person."]
