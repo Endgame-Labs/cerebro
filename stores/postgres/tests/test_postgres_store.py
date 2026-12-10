@@ -117,7 +117,7 @@ def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the
         raise psycopg.errors.InsufficientPrivilege("permission denied for a role with password hunter2-k3y")
 
     monkeypatch.setattr(store, "dsn", make_conninfo(store.dsn, password="hunter2-k3y"))
-    monkeypatch.setattr(store, "conn", SimpleNamespace(execute=refuse, broken=False))
+    monkeypatch.setattr(store, "_idle", [SimpleNamespace(execute=refuse, broken=False)])
     with pytest.raises(StoreError, match="^the PostgreSQL database has no vector extension, which search needs") \
             as refused:
         store.facts_settings()
@@ -162,13 +162,13 @@ def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made
 def test_a_store_that_cannot_find_a_table_says_whether_its_session_lost_the_schema_or_the_table_is_gone(
         store: PostgresStore) -> None:
     docs = "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md"
-    store.conn.execute("set search_path to public")  # as a pooler in transaction mode hands over another connection
+    store._idle[0].execute("set search_path to public")  # as a pooler in transaction mode hands over another connection
     with pytest.raises(SchemaError) as refused, store.exclusive():  # said once the write around it is rolled back
         store.state("n")
     assert str(refused.value) == (
         "the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in "
         f"transaction mode: use the database's direct address, see {docs}#connection-poolers")
-    store.conn.execute("set search_path to cerebro; drop table state")
+    store._idle[0].execute("set search_path to cerebro; drop table state")
     with pytest.raises(SchemaError) as refused:
         store.set_state("n", 1)
     assert str(refused.value) == ('the PostgreSQL store is missing one of its tables (relation "state" does not '
@@ -194,6 +194,61 @@ def test_a_new_database_behind_a_pooler_that_shares_its_session_is_refused_befor
         PostgresStore(dsn, "wiki-1")
     with psycopg.connect(dsn, autocommit=True) as db:
         assert db.execute("select to_regnamespace('cerebro')").fetchone() == (None,)
+
+
+def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_its_transactions_own(
+        dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro_store_postgres import store as module
+
+    opened, trips, connect = [], [0], module.connected
+
+    def counting(dsn: str) -> psycopg.Connection[Any]:  # each wait for the server is a round trip
+        conn = connect(dsn)
+        waits = conn.wait
+        conn.wait = lambda *args, **kwargs: trips.__setitem__(0, trips[0] + 1) or waits(*args, **kwargs)
+        opened.append(conn)
+        return conn
+
+    def cost(call: Callable[[], object]) -> int:
+        trips[0] = 0
+        call()
+        return trips[0]
+
+    PostgresStore(dsn, "wiki-1").close()  # made: the open below finds its tables
+    monkeypatch.setattr(module, "connected", counting)
+    store = PostgresStore(dsn, "wiki-1")
+    assert (len(opened), trips[0]) == (1, 1)
+    make(store, "things/a", stage="open")
+    store.write_compilation(Compilation("things/a", "Summary", "It moved.", by="things/article"))
+    store.keep(Record(id="r_1", source="notes", revision="1", fields={}))
+    store.keep_unread("notes", [Record(id="n_1", source="notes", revision="1", fields={})])
+    index = store.search_index()
+    reads = {"article": lambda: store.article("things/a"), "named": lambda: store.named("things/a"),
+             "query": lambda: store.query("things", [Where("stage", "=", "open")], order_by="stage"),
+             "keyed": lambda: store.keyed("a"), "collections": store.collections,
+             "linking_to": lambda: store.linking_to("stage", ["open"]), "record": lambda: store.record("r_1"),
+             "records": lambda: store.records("notes"), "unread": lambda: list(store.unread("notes")),
+             "rows": lambda: store.rows("spend"), "latest": lambda: store.latest("spend"),
+             "total": lambda: store.total("spend", "usd"), "state": lambda: store.state("n"),
+             "states": lambda: store.states(["n", "m"]), "states_ending": lambda: store.states_ending("n"),
+             "drops": store.drops, "cursor": store.cursor, "changed_since": lambda: store.changed_since(0),
+             "search": lambda: index.search("articles", "moved", 5), "ids": lambda: index.ids("articles", {}),
+             "synced": lambda: index.synced("articles"), "facts_settings": store.facts_settings}
+    assert {name: cost(read) for name, read in reads.items()} == dict.fromkeys(reads, 1)
+    assert cost(lambda: store.set_state("n", 1)) == 5  # begin, the lock, the row, its change, commit
+    assert len(opened) == 1
+
+
+def test_a_thread_reads_on_a_connection_of_its_own_while_another_thread_writes(store: PostgresStore) -> None:
+    import threading
+
+    read = threading.Event()
+    with store.exclusive():
+        store.set_state("n", 1)
+        thread = threading.Thread(target=lambda: store.state("n") is None and read.set())
+        thread.start()
+        assert read.wait(10)
+    thread.join(10)
 
 
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
@@ -272,12 +327,11 @@ def dropped(dsn: str, *programs: str) -> None:
                    "application_name = any(%s)", (list(programs or [APPLICATION]),))
 
 
-@pytest.mark.parametrize("way", ["write", "read", "snapshot", "facts_settings", "backup"])
+@pytest.mark.parametrize("way", ["write", "read", "facts_settings", "backup"])
 def test_each_way_into_the_store_says_a_dropped_connection_in_its_line_and_the_next_call_connects_again(
         store: PostgresStore, dsn: str, way: str) -> None:
     call = {"write": lambda: store.set_state("n", 1), "read": lambda: store.state("n"),
-            "snapshot": lambda: store.article("things/a"), "facts_settings": store.facts_settings,
-            "backup": lambda: store.backup("0.1.11-20261209-100000")}[way]
+            "facts_settings": store.facts_settings, "backup": lambda: store.backup("0.1.11-20261209-100000")}[way]
     dropped(dsn)
     with pytest.raises(StoreError, match="^lost the connection to the PostgreSQL database"):
         call()
@@ -293,7 +347,7 @@ def test_a_drop_a_pooler_passes_on_as_another_driver_error_is_said_as_a_drop_and
             self.broken = True
             raise psycopg.InternalError("received 2 results from command 'BEGIN'")
 
-    monkeypatch.setattr(store, "conn", Cut())
+    monkeypatch.setattr(store, "_idle", [Cut()])
     with pytest.raises(StoreError, match=r"^lost the connection to the PostgreSQL database \(received 2 results"):
         store.state("n")
     assert store.state("n") is None
