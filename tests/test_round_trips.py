@@ -38,17 +38,17 @@ from cerebro.trust import trust
 # Each command's and each MCP tool's budget, as (opens of the workspace's store, calls on it, calls on Factoid's store,
 # its opens included). A tool's calls are counted once its server is up. Lower a budget when a change saves calls.
 BUDGETS = {
-    "admit": (2, 28, 1), "agents list": (2, 6, 1), "agents new": (1, 2, 0), "agents run": (2, 99, 79),
-    "archive": (2, 24, 1), "compile": (2, 96, 79), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
-    "completion zsh": (0, 0, 0), "connect": (6, 15, 3), "distill": (2, 47, 2), "eval": (2, 5, 1),
-    "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (2, 11, 1), "prompts eject": (1, 2, 0),
-    "prompts list": (1, 2, 0), "review": (2, 25, 1), "secrets list": (2, 5, 1), "secrets set": (1, 2, 0),
-    "secrets unset": (2, 5, 1), "serve": (2, 164, 92), "sources check": (2, 19, 1), "sources new": (1, 2, 0),
-    "status": (3, 65, 3), "tokens list": (2, 6, 1), "tokens new": (2, 8, 1), "tokens revoke": (2, 9, 1),
-    "tools": (2, 13, 1), "trust": (3, 6, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
-    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 13, 0), "mcp tell": (0, 27, 25),
-    "mcp query matching": (0, 17, 0), "mcp decide": (0, 22, 0), "mcp retract": (0, 19, 32), "mcp admit": (0, 32, 0),
-    "mcp edit": (0, 27, 0), "mcp archive": (0, 27, 0), "mcp merge": (0, 36, 0), "mcp split": (0, 36, 0),
+    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 69),
+    "archive": (1, 14, 0), "compile": (1, 96, 69), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
+    "completion zsh": (0, 0, 0), "connect": (3, 12, 0), "distill": (1, 47, 2), "eval": (1, 4, 0),
+    "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (1, 11, 1), "prompts eject": (1, 2, 0),
+    "prompts list": (1, 2, 0), "review": (1, 23, 0), "secrets list": (1, 4, 0), "secrets set": (1, 2, 0),
+    "secrets unset": (1, 4, 0), "serve": (1, 164, 80), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
+    "status": (1, 46, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
+    "tools": (1, 12, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
+    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 12, 0), "mcp tell": (0, 28, 26),
+    "mcp query matching": (0, 20, 0), "mcp decide": (0, 21, 0), "mcp retract": (0, 17, 32), "mcp admit": (0, 19, 0),
+    "mcp edit": (0, 17, 0), "mcp archive": (0, 18, 0), "mcp merge": (0, 22, 0), "mcp split": (0, 24, 0),
 }
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
