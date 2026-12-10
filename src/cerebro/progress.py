@@ -458,7 +458,7 @@ class FirstRunScreen:
         self._lock = threading.RLock()
         self.reading: Step | None = None
         self.listed: dict[str, int] = {}  # what each source listed, as the listing goes
-        self.failed: list[str] = []  # each source whose check failed, with why
+        self.failed: dict[str, str] = {}  # by source, the line of each whose check failed, with why
         self.read = 0  # the sources whose check ended done
         self.discovery: LiveProgress | None = None  # discovery's block, a group a round
         self.rounds = 0
@@ -522,7 +522,7 @@ class FirstRunScreen:
 
     def _read(self, event: Any) -> None:
         if event.stage == "read" and event.kind == "start":
-            self.listed, self.failed, self.read = dict.fromkeys(self.sources, 0), [], 0
+            self.listed, self.failed, self.read = dict.fromkeys(self.sources, 0), {}, 0
             self.reading = self.p.step("Listing sources")
             self._counts()
         elif event.stage == "check" and self.reading is not None:
@@ -531,7 +531,7 @@ class FirstRunScreen:
             elif event.kind == "end":
                 self.listed[event.key] = event.total
                 if event.mark == "failed":
-                    self.failed.append(f"{shown(event.key, NAME_CAP)}: {shown(event.why, NAME_CAP)}")
+                    self.failed[event.key] = f"{shown(event.key, NAME_CAP)}: {shown(event.why, NAME_CAP)}"
                 else:
                     self.read += 1
             self._counts()
@@ -539,7 +539,7 @@ class FirstRunScreen:
             step, self.reading = self.reading, None
             line = f"Listed {_records(event.total)} from {_sources(self.read)}"
             if self.failed:
-                step.collapse(Mark.WARNING, self._fit(f"{line}; {'; '.join(self.failed)}"))
+                step.collapse(Mark.WARNING, self._fit(f"{line}; {'; '.join(self.failed.values())}"))
             elif event.total > 0:
                 step.collapse(Mark.DONE, self._fit(line))
             else:
@@ -547,7 +547,8 @@ class FirstRunScreen:
 
     def _counts(self) -> None:
         if self.reading is not None:
-            self.reading.lines(*(f"{shown(name, NAME_CAP)}: {_records(n)}" for name, n in sorted(self.listed.items())))
+            self.reading.lines(*(self.failed.get(name) or f"{shown(name, NAME_CAP)}: {_records(n)}"
+                                 for name, n in sorted(self.listed.items())))
 
     def _discover(self, event: Any) -> None:
         if event.kind == "open":  # a round: its block under the last, headed Discovery, then Discovery round 2
