@@ -1364,7 +1364,9 @@ def status(root: Path | None, as_json: bool) -> None:
     target = (root or Path.cwd()).resolve()
     try:
         opened = open_workspace(root)
-    except trusting.UntrustedWorkspace:
+    except trusting.TrustError as refused:  # an untrusted folder is said so before a link in it is refused
+        if not isinstance(refused, trusting.UntrustedWorkspace) and trusting.trusted(target):
+            raise
         allowed = trusting.allows(target)
         if as_json:
             _print_json({"root": str(target), "trusted": False, "allows": allowed})
@@ -2161,6 +2163,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
 
     if dry_run:
         with open_workspace(root) as workspace, overage(approve_overage):
+            workspace.open_facts()  # its plan reads facts: refused before any line of it
             if article and (why := _out_of_working_set(workspace, article)):
                 _echo(f"Nothing to run. {why}.")  # as compile --article says it
                 return
