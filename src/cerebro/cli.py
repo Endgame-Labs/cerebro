@@ -4203,10 +4203,11 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     try:
         from .runner import held_open
 
-        with open_workspace(root) as workspace, _masked_errors(workspace), held_open(workspace):
-            workspace.open_facts()  # as a server starts: its calls never wait for it
-            _echo(f"workspace {workspace.root}", cap=None)
-            _serving(workspace, taken, host, port, allowed, origins)
+        with open_workspace(root) as workspace, _masked_errors(workspace):
+            workspace.open_facts()  # as a server starts, before its lease is written: its calls never wait for it
+            with held_open(workspace):
+                _echo(f"workspace {workspace.root}", cap=None)
+                _serving(workspace, taken, host, port, allowed, origins)
     finally:
         for sockets in taken:
             if sockets is not None:
@@ -4838,8 +4839,8 @@ def mcp(root: Path | None) -> None:
     opening = contextlib.ExitStack()
     try:
         workspace = opening.enter_context(open_workspace(root))
+        workspace.open_facts()  # as a server starts, before its lease is written: its calls never wait for it
         opening.enter_context(held_open(workspace))  # the first read of its store, which may refuse too
-        workspace.open_facts()  # as a server starts: its calls never wait for it
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
         opening.close()
         refused = _refusal(error, root)
