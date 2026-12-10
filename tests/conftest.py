@@ -272,8 +272,8 @@ def trusted_temp_folders(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
     base = tmp_path_factory.getbasetemp().resolve()
     real = cerebro.trust.trusted
 
-    def trusted(root: Path) -> bool:
-        return Path(root).resolve().is_relative_to(base) or real(root)
+    def trusted(root: Path, keep: bool = False) -> Any:
+        return Path(root).resolve().is_relative_to(base) or real(root, keep)
 
     monkeypatch.setattr(cerebro.trust, "trusted", trusted)
 

@@ -92,3 +92,20 @@ def test_a_workspace_on_postgres_runs_end_to_end_and_upgrades_and_reverts_with_i
     assert reverted.output.startswith("revert    upgrade from 0.1.0 to"), reverted.output
     assert tables(database, copies) == []
     assert tables(database, "select value from cerebro.state where key = 'cerebro:release'") == [("0.1.0",)]
+
+
+@pytest.mark.untrusted
+def test_a_trusted_folder_whose_store_is_emptied_is_untrusted_and_its_database_gets_no_tables(
+        tmp_path: Path, database: str) -> None:
+    root = tmp_path / "wiki"
+    assert run("init", str(root), "--extraction-daily-usd", "5", "--timezone", "UTC").exit_code == 0
+    assert run("secrets", "set", "postgres", "--workspace", str(root), input=database).exit_code == 0
+    with (root / "settings.yaml").open("a") as settings:
+        settings.write("store:\n  class: postgres\n")
+    assert run("trust", str(root)).exit_code == 0
+    with psycopg.connect(database, autocommit=True) as db:  # the database the record trusted, emptied
+        db.execute("drop schema cerebro cascade")
+
+    status = run("status", "--workspace", str(root))
+    assert "trust     not trusted" in status.output, status.output
+    assert tables(database, "select 1 from information_schema.schemata where schema_name = 'cerebro'") == []

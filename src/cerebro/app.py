@@ -494,7 +494,7 @@ class Cerebro:
         self.exposed, self.agents, refused, self.notices = self._agents_and_functions(project, self.notices)
         self.refused += refused
         self._slugged: dict[Callable[[str], str], tuple[Any, Any, list[str]]] = {}  # by slug: the forms, slugged
-        self.store = self._open_store(store)
+        self.store = self._open_store(store, project.store)
         self.extraction = extraction or FactoidExtraction(self.root, self.models["extraction"], store=self.store,
                                                           key=self._compile_key, kinds=project.kinds,
                                                           gateway=self.gateway, mask=self.mask_quoted,
@@ -591,18 +591,20 @@ class Cerebro:
                            collections=lambda: {a.target.partition("/")[0] for a in self.agents if a.target},
                            leftover=self.leftover)
 
-    def _open_store(self, handed: Store | None) -> Store:
-        """The store handed in, else the workspace's own, opened once the private files are the owner's alone. Either
-        way it masks what it keeps, as `_store_masks` says."""
+    def _open_store(self, handed: Store | None, checked: Store | None) -> Store:
+        """The store handed in, else the workspace's own: `checked`, the one the trust check opened, or one opened once
+        the private files are the owner's alone. Either way it masks what it keeps, as `_store_masks` says."""
         store = handed
+        if store is not None and checked is not None:
+            checked.close()
         if store is None:
-            try:  # held while it is open: an upgrade would swap what it opens
-                self._upgrade_held = held_from_upgrade(self.root)
-            except BlockingIOError as error:
-                raise WorkspaceError(str(error)) from None
             try:
+                try:  # held while it is open: an upgrade would swap what it opens
+                    self._upgrade_held = held_from_upgrade(self.root)
+                except BlockingIOError as error:
+                    raise WorkspaceError(str(error)) from None
                 self.notices += tighten(self._private_paths(), self.root)
-                store = open_store(self.root, self.settings)
+                store = checked or open_store(self.root, self.settings)
                 from . import __version__
 
                 if line := behind_line(store, __version__):
@@ -610,6 +612,8 @@ class Cerebro:
                     raise SchemaError(line)
                 adopt(self.root, store)
             except BaseException:
+                if checked is not None:
+                    checked.close()
                 self._let_upgrade_go()
                 raise
         store.scrub, store.masks = self.mask, self._store_masks

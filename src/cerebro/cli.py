@@ -1276,6 +1276,7 @@ def trust_command(folder: Path | None, root: Path | None, new_id: bool) -> None:
     prints what that allows, its code, scripts and source commands, each source and where it points, and its agents,
     then keeps the folder's real path and the workspace's id in your list of trusted workspaces, outside the workspace.
     A copy of a workspace on this machine shares its id: --new-id gives it one of its own."""
+    from .project import read_settings
     from .secrets import claimed_by
 
     if folder is not None and root is not None and folder.resolve() != root.resolve():
@@ -1304,7 +1305,7 @@ def trust_command(folder: Path | None, root: Path | None, new_id: bool) -> None:
     for line in trusting.allows(target):
         _echo(line, cap=None)
     _echo(f"trusted   {trusting.trust(target)}", cap=None)
-    _checked_workspace(target)
+    read_settings(target, trusted=True)  # trusted just now: its settings and code files checked as loading checks them
 
 
 # -- status, agents, compile ----------------------------------------------------------------------------------------
@@ -1361,7 +1362,9 @@ def status(root: Path | None, as_json: bool) -> None:
 
     click.get_current_context().meta[ACCENT] = True
     target = (root or Path.cwd()).resolve()
-    if (target / "settings.yaml").is_file() and not trusting.trusted(target):
+    try:
+        opened = open_workspace(root)
+    except trusting.UntrustedWorkspace:
         allowed = trusting.allows(target)
         if as_json:
             _print_json({"root": str(target), "trusted": False, "allows": allowed})
@@ -1377,7 +1380,7 @@ def status(root: Path | None, as_json: bool) -> None:
     from .gateway import calls_go_to, route_lines
     from .project import zone_of
 
-    with open_workspace(root) as workspace:
+    with opened as workspace:
         click.get_current_context().call_on_close(latest.refresh())  # for the next status: this one reads what is kept
         data = workspace.status()
         data["cursors"] = workspace.cursors()
