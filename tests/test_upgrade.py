@@ -18,13 +18,13 @@ import pytest
 from click.testing import CliRunner
 
 import cerebro
-from cerebro import scaffold, upgrade
+from cerebro import evals, scaffold, upgrade
 from cerebro import store as store_module
 from cerebro.app import Cerebro
 from cerebro.cli import main
 from cerebro.connector import Record
 from cerebro.facts import Extracted
-from cerebro.fakes import FakeExtraction, FakeSecrets
+from cerebro.fakes import FakeDecider, FakeExtraction, FakeSecrets
 from cerebro.private import UPGRADE_LOCK, tighten
 from cerebro.project import load
 from cerebro.runner import held_open, let_go, run_forever
@@ -268,6 +268,7 @@ def test_a_store_older_than_the_oldest_release_an_upgrade_reaches_is_refused(tmp
 
 def test_revert_goes_through_after_read_only_calls_and_refuses_once_something_came_into_the_store_since_the_upgrade(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_evals import GROUND, Priced
     from test_mcp_unreadable import call, over_stdio
 
     class Embeds(FakeExtraction):  # a search that spends, as Factoid's embedding of its words does
@@ -276,14 +277,16 @@ def test_revert_goes_through_after_read_only_calls_and_refuses_once_something_ca
 
     root = tmp_path / "ws"
     _made_by(max(os.listdir(FIXTURES), key=release), root)
+    with (root / "settings.yaml").open("a") as settings:
+        settings.write("search: { rerank: true }\n")
     with _opens(root) as workspace:
         token = workspace.make_token("app").token
     before = _held(root)
     upgrade.upgrade(root)
-    monkeypatch.setattr("cerebro.cli.open_workspace",
-                        lambda root: Cerebro(root, extraction=Embeds(), secrets=FakeSecrets()))
+    monkeypatch.setattr("cerebro.cli.open_workspace", lambda root: Cerebro(
+        root, extraction=Embeds(), secrets=FakeSecrets(), decider=FakeDecider()))
     replies = over_stdio(monkeypatch, lambda: CliRunner().invoke(main, ["mcp", "--workspace", str(root)]),
-                         [call(2, "find", '{"name":"apollo"}'), call(3, "query", '{"matching":"apple"}')],
+                         [call(2, "find", '{"name":"apollo"}'), call(3, "query", '{"matching":"apollo"}')],
                          {"hello", 2, 3})
     assert not any(replies[id]["result"].get("isError") for id in (2, 3)), replies
     with _opens(root) as workspace:  # a request over HTTP stamps its token's use
@@ -291,13 +294,13 @@ def test_revert_goes_through_after_read_only_calls_and_refuses_once_something_ca
     upgrade.revert(root)
     assert _held(root) == before
     upgrade.upgrade(root)
-    with SQLiteStore(root / DEFAULT_PATH) as store:
-        store.keep(Record(id="r_later", source="tell", revision="1", body="Lyra joined the Zeta trial."))
-        store.append("proposals", {"id": "p_later"})
+    with _opens(root) as workspace:  # an eval's spend is no search's: revert would hand back what it spent
+        evals.run(workspace, evals.load(GROUND), decider=Priced(), model=workspace.models["decision"],
+                  ledger=workspace.ledger, cap_usd=1.0, clock=workspace.clock)
     with pytest.raises(UpgradeError, match="the store holds what came in since the upgrade.*nothing was reverted"):
         upgrade.revert(root)
-    with SQLiteStore(root / DEFAULT_PATH) as store:
-        assert store.record("r_later") is not None and store.latest("proposals", where={"id": "p_later"})
+    with _opens(root) as workspace:
+        assert workspace.ledger.spent(workspace.clock(), "evaluation") > 0
 
 
 def test_an_upgrade_a_kill_stopped_is_finished_or_reverted_from_its_first_backup(tmp_path: Path,

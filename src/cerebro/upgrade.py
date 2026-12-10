@@ -386,9 +386,11 @@ def _backup(root: Path, folder: Path, store: Store, plan: Plan) -> None:
     """Back up the store and Factoid's files before either changes, with the manifest, kept as not done."""
     _drop_stopped(root, store)
     cursor = store.cursor()  # before the backup, so a write that lands while it copies shows to revert
+    spend = max((row.seq for row in store.rows(SPEND)), default=0)  # a log's seq is not the cursor's
     make_folder(folder)  # first, so a kill once the store is copied leaves a folder that says to drop the copy
     reference = store.backup(folder.name)
-    manifest = {"from": plan.since, "to": _ours(), "done": False, "store": reference, "factoid": [], "cursor": cursor}
+    manifest = {"from": plan.since, "to": _ours(), "done": False, "store": reference, "factoid": [], "cursor": cursor,
+                "spend": spend}
     for name in FACTOID_FILES:  # copied as files: no process writes them while no lease is held
         if (root / FACTOID / name).is_file():
             _copy(root / FACTOID / name, folder / "factoid" / name)
@@ -414,6 +416,9 @@ def _copy(source: Path, target: Path) -> None:
     make_folder(target.parent)
     make_file(target)
     shutil.copyfile(source, target)
+
+
+SEARCHES = ("search", "rerank")  # the runs a search's spend is kept under, by budget.Metered and the reranker
 
 
 def revert(root: Path) -> list[str]:
@@ -444,9 +449,10 @@ def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
 
     def unchanged() -> None:
         """Refuse a store that holds what came in since the upgrade backed it up, but its leases and release, which
-        the upgrade wrote itself, and what a read-only caller leaves: the request log, what a search spent, the MCP
-        server's mark of the store, and when a token was last used."""
-        if [(kind, key) for kind, key in store.changed_since(manifest["cursor"])[0] if (kind, key) not in read
+        the upgrade wrote itself, and what a read-only caller leaves: the request log, what its searches spent, the
+        MCP server's mark of the store, and when a token was last used."""
+        if [row for row in store.rows(SPEND, since=manifest["spend"]) if row.data.get("run") not in SEARCHES] or [
+                (kind, key) for kind, key in store.changed_since(manifest["cursor"])[0] if (kind, key) not in read
                 and not (kind == "state" and (key.startswith(("lease:", USED)) or key == RELEASE))]:
             raise UpgradeError("the store holds what came in since the upgrade, such as a pass's records or what "
                                f"someone told it, which revert would lose, so nothing was reverted. The backup stays "
