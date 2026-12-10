@@ -48,12 +48,12 @@ from cerebro.trust import trust
 # Each command's and each MCP tool's budget, as (opens of the workspace's store, calls on it, calls on Factoid's store,
 # its opens included). A tool's calls are counted once its server is up. Lower a budget when a change saves calls.
 BUDGETS = {
-    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 69),
-    "archive": (1, 14, 0), "compile": (1, 96, 69), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
+    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 39),
+    "archive": (1, 14, 0), "compile": (1, 96, 39), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
     "completion zsh": (0, 0, 0), "connect": (3, 12, 0), "distill": (1, 47, 2), "eval": (1, 4, 0),
     "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (1, 11, 1), "prompts eject": (1, 2, 0),
     "prompts list": (1, 2, 0), "review": (1, 23, 0), "secrets list": (1, 4, 0), "secrets set": (1, 2, 0),
-    "secrets unset": (1, 4, 0), "serve": (1, 164, 80), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
+    "secrets unset": (1, 4, 0), "serve": (1, 164, 44), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
     "status": (1, 46, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
     "tools": (1, 12, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
     "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 12, 0), "mcp tell": (0, 28, 26),
@@ -264,3 +264,35 @@ def test_a_pass_over_a_source_read_narrow_makes_no_more_store_calls_for_more_pag
             api.post(CHANNEL, SLACK_NOW - timedelta(minutes=n + 1), f"Note {n}.", seq=n)
         crm.inner.page_size = chat.page_size = 1
         assert [_pass(crm), _pass(chat)] == one
+
+
+THING = "---\nevidence:\n  - facts: { about: this }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n"
+INDEX = "---\nevidence:\n  - articles: [things]\n    text_only: true\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n"
+
+
+def test_a_pass_that_finds_nothing_new_makes_no_more_store_calls_for_more_facts_and_few_more_for_more_articles(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(name, "stand-in")
+    scaffold.init(tmp_path, extraction_usd=20, compilation_usd=20)
+    for rel, text in (("things/article.md", THING), ("digests/index.md", INDEX)):
+        (tmp_path / "agents" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "agents" / rel).write_text(text)
+    with Cerebro(tmp_path, store=_counted_store(), agent_run=EachHeading(), decider=FakeDecider(),
+                 clock=lambda: NOW) as ws:
+
+        def settled(things: range, facts: range) -> int:
+            """The calls of a pass that finds nothing new, once each of `things` holds a record of `facts` more."""
+            for n in things:
+                if ws.store.article(f"things/t{n}") is None:
+                    ws.store.create(Identity(f"things/t{n}", "things", f"T{n}", {"code": [f"C{n}"]}))
+                ws.extraction.extract(Record(id=f"r{n}-{facts.start}", source="notes", revision="1", keys={
+                    "code": [f"C{n}"]}, at="2026-11-01T09:00:00Z", body="\n\n".join(
+                        f"Vega moved part {p} of T{n}." for p in facts)))
+            ws.run_once()
+            tally.clear()
+            ws.run_once()
+            return sum(tally.values())
+
+        assert settled(range(2), range(2)) <= 197 and settled(range(2), range(2, 8)) <= 197  # 2 facts each, then 8
+        assert settled(range(2, 6), range(8)) <= 349  # six articles
