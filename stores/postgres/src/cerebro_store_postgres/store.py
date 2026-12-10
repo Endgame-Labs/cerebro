@@ -13,7 +13,7 @@ import json
 import math
 import re
 import secrets
-import select
+import selectors
 import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager, suppress
@@ -90,7 +90,11 @@ def owner_runs(said: str, command: str) -> SchemaError:
 
 def ended(conn: psycopg.Connection[Any]) -> bool:
     """Whether the server ended an idle connection: it sends one nothing unasked, so anything to read is its last."""
-    return conn.broken or bool(select.select([conn], [], [], 0)[0])
+    if conn.broken:
+        return True
+    with selectors.DefaultSelector() as waiting:  # not select(), which takes no descriptor past 1023
+        waiting.register(conn, selectors.EVENT_READ)
+        return bool(waiting.select(0))
 
 
 def connected(dsn: str) -> psycopg.Connection[Any]:

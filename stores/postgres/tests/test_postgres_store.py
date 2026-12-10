@@ -391,6 +391,22 @@ def test_a_connection_the_server_ended_while_it_was_idle_is_replaced_before_a_ca
     assert together(lambda: store.state("n")) == []
 
 
+def test_a_store_whose_connections_are_past_the_first_1024_files_of_its_process_reads_as_any_other(dsn: str) -> None:
+    resource = pytest.importorskip("resource")
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if 0 <= hard < 1200:
+        pytest.skip("the process may not hold 1200 files")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1200) if hard < 0 else min(max(soft, 1200), hard), hard))
+    held = [os.open(os.devnull, os.O_RDONLY) for _ in range(1100)]  # as a busy server holds many sockets
+    try:
+        with PostgresStore(dsn, "wiki-1") as store:
+            assert (store.state("n"), store.state("n")) == (None, None)
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
         store: PostgresStore, dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as other, other.transaction():
