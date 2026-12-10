@@ -244,7 +244,7 @@ def test_a_contradicted_fact_stands_in_a_search_a_read_and_an_articles_count() -
     lookup.store.create(Identity("things/alder", "things", "Alder", DESK))
     [found] = lookup.query(YOU, "", matching="Alder ships").items
     assert [f.id for f in found.folded] == [fact.id]  # the search finds it, folded into its article
-    assert lookup.read(YOU, ["things/alder"]).linked["things/alder"] == [fact.id]
+    assert lookup.read(YOU, ["n9", "things/alder"]).linked["things/alder"] == [fact.id]  # past an id naming nothing
     assert "1 fact from notes" in markdown(lookup.store.article("things/alder"), extraction.facts(ids=[fact.id]))
 
 

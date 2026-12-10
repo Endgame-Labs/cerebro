@@ -294,5 +294,5 @@ def test_a_pass_that_finds_nothing_new_makes_no_more_store_calls_for_more_facts_
             ws.run_once()
             return sum(tally.values())
 
-        assert settled(range(2), range(2)) <= 197 and settled(range(2), range(2, 8)) <= 197  # 2 facts each, then 8
-        assert settled(range(2, 6), range(8)) <= 349  # six articles
+        assert settled(range(2), range(2)) <= 177 and settled(range(2), range(2, 8)) <= 177  # 2 facts each, then 8
+        assert settled(range(2, 6), range(8)) <= 293  # six articles
