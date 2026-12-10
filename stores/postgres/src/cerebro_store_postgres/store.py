@@ -241,7 +241,8 @@ class PostgresStore(Store):
         from factoid.stores import Postgres
 
         self._vector()
-        return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
+        live = lively(self.dsn)  # Factoid connects with the string it is given
+        return {"store": Postgres(url=live, schema="factoid"), "search": FactsIndex(live, schema="factoid")}
 
     def _vector(self) -> None:
         """The `vector` type made in `public`, where Factoid's index looks: Factoid makes it on a path that starts with
