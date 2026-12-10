@@ -270,9 +270,9 @@ def main(argv: list[str] | None = None) -> int:
     atexit.register(show)
     os.environ["XDG_CONFIG_HOME"] = str(folder / "config")
     os.environ["CEREBRO_SECRETS_STORE"] = "file"
-    real_trusted = cerebro.trust._trusted
-    cerebro.trust._trusted = lambda path: ((True, None) if Path(path).resolve().is_relative_to(folder)
-                                           else real_trusted(path))
+    real_trusted = cerebro.trust.trusted_with_store
+    cerebro.trust.trusted_with_store = lambda path: ((True, None) if Path(path).resolve().is_relative_to(folder)
+                                                     else real_trusted(path))
     client = httpx.Client(transport=httpx.MockTransport(connect_demo.stand_in))
 
     def open_workspace(path: Path | None) -> Cerebro:

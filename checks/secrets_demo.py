@@ -119,9 +119,9 @@ def main(argv: list[str] | None = None) -> int:
     os.environ["CEREBRO_SECRETS_STORE"] = "file"
     for name in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
         os.environ.pop(name, None)
-    real_trusted = cerebro.trust._trusted
-    cerebro.trust._trusted = lambda path: ((True, None) if Path(path).resolve().is_relative_to(folder)
-                                           else real_trusted(path))
+    real_trusted = cerebro.trust.trusted_with_store
+    cerebro.trust.trusted_with_store = lambda path: ((True, None) if Path(path).resolve().is_relative_to(folder)
+                                                     else real_trusted(path))
     cli._prove_on = lambda where: stand_in_proof
     from cerebro import scaffold
 

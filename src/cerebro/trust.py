@@ -57,6 +57,7 @@ __all__ = [
     "trust",
     "trusted",
     "trusted_path",
+    "trusted_with_store",
     "untrust",
     "workspace_id",
 ]
@@ -307,13 +308,13 @@ def trusted(root: Path) -> bool:
     its store could open, `pending`, trusts the folder while the store holds no id yet and the settings give the id
     they gave then. A workspace whose settings name another store is not trusted, decided before anything is opened. A
     store that does not open for want of its login says so, unless a record waits for it."""
-    yes, store = _trusted(root)
+    yes, store = trusted_with_store(root)
     if store is not None:
         store.close()
     return yes
 
 
-def _trusted(root: Path) -> tuple[bool, Store | None]:
+def trusted_with_store(root: Path) -> tuple[bool, Store | None]:
     """`trusted`, and for a trusted workspace whose store exists, that store, opened to read the id, for the caller to
     keep and close."""
     pinned, own = _calls(Path(root).resolve()), settings_id(root)
@@ -494,7 +495,7 @@ def check(root: Path, trusted_: bool | None = None) -> Store | None:
                              "put the file itself in the folder")
     if trusted_:
         return None
-    yes, store = _trusted(root)
+    yes, store = trusted_with_store(root)
     if yes:
         return store
     raise UntrustedWorkspace(refusal(root))
