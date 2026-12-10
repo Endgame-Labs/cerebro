@@ -1043,19 +1043,20 @@ def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     store, lines = object.__new__(PostgresStore), []
-    store.dsn, store._lock, store._depth = "postgresql://u:pw-0123456@db.example/wiki", threading.RLock(), 1
+    store.dsn, store._inside = "postgresql://u:pw-0123456@db.example/wiki", threading.local()
+    store._inside.depth = 1
     for execute in (failing, lambda *args: SimpleNamespace(fetchone=lambda: ("extensions",))):
-        store.conn = SimpleNamespace(execute=execute, broken=False)
+        store._inside.conn = SimpleNamespace(execute=execute, broken=False)
         with pytest.raises(Exception) as refused:
             store.facts_settings()
         lines.append(str(refused.value))
-    store._depth = 0
+    store._inside.depth = 0
     for stands in (True, None):  # a table that stands, found from a session that lost the schema, and one gone
-        store.conn = SimpleNamespace(execute=lambda *args, stands=stands: SimpleNamespace(fetchall=lambda: [(stands,)]),
-                                     broken=False)
+        store._inside.conn = SimpleNamespace(
+            execute=lambda *args, stands=stands: SimpleNamespace(fetchall=lambda: [(stands,)]), broken=False)
         lines.append(str(store._missing(psycopg.errors.UndefinedTable('relation "state" does not exist'))))
-    store._depth = 1
-    store.conn = SimpleNamespace(execute=failing, broken=True)
+    store._inside.depth = 1
+    store._inside.conn = SimpleNamespace(execute=failing, broken=True)
     for docs in (PostgresStore.docs_url, ""):  # a store with no page of its own, as SQLite
         store.docs_url = docs
         with pytest.raises(Dropped) as lost:

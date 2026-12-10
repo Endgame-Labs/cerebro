@@ -13,15 +13,16 @@ import json
 import math
 import re
 import secrets
+import select
 import threading
-from collections.abc import Callable, Collection, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import psycopg
-from psycopg import errors, sql
+from psycopg import errors, pq, sql
 
 from cerebro.store import (
     OPEN_WAIT,
@@ -65,9 +66,10 @@ class NoServer(StoreError):
 def refused(error: psycopg.Error, dsn: str) -> StoreError:
     """What a person is told of a database that does not open, in one line with the connection string masked: the
     driver's common failures in plain words, which match only a server's English messages, and any other as the driver
-    says its last try. One that does not read as a connection string, which the driver refuses with no state from a
-    server, is not quoted, since the driver quotes a piece of it that may be a password's."""
-    said = str(error).partition("\nMultiple connection attempts failed")[0]
+    says its last try, less the statement it points into. One that does not read as a connection string, which the
+    driver refuses with no state from a server, is not quoted, since the driver quotes a piece of it that may be a
+    password's."""
+    said = re.split(r"\n(?:Multiple connection attempts failed|LINE \d+:)", str(error))[0]
     if "password authentication failed" in said:
         return StoreError("PostgreSQL refused the user name or password in the connection string")
     if "Connection refused" in said or "failed to resolve host" in said:
@@ -86,6 +88,11 @@ def owner_runs(said: str, command: str) -> SchemaError:
     return refused
 
 
+def ended(conn: psycopg.Connection[Any]) -> bool:
+    """Whether the server ended an idle connection: it sends one nothing unasked, so anything to read is its last."""
+    return conn.broken or bool(select.select([conn], [], [], 0)[0])
+
+
 def connected(dsn: str) -> psycopg.Connection[Any]:
     try:
         return psycopg.connect(dsn, autocommit=True, application_name=APPLICATION, prepare_threshold=None)
@@ -94,25 +101,25 @@ def connected(dsn: str) -> psycopg.Connection[Any]:
 
 
 class PostgresStore(Store):
-    """The store of the workspace whose settings give it the id `workspace`, in one Postgres database. One connection
-    per store, shared by its threads under a lock."""
+    """The store of the workspace whose settings give it the id `workspace`, in one Postgres database. A thread takes
+    a connection for each call, an idle one else a new one, so no call waits behind another thread's, and a connection
+    is kept for the next call once its own ends."""
 
     contract = 2
     title, login_name = "PostgreSQL", "postgres"  # the secret the connection string is kept under: the store's name
     docs_url = "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md"
 
     def __init__(self, dsn: str, workspace: str):
-        self.dsn, self.workspace = dsn, workspace
-        self._lock, self._depth, self._waits = threading.RLock(), 0, threading.local()
-        self.conn = connected(dsn)
+        self.dsn, self.workspace, self._closed = dsn, workspace, False
+        self._lock, self._waits, self._inside = threading.RLock(), threading.local(), threading.local()
+        self._idle = [connected(dsn)]
         try:
-            self.conn.execute("set search_path to cerebro")
             self._stamp()
         except psycopg.Error as error:
-            self.conn.close()
+            self.close()
             raise refused(error, dsn) from None
         except BaseException:
-            self.conn.close()
+            self.close()
             raise
 
     @classmethod
@@ -129,7 +136,7 @@ class PostgresStore(Store):
         """Make the tables in a new database, and refuse one that holds another program's, another layout or another
         workspace. A store made already is only read, so an open never waits behind another process's write."""
         made = {"application": APPLICATION, "layout": LAYOUT, "workspace": self.workspace}
-        if (found := self._meta()) == made:
+        if (found := self._stamped()) == made:
             return
         if found is None:
             self._unshared()
@@ -179,6 +186,16 @@ class PostgresStore(Store):
         return named is not None and bool(self._all(
             "select to_regclass('cerebro.' || quote_ident(%s)) is not null", (named[1],))[0][0])
 
+    def _stamped(self) -> dict[str, str] | None:
+        """The stamp, read as the search path is set, in one round trip: None where no table holds one."""
+        with self._connection() as db:
+            try:
+                return db.execute("select set_config('search_path', 'cerebro', false), coalesce(json_object_agg(key, "
+                                  "value), '{}') from cerebro.meta").fetchone()[1]
+            except errors.UndefinedTable:  # one statement: the path it set was undone with it
+                db.execute("set search_path to cerebro")
+                return None
+
     def _meta(self) -> dict[str, str] | None:
         if not self._all("select to_regclass('cerebro.meta') is not null")[0][0]:
             return None
@@ -186,7 +203,14 @@ class PostgresStore(Store):
 
     def close(self) -> None:
         with self._lock:
-            self.conn.close()
+            self._closed = True
+            self._let_go()
+
+    def _let_go(self) -> None:
+        """Close each idle connection, under `_lock`."""
+        for conn in self._idle:
+            conn.close()
+        self._idle.clear()
 
     def search_index(self) -> DurableIndex:
         from .index import PostgresIndex
@@ -204,11 +228,13 @@ class PostgresStore(Store):
     def _vector(self) -> None:
         """The `vector` type made in `public`, where Factoid's index looks: Factoid makes it on a path that starts with
         the role's own schema, which for a role named cerebro is this store's, and a restore drops that schema."""
+        where = "select extnamespace::regnamespace::text from pg_extension where extname = 'vector'"
         try:
             with self._connection() as db:
-                db.execute("create extension if not exists vector schema public")
-                schema = db.execute("select extnamespace::regnamespace::text from pg_extension where extname = "
-                                    "'vector'").fetchone()[0]
+                if (found := db.execute(where).fetchone()) is None:
+                    db.execute("create extension if not exists vector schema public")
+                    found = db.execute(where).fetchone()
+                schema = found[0]
         except psycopg.Error as error:
             raise owner_runs(f"the {self.title} database has no vector extension, which search needs "
                              f"({error_line(error, self.dsn)})", "create extension vector schema public") from None
@@ -216,7 +242,7 @@ class PostgresStore(Store):
             raise owner_runs(f"the vector extension is in the schema {schema}, where search can't find it",
                              "alter extension vector set schema public")
 
-    # -- transactions: a write under the advisory lock, and a read of one snapshot
+    # -- transactions: a write under the advisory lock, and the connection each call is on
     @contextmanager
     def brief_wait(self, seconds: float = OPEN_WAIT) -> Iterator[None]:
         before = getattr(self._waits, "seconds", WAIT)
@@ -229,33 +255,78 @@ class PostgresStore(Store):
     @contextmanager
     def _tx(self) -> Iterator[psycopg.Connection[Any]]:
         """One write under the store's lock; inside another, a savepoint of it."""
-        with self._connection():
-            if self._depth:
-                self._depth += 1
-                try:
-                    with self.conn.transaction():
-                        yield self.conn
-                finally:
-                    self._depth -= 1
-                return
-            self._depth = 1
+        with self._connection() as db:
+            depth = self._inside.depth
+            self._inside.depth += 1
             try:
-                with self.conn.transaction():
-                    self._take_lock()
-                    yield self.conn
+                with self._savepoint(db, depth) if depth else self._locked(db):
+                    yield db
             finally:
-                self._depth = 0
+                self._inside.depth -= 1
 
-    def _take_lock(self) -> None:
-        """Wait for the write lock as long as this thread's wait, then say the store is busy."""
+    @contextmanager
+    def _locked(self, db: psycopg.Connection[Any]) -> Iterator[None]:
+        """A write's transaction in one pipeline: its statements go out together once the lock's answer is read, and
+        only one whose answer is read, a nested write's end, or the commit, waits for the server. A write that fails
+        is rolled back whole."""
+        lost: BaseException | None = None
+        try:
+            with db.pipeline() as self._inside.pipeline:
+                db.execute("begin")
+                try:
+                    self._take_lock(db)
+                    yield
+                except BaseException as error:
+                    if not db.broken:
+                        self._drain()
+                        db.execute("rollback")
+                        raise
+                    lost = error  # raised once the pipeline ends: raised through its end, the driver logs a line
+                else:
+                    db.execute("commit")
+        except psycopg.Error:  # a statement that failed with nothing read after it, said at the commit
+            if lost is not None:
+                raise lost from None
+            if not db.broken and db.info.transaction_status != pq.TransactionStatus.IDLE:
+                db.execute("rollback")
+            raise
+        if lost is not None:
+            raise lost
+
+    @contextmanager
+    def _savepoint(self, db: psycopg.Connection[Any], depth: int) -> Iterator[None]:
+        """A nested write, its results read at its end, so a statement of it that fails is raised there and undoes
+        it alone."""
+        db.execute(f"savepoint nested_{depth}")
+        try:
+            yield
+            self._inside.pipeline.sync()
+        except BaseException:
+            if not db.broken:
+                self._drain()
+                db.execute(f"rollback to savepoint nested_{depth}")
+                db.execute(f"release savepoint nested_{depth}")
+            raise
+        db.execute(f"release savepoint nested_{depth}")
+
+    def _drain(self) -> None:
+        """Once a statement failed, the server skips the rest of the pipeline until a sync: sync, so an undo that
+        follows goes through. What the sync says is moot, since the write is undone."""
+        if self._inside.pipeline.status == pq.PipelineStatus.ABORTED:
+            with suppress(psycopg.Error):
+                self._inside.pipeline.sync()
+
+    def _take_lock(self, db: psycopg.Connection[Any]) -> None:
+        """Wait for the write lock as long as this thread's wait, then say the store is busy. Its answer is read before
+        any other statement of the write is sent, and a wait holds for the lock alone."""
         wait, taken = getattr(self._waits, "seconds", WAIT), True
         try:
             if wait <= 0:
-                taken = self.conn.execute("select pg_try_advisory_xact_lock(%s)", (WRITE,)).fetchone()[0]
+                taken = db.execute("select pg_try_advisory_xact_lock(%s)", (WRITE,)).fetchone()[0]
             else:
-                self.conn.execute(f"set local lock_timeout = {math.ceil(wait * 1000)}")
-                self.conn.execute("select pg_advisory_xact_lock(%s)", (WRITE,))
-                self.conn.execute("set local lock_timeout = 0")
+                db.execute(f"set local lock_timeout = {math.ceil(wait * 1000)}")
+                db.execute("select pg_advisory_xact_lock(%s)", (WRITE,)).fetchone()
+                db.execute("set local lock_timeout = 0")
         except errors.LockNotAvailable:
             taken = False
         if not taken:
@@ -266,39 +337,50 @@ class PostgresStore(Store):
         with self._tx():
             yield
 
-    @contextmanager
-    def _snapshot(self) -> Iterator[psycopg.Connection[Any]]:
-        with self._connection():
-            if self._depth:
-                yield self.conn
-                return
-            with self.conn.transaction():
-                self.conn.execute("set transaction isolation level repeatable read, read only")
-                yield self.conn
-
     def _all(self, sql: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:
         with self._connection() as db:
             return db.execute(sql, params).fetchall()
 
     @contextmanager
     def _connection(self) -> Iterator[psycopg.Connection[Any]]:
-        """The store's connection under its lock, a new one when the server dropped the last outside a write. A drop
-        under way is said in one line and nothing is tried again, so a write it cut off is never applied twice."""
-        with self._lock:
-            try:
-                if self.conn.broken and not self._depth:
-                    self.conn = connected(self.dsn)
-                    self.conn.execute("set search_path to cerebro")
-                yield self.conn
-            except errors.UndefinedTable as error:
-                if self._depth:  # said once the write is rolled back, where the session can be asked
-                    raise
-                raise self._missing(error) from None
-            except psycopg.Error as error:  # through a pooler, a drop can arrive as another error on a broken connection
-                if not self.conn.broken:
-                    raise
-                raise StoreLost(f"lost the connection to the {self.title} database ({error_line(error, self.dsn)})",
-                                self.docs_url) from None
+        """The connection this thread's call is on: inside another call, that one's, else an idle one, else a new one,
+        and one the server ended is replaced. A drop under way is said in one line and nothing is tried again, so a
+        write it cut off is never applied twice. A connection found lost is closed with every idle one, since a drop of
+        one is most often a drop of all, as a restart's or a hosted database's pause is."""
+        conn = getattr(self._inside, "conn", None)
+        taken = conn is None
+        try:
+            if taken:
+                with self._lock:
+                    conn = self._idle.pop() if self._idle else None
+                    if conn is not None and ended(conn):
+                        conn.close()
+                        self._let_go()
+                        conn = None
+                if conn is None:
+                    conn = connected(self.dsn)
+                    conn.execute("set search_path to cerebro")
+                self._inside.conn, self._inside.depth = conn, 0
+            yield conn
+        except errors.UndefinedTable as error:
+            if self._inside.depth:  # said once the write is rolled back, where the session can be asked
+                raise
+            raise self._missing(error) from None
+        except psycopg.Error as error:  # through a pooler, a drop can arrive as another error on a broken connection
+            if not conn.broken:
+                raise
+            raise StoreLost(f"lost the connection to the {self.title} database ({error_line(error, self.dsn)})",
+                            self.docs_url) from None
+        finally:
+            if taken and conn is not None:
+                self._inside.conn = None
+                with self._lock:
+                    if lost := conn.broken:
+                        self._let_go()
+                    if self._closed or lost:
+                        conn.close()
+                    else:
+                        self._idle.append(conn)
 
     # -- articles
     @staticmethod
@@ -309,8 +391,9 @@ class PostgresStore(Store):
         return str(row[0])
 
     @staticmethod
-    def _changed(db: psycopg.Connection[Any], kind: str, id: str) -> int:
-        return int(db.execute("insert into changes (kind, id) values (%s, %s) returning seq", (kind, id)).fetchone()[0])
+    def _changed(db: psycopg.Connection[Any], kind: str, id: str) -> psycopg.Cursor[Any]:
+        """The change row, its `seq` read only by a caller that fetches it."""
+        return db.execute("insert into changes (kind, id) values (%s, %s) returning seq", (kind, id))
 
     @staticmethod
     def _names(identity: Identity) -> list[str]:
@@ -355,8 +438,8 @@ class PostgresStore(Store):
 
     def delete_compilation(self, article: str, heading: str) -> None:
         with self._tx() as db:
-            if db.execute("delete from compilations where article_id = %s and heading = %s",
-                          (article, heading)).rowcount:
+            if db.execute("delete from compilations where article_id = %s and heading = %s returning 1",
+                          (article, heading)).fetchone():
                 self._changed(db, "article", article)
 
     def _set_field(self, article: str, name: str, prop: Property) -> None:
@@ -371,7 +454,8 @@ class PostgresStore(Store):
     def drop_field(self, article: str, name: str) -> None:
         with self._tx() as db:
             collection = self._collection(db, article)
-            if db.execute("delete from properties where article_id = %s and field = %s", (article, name)).rowcount:
+            if db.execute("delete from properties where article_id = %s and field = %s returning 1",
+                          (article, name)).fetchone():
                 self._reindex(db, collection, article, name, None)
                 self._changed(db, "article", article)
 
@@ -388,19 +472,18 @@ class PostgresStore(Store):
         if rows:
             db.cursor().executemany("insert into property_values values (%s, %s, %s, %s, %s)", rows)
 
+    # an article whole in one row: one statement reads one snapshot, so its parts and fields agree
+    WHOLE = ("select a.body, (select coalesce(json_agg(c.body order by c.position), '[]') from compilations c where "
+             "c.article_id = a.id), (select coalesce(json_object_agg(p.field, p.body order by p.field), '{}') from "
+             "properties p where p.article_id = a.id) from articles a")
+
     @staticmethod
-    def _assemble(db: psycopg.Connection[Any], id: str) -> Article | None:
-        row = db.execute("select body from articles where id = %s", (id,)).fetchone()
-        if row is None:
-            return None
-        parts = db.execute("select body from compilations where article_id = %s order by position", (id,)).fetchall()
-        props = db.execute("select field, body from properties where article_id = %s order by field", (id,)).fetchall()
-        return Article(identity_from(row[0]), [compilation_from(b) for (b,) in parts],
-                       {name: property_from(body) for name, body in props})
+    def _whole(row: tuple[Any, ...]) -> Article:
+        return Article(identity_from(row[0]), [compilation_from(body) for body in row[1]],
+                       {name: property_from(body) for name, body in row[2].items()})
 
     def article(self, id: str) -> Article | None:
-        with self._snapshot() as db:
-            return self._assemble(db, id)
+        return next((self._whole(row) for row in self._all(self.WHOLE + " where a.id = %s", (id,))), None)
 
     @staticmethod
     def _predicate(collection: str, where: Where) -> tuple[str, list[Any]]:
@@ -422,7 +505,7 @@ class PostgresStore(Store):
 
     def _query(self, collection: str, where: list[Where] | None = None, *, order_by: str | None = None,
                descending: bool = False, limit: int | None = None, offset: int = 0) -> list[Article]:
-        sql, params = "select a.id from articles a", []
+        sql, params = self.WHOLE, []
         if order_by is not None:  # a list orders by its least item, a number before any text
             sql += (" left join (select article_id, min(num) as n, min(txt) as t from property_values"
                     " where collection = %s and field = %s group by article_id) o on o.article_id = a.id")
@@ -441,9 +524,7 @@ class PostgresStore(Store):
             sql += " order by a.id"
         sql += " limit %s offset %s"
         params += [limit, offset]
-        with self._snapshot() as db:
-            found = [self._assemble(db, id) for (id,) in db.execute(sql, params).fetchall()]
-        return [a for a in found if a is not None]
+        return [self._whole(row) for row in self._all(sql, params)]
 
     def named(self, name: str) -> list[str]:
         return [id for (id,) in self._all("select id from articles where names @> array[%s]::text[] order by id",
@@ -466,7 +547,7 @@ class PostgresStore(Store):
     # -- first-party records
     def _keep(self, record: Record) -> None:
         with self._tx() as db:
-            seq = self._changed(db, "record", record.id)
+            seq = self._changed(db, "record", record.id).fetchone()[0]
             db.execute("insert into records values (%s, %s, %s, %s) on conflict (id) do update set source = "
                        "excluded.source, seq = excluded.seq, body = excluded.body",
                        (record.id, record.source, seq, json.dumps(asdict(record), default=str)))
@@ -494,6 +575,8 @@ class PostgresStore(Store):
         while page := self._all("select at, id, body from unread where source = %s and (at < %s or at = %s and "
                                 "id < %s) order by at desc, id desc limit 500", (source, last[0], last[0], last[1])):
             yield from (record_from(body) for _, _, body in page)
+            if len(page) < 500:
+                return
             last = page[-1][:2]
 
     # -- logs and state
@@ -545,6 +628,11 @@ class PostgresStore(Store):
         row = self._all("select value from state where key = %s", (key,))
         return row[0][0] if row else None
 
+    def states(self, keys: Iterable[str]) -> dict[str, Any]:
+        keys = list(dict.fromkeys(keys))
+        found = dict(self._all("select key, value from state where key = any(%s)", (keys,)))
+        return {key: found.get(key) for key in keys}
+
     def states_ending(self, suffix: str) -> list[str]:
         return [row[0] for row in self._all("select key from state where right(key, %s) = %s", (len(suffix), suffix))]
 
@@ -571,28 +659,28 @@ class PostgresStore(Store):
         return int(self._all("select coalesce(max(seq), 0) from changes")[0][0])
 
     def changed_since(self, cursor: int) -> tuple[list[tuple[str, str]], int]:
-        with self._snapshot() as db:  # the cursor it gives is the last change it read, never a later one
-            rows = db.execute("select kind, id from changes where seq > %s group by kind, id order by max(seq)",
-                              (cursor,)).fetchall()
-            later = db.execute("select coalesce(max(seq), 0) from changes").fetchone()[0]
+        rows, later = self._all(  # one statement: the cursor it gives is the last change it read, never a later one
+            "select coalesce(json_agg(json_build_array(kind, id) order by last), '[]'), (select coalesce(max(seq), 0) "
+            "from changes) from (select kind, id, max(seq) as last from changes where seq > %s group by kind, id) c",
+            (cursor,))[0]
         return [(kind, id) for kind, id in rows], max(int(later), cursor)
 
     # -- backing up, for cerebro upgrade: a copy of each schema in the same database, named for the label
     def backup(self, label: str) -> str:
         """A copy of Cerebro's tables and Factoid's, as one snapshot read them, each in a schema `<schema>@<label>`, in
         place of a copy an upgrade stopped before it named it."""
-        with self._connection(), self.conn.transaction():
-            self.conn.execute("set transaction isolation level repeatable read")
+        with self._connection() as db, db.transaction():
+            db.execute("set transaction isolation level repeatable read")
             self.drop_backup(label)
             for schema in self._held(SCHEMAS):
-                copied(self.conn, schema, f"{schema}@{label}")
+                copied(db, schema, f"{schema}@{label}")
         return label
 
     def drop_backup(self, label: str) -> None:
-        with self._connection():
+        with self._connection() as db:
             for schema in SCHEMAS:
                 copy = sql.Identifier(f"{schema}@{label}")
-                self.conn.execute(sql.SQL("drop schema if exists {} cascade").format(copy))
+                db.execute(sql.SQL("drop schema if exists {} cascade").format(copy))
 
     def restore(self, reference: str, check: Callable[[], None] = lambda: None) -> None:
         """In one write, `check` first: each schema dropped, and its copy named in its place."""
