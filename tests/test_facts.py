@@ -758,9 +758,8 @@ class Valve(Fact):
     handler.close()
 
 
-def test_facts_read_together_come_back_as_factoid_reads_each_one_alone(tmp_path: Path,
-                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
-    from factoid.store import Store
+def test_facts_read_together_are_each_as_factoid_reads_it_alone(tmp_path: Path) -> None:
+    from cerebro.facts import _loaded
 
     (tmp_path / "facts").mkdir()
     (tmp_path / "facts" / "kinds.py").write_text(KINDS)
@@ -773,21 +772,14 @@ def test_facts_read_together_come_back_as_factoid_reads_each_one_alone(tmp_path:
     models.pairs = "duplicate"  # said again at an earlier passage than its first quote's
     handler.extract(Record(id="b", source="mail", revision="1", at="2026-11-03T09:00:00Z", keys={"project": ["Atlas"]},
                            body="Vega leads the review, as agreed."))
-    models.pairs = "contradicts"
+    models.pairs = "supersedes"
     handler.extract(Record(id="c", source="mail", revision="1", at="2026-11-04T09:00:00Z",
                            body="The launch review moved to March 10."))
-    handler.extract(replace(part, revision="2", body="Rook ships the valve late."))  # Kai's fact is replaced
-
-    def read() -> list[Any]:
-        return [handler.facts(latest=None), handler.facts(source="notes", record="memo-3", latest=None),
-                handler.facts(keys={"project": ["Atlas"]}, latest=False), handler.facts(since="2026-11-02T00:00:00Z")]
-
-    together = read()
-    assert any(len(f.quotes) == 2 for f in together[0]) and len({f.status for f in together[0]}) == 3
-    monkeypatch.setattr(Store, "fact_rows", lambda self, ids: [r for id in ids if (r := self.fact_row(id))])
-    monkeypatch.setattr(Store, "quotes_of", lambda self, ids: [r for id in ids for r in self.quotes(id)])
-    monkeypatch.setattr(Store, "mentions_of", lambda self, ids: [r for id in ids for r in self.mentions(id)])
-    assert read() == together
+    app, ids = handler.app, handler.app.store.all_fact_ids()
+    together = [(type(f), vars(f)) for f in _loaded(app, ids)]
+    assert together == [(type(f), vars(f)) for f in map(app.load_fact, ids)]
+    assert {"superseded", "current"} <= {f["status"] for _, f in together} and any(
+        len({q.passage_n for q in f["quotes"]}) > 1 and f["mentions"] for _, f in together)
     handler.close()
 
 
