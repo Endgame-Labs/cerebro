@@ -23,6 +23,7 @@ from .run import WROTE_NOTHING
 from .runner import KEPT_FAILED, STOPPED
 
 if TYPE_CHECKING:
+    from .agent import Agent
     from .app import Cerebro
 
 __all__ = ["cap_line", "gather", "price_line"]
@@ -123,6 +124,22 @@ def _reason(rows: list[dict[str, Any]], article: str, target: str) -> str:
             if row.get("target") == wanted and row.get("status") not in GOOD:
                 return str(row.get("note") or row.get("status") or "")
     return ""
+
+
+def runs_on(workspace: Cerebro, agents: list[Agent]) -> dict[tuple[str, str], list[str]]:
+    """The articles each of `agents` runs on, by its id and target: its target, each article of it when it is a
+    collection, and a subagent's composers' articles too."""
+    collections = set(workspace.store.collections())
+
+    def articles_of(target: str) -> list[str]:
+        return [target, *(a.identity.id for a in workspace.store.query(target))] if target in collections else [target]
+
+    composers: dict[str, list[str]] = {}
+    for agent in workspace.agents:
+        for sub in agent.subagent_ids:
+            composers.setdefault(sub, []).append(agent.target)
+    return {(agent.id, agent.target): list(dict.fromkeys(a for target in [agent.target, *composers.get(agent.id, [])]
+                                                         for a in articles_of(target))) for agent in agents}
 
 
 def held_runs(waiting: dict[str, tuple[str, str, str]], states: dict[str, Any], runs: dict[str, list[dict[str, Any]]],
@@ -239,24 +256,12 @@ def gather(workspace: Cerebro, status: dict[str, Any], spend: Spend) -> dict[str
     now = workspace.clock()
     zone = zone_of(workspace.settings)
     runs = runs_by_agent(workspace)
-    collections = set(workspace.store.collections())
-
-    def articles_of(target: str) -> list[str]:
-        return [target, *(a.identity.id for a in workspace.store.query(target))] if target in collections else [target]
-
-    composers: dict[str, list[str]] = {}  # a subagent runs on its composer's articles, so those are looked at too
-    for agent in workspace.agents:
-        for sub in agent.subagent_ids:
-            composers.setdefault(sub, []).append(agent.target)
-    waiting = {}  # the state key of each wait compile may keep for an agent's run on an article after it failed
-    for agent in workspace.agents:
-        if not any(row.get("status") == "failed" for row in runs.get(agent.id) or []):
-            continue  # compile clears an agent's wait on an article when a run there does not fail, one by one
-        targets = [agent.target, *composers.get(agent.id, [])]
-        for article in dict.fromkeys(a for target in targets for a in articles_of(target)):
-            waiting[f"failing:{agent.id}:{article}"] = (agent.id, article, agent.target)
-    failed = [f"failed:{name}" for name in workspace.connectors]
-    states = workspace.store.states([STOPPED, *waiting, *failed, KEPT_FAILED, RETRY])
+    # compile clears an agent's wait on an article when a run there does not fail, so only one that failed waits
+    on = runs_on(workspace, [a for a in workspace.agents if any(r.get("status") == "failed" for r in runs.get(a.id) or [])])
+    waiting = {f"failing:{agent}:{article}": (agent, article, target)  # where compile keeps a wait after a failure
+               for (agent, target), articles in on.items() for article in articles}
+    states = workspace.store.states([STOPPED, *waiting, *(f"failed:{n}" for n in workspace.connectors), KEPT_FAILED,
+                                     RETRY])
     data: dict[str, Any] = {
         "id": str(workspace.settings.get("id") or ""),
         "timezone": str(workspace.settings.get("timezone") or "UTC"),
