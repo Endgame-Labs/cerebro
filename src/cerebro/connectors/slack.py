@@ -428,7 +428,7 @@ class _Directory:
     team_url: str
     users: dict[str, _User | None] = field(default_factory=dict)
     channels: dict[str, _Channel] = field(default_factory=dict)
-    scope: list[_Channel] | None = None  # the channels a pass reads, as `_scope` first gives them
+    scope: list[_Channel] | None = None  # the channels a pass reads, as `_scope` gave them since the last listing
 
 
 @dataclass
@@ -879,7 +879,7 @@ class SlackConnector(Connector):
 
     def _scope(self, d: _Directory) -> list[_Channel]:
         """The channels a pass reads, the most active first: listed, yours, and those `bound` gives, when it does,
-        asked once for each read of the directory."""
+        asked once for each listing and each read of the directory."""
         if d.scope is None:
             given = None if self.bound is None else self.bound()
             bound = None if given is None else {_entry(v).casefold() for v in given}
@@ -1096,6 +1096,8 @@ class SlackConnector(Connector):
     def list(self, since: str | None = None) -> Listing:
         self._waited = 0.0
         self.notices = []
+        if self._directory is not None:  # a listing works out its channels afresh, as a resumed pass must
+            self._directory.scope = None
         state, progress = self._decode(since) if since is not None else (None, None)
         removed: list[str] = []
         if progress is None:
