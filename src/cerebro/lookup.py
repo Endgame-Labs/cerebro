@@ -1129,8 +1129,8 @@ class StoreLookup(Lookup):
                     result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
                 if compiled := compiled_at(article):
                     result.compiled_at[article.identity.id] = self._in_zone(compiled)
-                    since = reads(self.store, self.extraction, article.identity.id,  # type: ignore[arg-type]
-                                  since=_after_last_run(article)) if mine else []
+                    after = _after_last_run(article)
+                    since = [f for f in mine if said_last(f) >= after]  # as `since` keeps them
                     result.facts_since_compiled[article.identity.id] = len(since)
                     if since:
                         result.since_written[article.identity.id] = since
