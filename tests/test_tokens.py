@@ -234,9 +234,11 @@ def test_a_token_name_cerebro_does_not_take_is_refused_in_one_line(tmp_path: Pat
     assert workspace.store.rows("serve-tokens") == []
 
 
-def test_a_check_takes_only_a_bearer_token_of_the_prefix_and_stamps_when_it_was_last_used(tmp_path: Path) -> None:
-    times = iter(["2026-11-17T09:00:00+00:00", "2026-11-17T10:00:00+00:00", "2026-11-17T10:00:00+00:00"])
-    keeper = Tokens(workspace_at(tmp_path / "workspace").store, lambda: datetime.fromisoformat(next(times)))
+def test_a_check_takes_only_a_bearer_token_of_the_prefix_and_saves_its_last_use_once_a_minute(tmp_path: Path) -> None:
+    times = iter(["2026-11-17T09:00:00+00:00", "2026-11-17T10:00:30+00:00", "2026-11-17T10:00:50+00:00",
+                  "2026-11-17T10:01:05+00:00"])
+    store = workspace_at(tmp_path / "workspace").store
+    keeper = Tokens(store, lambda: datetime.fromisoformat(next(times)))
     made = keeper.make("agent-a")
     assert keeper.live()[0].used == ""
     for wrong in ("", made.token, f"Basic {made.token}", "Bearer", f"Bearer {made.token[len(PREFIX):]}",
@@ -245,6 +247,10 @@ def test_a_check_takes_only_a_bearer_token_of_the_prefix_and_stamps_when_it_was_
     assert keeper.live()[0].used == ""
     assert keeper.check(f"bearer   {made.token} ") == Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:00:00Z")
     assert keeper.live() == [Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:00:00Z")]
+    mark = store.cursor()
+    assert keeper.check(f"Bearer {made.token}") is not None and store.cursor() == mark  # the same minute: no write
+    assert keeper.check(f"Bearer {made.token}") is not None and store.cursor() > mark
+    assert keeper.live() == [Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:01:00Z")]
 
 
 def test_tokens_new_prints_the_token_once_and_list_and_revoke_never_show_it(tmp_path: Path) -> None:
@@ -596,8 +602,7 @@ def test_a_token_planted_in_every_place_it_could_reach_is_absent_from_each(
             patch.setattr(workspace, "read", broken)
             responses["a tool that raises"] = session.post("tools/call", {"name": "read",
                                                                           "arguments": {"ids": ["x"]}})
-            patch.setattr(workspace.store, "state", lambda key: None)
-            patch.setattr(workspace.store, "set_state", broken)  # the check itself fails, the token in hand
+            patch.setattr(workspace.store, "latest", broken)  # the check itself fails, the token in hand
             responses["a check that raises"] = session.post("tools/call", {"name": "find",
                                                                            "arguments": {"name": "A"}})
         workspace.revoke_token("agent-a")

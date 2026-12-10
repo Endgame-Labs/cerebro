@@ -75,7 +75,7 @@ __all__ = ["API", "BODY_CAP", "CALLER_KEY", "HEALTH", "HIDDEN", "LOG", "LOOPBACK
 PREFIX = "cbt_"
 BYTES = 32  # 256 bits
 LOG = "serve-tokens"
-USED = "serve-tokens/used/"  # the state key of when a name's token was last used, followed by the name
+USED = "serve-tokens/used/"  # the state key of when a name's token was last used, to the minute, followed by the name
 RESERVED = ("you", "mcp")  # the names Cerebro gives the local caller at a terminal and over MCP with no token
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SHAPE = re.compile(re.escape(PREFIX) + r"[A-Za-z0-9_-]{43}")  # a token wherever it sits in a string
@@ -287,6 +287,7 @@ class Tokens:
 
     def __init__(self, store: Store, clock: Clock):
         self.store, self.clock = store, clock
+        self._saved: dict[str, str] = {}  # by token id, the minute of its use this object last saved
 
     def _live(self) -> list[dict[str, Any]]:
         return [row.data for row in self.store.latest(LOG, key="name") if row.data.get("hash")]
@@ -336,7 +337,8 @@ class Tokens:
 
     def check(self, authorization: str | None) -> Token | None:
         """The live token an `Authorization: Bearer` header carries, or None. Every live hash is compared, in
-        constant time, so how long a check takes says nothing of how near a guess came. A match stamps its use."""
+        constant time, so how long a check takes says nothing of how near a guess came. A match stamps its use, to
+        the minute, saved at most once a minute: every check reads the live tokens, so a revoke holds at once."""
         scheme, _, presented = (authorization or "").strip().partition(" ")
         presented = presented.strip()
         if scheme.lower() != "bearer" or not presented.startswith(PREFIX):
@@ -348,11 +350,11 @@ class Tokens:
                 found = row
         if found is None:
             return None
-        at = stamp(self.clock())
-        key, used = USED + found["name"], {"id": found["id"], "at": at}
-        if self.store.state(key) != used:
+        at = stamp(self.clock().replace(second=0, microsecond=0))
+        if self._saved.get(found["id"]) != at:
             with contextlib.suppress(StoreBusy, StoreUnwritable), self.store.brief_wait(0):  # never held: a later request stamps it
-                self.store.set_state(key, used)
+                self.store.set_state(USED + found["name"], {"id": found["id"], "at": at})
+                self._saved[found["id"]] = at
         return Token(found["name"], found["made"], at)
 
     def may_serve(self, host: str) -> bool:
