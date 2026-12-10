@@ -1405,8 +1405,8 @@ class Counts:
             return {name: n for name, n in counts.items() if n}
 
     def waiting(self, fresh: bool = True) -> int:
-        """The proposals waiting for a person. Not `fresh`, while another call counts them, the last count, which is
-        at most that call behind: a call that may have filed or decided one asks `fresh`, so it sees its own."""
+        """The proposals waiting for a person. Not `fresh`, while another call counts them, the last count, however
+        old it is: a call that may have filed or decided one asks `fresh`, so it sees its own."""
         if not self._lock.acquire(blocking=fresh or (last := self._waited) is None):
             return last[2]
         try:
