@@ -23,6 +23,7 @@ from cerebro import store as store_module
 from cerebro.app import Cerebro
 from cerebro.cli import main
 from cerebro.connector import Record
+from cerebro.facts import Extracted
 from cerebro.fakes import FakeExtraction, FakeSecrets
 from cerebro.private import UPGRADE_LOCK, tighten
 from cerebro.project import load
@@ -269,16 +270,22 @@ def test_revert_goes_through_after_read_only_calls_and_refuses_once_something_ca
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from test_mcp_unreadable import call, over_stdio
 
+    class Embeds(FakeExtraction):  # a search that spends, as Factoid's embedding of its words does
+        def search_spent(self, text: str, top_k: int = 10, **options: Any) -> tuple[list[Any], Extracted]:
+            return self.search(text, top_k, **options), Extracted([], input_tokens=1_000)
+
     root = tmp_path / "ws"
     _made_by(max(os.listdir(FIXTURES), key=release), root)
     with _opens(root) as workspace:
         token = workspace.make_token("app").token
     before = _held(root)
     upgrade.upgrade(root)
-    monkeypatch.setattr("cerebro.cli.open_workspace", _opens)
+    monkeypatch.setattr("cerebro.cli.open_workspace",
+                        lambda root: Cerebro(root, extraction=Embeds(), secrets=FakeSecrets()))
     replies = over_stdio(monkeypatch, lambda: CliRunner().invoke(main, ["mcp", "--workspace", str(root)]),
-                         [call(2, "find", '{"name":"apollo"}')], {"hello", 2})
-    assert not replies[2]["result"].get("isError"), replies[2]
+                         [call(2, "find", '{"name":"apollo"}'), call(3, "query", '{"matching":"apple"}')],
+                         {"hello", 2, 3})
+    assert not any(replies[id]["result"].get("isError") for id in (2, 3)), replies
     with _opens(root) as workspace:  # a request over HTTP stamps its token's use
         assert Tokens(workspace.store, workspace.clock).check(f"Bearer {token}") is not None
     upgrade.revert(root)

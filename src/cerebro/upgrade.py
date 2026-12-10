@@ -28,6 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from .budget import LOG as SPEND
 from .clock import system_clock
 from .errors import CerebroError
 from .facts import STATE as FACTOID
@@ -439,12 +440,12 @@ def _reverted(root: Path, settings: dict[str, Any]) -> list[str]:
     store = open_store(root, settings)
     from .mcp import STORE_MARK  # here, not under the store's lock, and for a revert alone: it is slow to import
 
-    read = {("log", REQUESTS), ("state", STORE_MARK)}
+    read = {("log", REQUESTS), ("log", SPEND), ("state", STORE_MARK)}
 
     def unchanged() -> None:
         """Refuse a store that holds what came in since the upgrade backed it up, but its leases and release, which
-        the upgrade wrote itself, and what a read-only caller leaves: the request log, the MCP server's mark of the
-        store, and when a token was last used."""
+        the upgrade wrote itself, and what a read-only caller leaves: the request log, what a search spent, the MCP
+        server's mark of the store, and when a token was last used."""
         if [(kind, key) for kind, key in store.changed_since(manifest["cursor"])[0] if (kind, key) not in read
                 and not (kind == "state" and (key.startswith(("lease:", USED)) or key == RELEASE))]:
             raise UpgradeError("the store holds what came in since the upgrade, such as a pass's records or what "
