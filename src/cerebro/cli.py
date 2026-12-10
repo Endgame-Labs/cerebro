@@ -4814,6 +4814,7 @@ def distill(source: str | None, root: Path | None) -> None:
     """Check the sources now, or the one --source names, whatever their refresh:, and extract facts from
     what they list. No agent runs."""
     with open_workspace(root) as workspace:
+        workspace.open_facts()  # its pass writes facts: refused before its first line
         _echo(f"workspace {workspace.root}", cap=None)
         from .first_run import distill_line
 
