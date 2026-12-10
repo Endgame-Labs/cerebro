@@ -142,6 +142,26 @@ def test_a_write_from_another_thread_is_not_held_while_sync_reads_the_articles(
     assert held == [False] and found(index, "apollo") == ["projects/apollo#0"]
 
 
+def test_a_sync_that_finds_another_sync_marked_while_it_read_reads_on_and_indexes_every_earlier_write(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    with SQLiteStore() as store:
+        index = SQLiteIndex(store)
+        store.create(Identity("things/xray", "things", "Xray"))
+        sync(index, store)
+        store.write_compilation(Compilation("things/xray", "Overview", "Its second words.", by="things/article"))
+        theirs = store.cursor()  # where another process's sync, which read before the next write, marks
+        store.create(Identity("things/yankee", "things", "Yankee"))
+        read = store.article
+
+        def reading(id: str) -> object:
+            if index.synced(ARTICLES) < theirs:
+                index.mark(ARTICLES, theirs)
+            return read(id)
+
+        monkeypatch.setattr(store, "article", reading)
+        assert sync(index, store) == store.cursor() and found(index, "yankee") == ["things/yankee#0"]
+
+
 def test_sync_reads_a_store_whose_cursor_moved_back_as_after_a_revert(monkeypatch: pytest.MonkeyPatch) -> None:
     with SQLiteStore() as store:
         index = SQLiteIndex()  # an index of its own, which the store's restore leaves as it was
