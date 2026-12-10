@@ -169,7 +169,7 @@ Neon's pooled address, whose host has `-pooler` in it, and Supabase's transactio
 
 Run `cerebro upgrade` on the workspace first, if it says an upgrade is due. Once it's on Postgres, Cerebro takes its data as this release's and won't say an upgrade is due.
 
-Then save the connection string, as above, and set the store in the workspace's `settings.yaml`:
+Then set the store in the workspace's `settings.yaml`:
 
 ```yaml
 store:
@@ -185,6 +185,8 @@ store     class postgres
 agents    0 agent files, each instructions to a model
 trusted   .../team-wiki
 ```
+
+Then save the connection string, as above.
 
 Cerebro doesn't copy a workspace's SQLite data into Postgres. A workspace you already have starts empty there.
 
