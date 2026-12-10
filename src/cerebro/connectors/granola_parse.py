@@ -21,8 +21,8 @@ from typing import Any
 
 from ..errors import CerebroError
 
-__all__ = ["Meeting", "Person", "ReplyError", "Turn", "clock", "parse_folders", "parse_meetings", "parse_people",
-           "parse_time", "parse_transcript"]
+__all__ = ["Meeting", "Person", "ReplyError", "Turn", "clock", "next_page", "parse_folders", "parse_meetings",
+           "parse_people", "parse_time", "parse_transcript"]
 
 
 class ReplyError(CerebroError, ValueError):
@@ -69,6 +69,7 @@ class Turn:
 _MEETING = re.compile(r"<meeting\b([^>]*?)(?:/>|>(.*?)</meeting>)", re.DOTALL)
 _NOTE = re.compile(r"<(?:note|document|item|result)\b([^>]*?)(?:/>|>(.*?)</(?:note|document|item|result)>)",
                    re.DOTALL)
+_PAGINATION = re.compile(r"<pagination\b([^>]*?)/?>")
 _FOLDER = re.compile(r"<folder\b([^>]*?)(?:/>|>(.*?)</folder>)", re.DOTALL)
 _ATTRIBUTE = re.compile(r"""([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _IN_BRACKETS = re.compile(r"<([^<>\s@,;&]+@[^<>\s@,;&]+)>")
@@ -314,7 +315,8 @@ def _meetings_json(top: Any) -> list[Meeting] | None:
 
 
 def parse_meetings(text: str, structured: Any = None) -> list[Meeting]:
-    """The meetings of a `list_meetings` or `get_meetings` reply. Raises `ReplyError` for one that does not read."""
+    """The meetings of a `search_meetings` or `get_meetings` reply, never one still to come, which the reply lists
+    apart. Raises `ReplyError` for one that does not read."""
     top = _json(text, structured)
     if isinstance(top, (list, dict)) and (found := _meetings_json(top)) is not None:
         return found
@@ -332,8 +334,9 @@ def parse_meetings(text: str, structured: Any = None) -> list[Meeting]:
             calendar_event_id=_first(attrs.get("calendar_event_id", ""), attrs.get("calendar_id", ""),
                                      attrs.get("calendareventid", ""), _child(body, "calendar_event_id")),
             url=_first(attrs.get("url", "")),
-            start=parse_time(_first(*(attrs.get(k, "") for k in ("date", "start", "start_time", "created_at",
-                                                                    "time")), _child(body, "date", "start_time"))))
+            start=parse_time(_first(*(attrs.get(k, "") for k in ("meeting_at", "date", "start", "start_time",
+                                                                    "created_at", "time")),
+                                    _child(body, "date", "start_time"))))
         if (people := _tag_text(body, "known_participants", "attendees", "participants")) is not None:
             meeting.people, meeting.participants = parse_people(unescape(people)), True
         if (summary := _tag_text(body, "summary")) is not None:
@@ -348,6 +351,13 @@ def parse_meetings(text: str, structured: Any = None) -> list[Meeting]:
     if not out and _OPEN_MEETING.search(text):
         raise ReplyError("the granola reply has meetings that do not read")
     return out
+
+
+def next_page(text: str) -> str:
+    """The cursor to the next page of a `search_meetings` reply, or "" on its last."""
+    found = _PAGINATION.search(text)
+    said = attributes(found[1]) if found else {}
+    return said.get("next_cursor", "") if said.get("has_more", "").lower() == "true" else ""
 
 
 def parse_folders(text: str, structured: Any = None) -> list[tuple[str, str]]:

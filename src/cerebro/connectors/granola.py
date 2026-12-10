@@ -2,7 +2,7 @@
 
 The connector reaches Granola through one function handed in, `call(tool, arguments)`, which sends a tool call to
 the MCP server on the stored login and gives the reply. It never reads a key, never opens a connection, and calls
-only the four tools that read: `list_meeting_folders`, `list_meetings`, `get_meetings` and `get_meeting_transcript`.
+only the four tools that read: `list_meeting_folders`, `search_meetings`, `get_meetings` and `get_meeting_transcript`.
 Any other tool name is refused before it is sent.
 
 One meeting is two records: `notes:<id>` with its summary and your notes, and
@@ -13,16 +13,17 @@ url the meeting in Granola, and its keys are what an article reads its facts by:
 domains, the meeting id and the calendar event id. Its fields carry what a later merge with another source's call
 needs: the start, the attendees and those from outside your company, and the calendar event id.
 
-A listing asks `list_meetings` as far back as the source's depth, 90 days unless it says otherwise, once for each folder
-`select` names or once in all. That listing has no bodies and costs one call. Only a meeting that is new, that
+A listing asks `search_meetings` as far back as the source's depth, 90 days unless it says otherwise, once for each
+folder `select` names or once in all, and follows every page it gives. That listing has no bodies and costs one call a
+page, and a meeting still to come, which it gives apart, is not listed. Only a meeting that is new, that
 Granola says changed, or that changed less than three days before the last check with nothing to tell by, is read
 with `get_meetings`, ten ids a call, and has its transcript asked for; a record is listed when its revision moved.
 A meeting the listing no longer holds, deleted, out of the login's sight or older than the window, is in `removed`.
 The cursor carries each meeting's change time and short hashes of its revisions, never a title, a name or a word
 said, so the connector keeps nothing of a meeting between calls.
 
-A curator may ask it `meetings` and `meetings_by_domain`, as `QUESTIONS` says: one `list_meetings` over the days the
-question names, for the meetings you captured or sat in, once for each folder `select` names, and one row for each
+A curator may ask it `meetings` and `meetings_by_domain`, as `QUESTIONS` says: one `search_meetings` over the days the
+question names, for the meetings you attended, once for each folder `select` names, and one row for each
 outside domain of their attendees, as `questions.rows` makes them, never a title, a note or a word said. Only your
 own Granola answers: one whose source file names a colleague as its owner gives no rows.
 """
@@ -47,14 +48,14 @@ from ..connector import CursorError as SharedCursorError
 from ..errors import CerebroError
 from ..source import SourceError, SourceFile
 from .connecting import Connecting, Way
-from .granola_parse import Meeting, ReplyError, Turn, clock, parse_folders, parse_meetings, parse_transcript
+from .granola_parse import Meeting, ReplyError, Turn, clock, next_page, parse_folders, parse_meetings, parse_transcript
 from .mcp_source_client import ToolRefused
 from .questions import LATEST, MOST_ENGAGED, Conversation, Days, asked, rows
 
 __all__ = ["READ_TOOLS", "CursorError", "FolderNotFound", "GranolaConnector", "GranolaError", "NotLoggedIn",
            "Reply", "ReplyError", "ToolError", "WriteRefused", "notes_text", "transcript_text"]
 
-READ_TOOLS = ("list_meeting_folders", "list_meetings", "get_meetings", "get_meeting_transcript")
+READ_TOOLS = ("list_meeting_folders", "search_meetings", "get_meetings", "get_meeting_transcript")
 NOTES, TRANSCRIPT = "notes:", "transcript:"
 SOURCE_KEYS = ("auth", "url", "extract", "ingest", "default_window", "owner", "select", "refresh")
 SELECT_KEYS = ("folders",)
@@ -79,8 +80,8 @@ QUESTIONS = {
 }
 MAX_ASK_DAYS = 90
 TAKES = {"meetings": {"days": Days(30, 1, MAX_ASK_DAYS)}, "meetings_by_domain": {"days": Days(90, 1, MAX_ASK_DAYS)}}
-# What `list_meetings` is asked for in a question: only the meetings of the login's own person.
-INVOLVEMENT = {"captured_by_me": True, "listed_as_participant": True}
+# What `search_meetings` is asked for in a question: only the meetings the login's own person attended.
+MINE = {"attended_only": True}
 _EXPIRED = ("token expired", "token has expired", "unauthorized", "unauthenticated", "invalid_token", "invalid token")
 
 
@@ -158,6 +159,13 @@ def transcript_text(meeting: Meeting, turns: Sequence[Turn]) -> str:
         said = " ".join(turn.text.split())  # one line a turn, so a turn cannot forge the next
         lines += ["", f"{mark}{' '.join((turn.speaker or 'Speaker').split())}: {said}"]
     return "\n".join(lines)
+
+
+def _days(start: datetime, end: datetime) -> dict[str, str]:
+    """The days `search_meetings` reads, as `YYYY-MM-DD`, a day wider at each end: it reads a day in its user's zone,
+    which may not be UTC."""
+    return {"from_date": (start - timedelta(days=1)).date().isoformat(),
+            "to_date": (end + timedelta(days=1)).date().isoformat()}
 
 
 def _sha(text: str) -> str:
@@ -265,25 +273,27 @@ class GranolaConnector(Connector):
         return ids
 
     def _listing(self, now: datetime, floor: datetime | None = None, *, mine: bool = False) -> dict[str, Meeting]:
-        """Every meeting the window holds, by id, each once, from the listing alone: from `floor` when one is
-        given, and else from as far back as the source's depth; only those you captured or sat in when `mine`."""
+        """Every meeting the window holds, by id, each once, from every page of the listing alone: from `floor`
+        when one is given, and else from as far back as the source's depth; only those you attended when `mine`."""
         if floor is None:
             floor = self.depth.reach(now)[0] or EPOCH
         found: dict[str, Meeting] = {}
         for folder in self._folder_ids():
-            arguments: dict[str, Any] = {"time_range": "custom", "custom_start": _stamp(floor),
-                                         "custom_end": _stamp(now)}
+            arguments: dict[str, Any] = _days(floor, now)
             if folder:
                 arguments["folder_id"] = folder
             if mine:
-                arguments["involvement"] = dict(INVOLVEMENT)
-            reply = self._ask("list_meetings", arguments)
-            if reply.is_error:
-                raise self._failed("list_meetings")
-            for meeting in parse_meetings(reply.text, reply.structured):
-                # Granola reads a range by day, so a meeting earlier on the first day comes back too.
-                if meeting.start is None or meeting.start >= floor:
-                    found.setdefault(meeting.id, meeting)
+                arguments |= MINE
+            while arguments:
+                reply = self._ask("search_meetings", arguments)
+                if reply.is_error:
+                    raise self._failed("search_meetings")
+                for meeting in parse_meetings(reply.text, reply.structured):
+                    # Granola reads a range by whole days, so a meeting before the floor comes back too.
+                    if meeting.start is None or meeting.start >= floor:
+                        found.setdefault(meeting.id, meeting)
+                after = next_page(reply.text)
+                arguments = {"cursor": after} if after else {}  # a cursor keeps the range and filters it was given
         return found
 
     def _details(self, ids: Sequence[str], *, strict: bool = False) -> dict[str, Meeting]:
@@ -441,7 +451,7 @@ class GranolaConnector(Connector):
     questions = QUESTIONS
 
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
-        """A curator's question, as `QUESTIONS` lists them: the meetings `list_meetings` gives over the days the
+        """A curator's question, as `QUESTIONS` lists them: the meetings `search_meetings` gives over the days the
         question names, through the same read `list` makes and nothing more, so no note or transcript is read.
         Each meeting is one you attended, since only yours are asked for; Granola names no organizer and, without
         a transcript, no speaker, so a row tells no sides and no sender. A colleague's Granola gives no rows."""
