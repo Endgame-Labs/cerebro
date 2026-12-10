@@ -28,7 +28,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from cerebro.cli import main
 from cerebro.search import DurableIndex
 from cerebro.secrets import open_secrets
-from cerebro.store import SchemaError, Store, StoreBusy, StoreError, open_store, store_exists
+from cerebro.store import SchemaError, Store, StoreBusy, StoreError, busy_line, open_store, store_exists
 from cerebro.suites.index import *
 from cerebro.suites.store import *
 
@@ -410,6 +410,29 @@ def test_a_burst_of_calls_holds_four_connections_at_most_and_each_call_waits_its
         writer.join(10)
     assert sum(not wire.closed for wire in wires) == 4  # the one a new database's open checks its session on is closed
     assert wired.states(f"n{n}" for n in range(12)) == {f"n{n}": n for n in range(12)}
+
+
+def test_a_call_that_waits_the_stores_wait_for_a_connection_says_the_store_is_busy(
+        dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from cerebro_store_postgres import store as module
+
+    monkeypatch.setattr(module, "CONNECTIONS", 1)
+    monkeypatch.setattr(module, "WAIT", 0.1)
+    said: list[str] = []
+
+    def read() -> None:
+        try:
+            store.state("n")
+        except StoreBusy as busy:
+            said.append(str(busy))
+
+    with PostgresStore(dsn, "wiki-1") as store, store.exclusive():  # the one connection is in a call
+        reader = threading.Thread(target=read)
+        reader.start()
+        reader.join(2)
+    assert said == [busy_line(None)]
 
 
 def test_a_store_whose_connections_are_past_the_first_1024_files_of_its_process_reads_as_any_other(dsn: str) -> None:

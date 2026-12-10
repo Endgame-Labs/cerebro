@@ -373,12 +373,13 @@ class PostgresStore(Store):
     @contextmanager
     def _connection(self) -> Iterator[psycopg.Connection[Any]]:
         """The connection this thread's call is on: inside another call, that one's, else an idle one, else a new one,
-        once fewer than `CONNECTIONS` are in calls. One the server ended while it was idle, as a restart or a hosted
-        database's pause does, is closed and replaced before a call takes it. A drop under way is said in one line and
-        nothing is tried again, so a write it cut off is never applied twice."""
+        once fewer than `CONNECTIONS` are in calls: a call that waits `WAIT` seconds for that says the store is busy.
+        One the server ended while it was idle, as a restart or a hosted database's pause does, is closed and replaced
+        before a call takes it. A drop under way is said in one line and nothing is tried again, so a write it cut off
+        is never applied twice."""
         conn = getattr(self._inside, "conn", None)
-        if taken := conn is None:
-            self._slots.acquire()
+        if (taken := conn is None) and not self._slots.acquire(timeout=WAIT):
+            raise StoreBusy(busy_line(None))
         try:
             if taken:
                 with self._lock:

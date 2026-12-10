@@ -451,7 +451,7 @@ def held_open(workspace: Cerebro) -> Iterator[Reader]:
     finally:
         workspace.reader = None
         done.set()
-        keeper.join()
+        keeper.join(timeout=5)
         with contextlib.suppress(StoreBusy):
             reader.hold(keep=False)
 
