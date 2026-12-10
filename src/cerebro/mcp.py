@@ -1407,11 +1407,9 @@ class Counts:
     def waiting(self, fresh: bool = True) -> int:
         """The proposals waiting for a person. Not `fresh`, while another call counts them, the last count, which is
         at most that call behind: a call that may have filed or decided one asks `fresh`, so it sees its own."""
-        if not fresh and (last := self._waited) is not None:
-            if not self._lock.acquire(blocking=False):
-                return last[2]
-            self._lock.release()
-        with self._lock:
+        if not self._lock.acquire(blocking=fresh or (last := self._waited) is None):
+            return last[2]
+        try:
             if (moved := self._since(self._waited)) is not None and self._waited is not None:
                 changed, at = moved
                 if ("log", "proposals") not in changed:
@@ -1421,6 +1419,8 @@ class Counts:
             waiting = self.workspace.awaiting()
             self._waited = (*start, waiting) if start is not None else None
             return waiting
+        finally:
+            self._lock.release()
 
     def waiting_or_none(self, fresh: bool = True) -> int | None:
         """`waiting`, or None and a warning in the server's log, masked, when it fails, so no note is said."""

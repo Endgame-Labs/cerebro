@@ -201,8 +201,10 @@ def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_noth
     assert isinstance(done.exception, RuntimeError) and done.stdout == "", done.output
 
 
-def test_mcp_whose_facts_layer_does_not_open_writes_nothing_before_it_fails(
+def test_mcp_or_serve_whose_facts_layer_does_not_open_writes_nothing_before_it_fails(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_tokens import taken_port
+
     from cerebro.fakes import MemoryStore
 
     class Broken(FakeExtraction):
@@ -215,8 +217,11 @@ def test_mcp_whose_facts_layer_does_not_open_writes_nothing_before_it_fails(
                                                                     extraction=Broken(), secrets=FakeSecrets()))
     hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
-    done = CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)], input=json.dumps(hello) + "\n")
-    assert isinstance(done.exception, RuntimeError) and store.cursor() == 0, done.output
+    taken_port(monkeypatch)  # serve takes no real port, and serves nothing should it pass the open
+    monkeypatch.setattr("cerebro.mcp.serve", lambda *args, **kwargs: None)
+    for args in (["mcp"], ["serve"]):
+        done = CliRunner().invoke(main, [*args, "--workspace", str(tmp_path)], input=json.dumps(hello) + "\n")
+        assert done.exit_code != 0 and store.cursor() == 0, (args, done.output)
 
 
 def test_a_bare_serve_runs_the_current_folder_and_never_one_above(tmp_path: Path, monkeypatch) -> None:

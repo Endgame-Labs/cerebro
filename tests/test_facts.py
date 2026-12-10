@@ -713,10 +713,14 @@ def test_a_workspaces_kinds_reach_factoid_and_a_fact_keeps_its_kind_when_the_wor
     assert facts == {"The launch review moved to March 3.": "risk_objection", "Vega leads the review.": "owner"}
     assert [f.text for f in handler.facts(kinds=["owner"])] == ["Vega leads the review."]
     assert any("Name who owns each piece of work." in text for text in models.seen)  # the extractor read its guidance
+    models.pairs = "contradicts"
+    handler.extract(Record(id="memo-2", source="notes", revision="1", at="2026-11-05T09:00:00Z",
+                           body="The launch review moved to March 10."))
     handler.close()
     (tmp_path / "facts" / "kinds.py").write_text(KINDS.split("class RiskObjection")[0])
     again, _ = on_factoid(tmp_path)
     assert again.kinds() == ["owner", "field_value"] and {f.kind for f in again.facts()} == {"owner", "risk_objection"}
+    assert {other.kind for f in again.facts() for other in f.disputed_by} == {"risk_objection"}  # the other side's too
     assert kind_notices({}, again.kinds(), {"owner": 1, "risk_objection": 1}) == [(
         "1 facts carry the kind risk_objection, which this workspace does not define now: a fact keeps the kind it was "
         "given, and its record takes the kinds under facts/ when it is extracted again")]
