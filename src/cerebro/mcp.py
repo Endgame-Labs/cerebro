@@ -1328,6 +1328,7 @@ def proposals_note(waiting: int) -> str:
 
 
 STORE_MARK = own_key("counted", "store")  # a value made once per store, so a store replaced in place reads as another
+READS = ("find", "query", "read")  # the tools that file and decide no proposal
 
 
 class Counts:
@@ -1403,7 +1404,13 @@ class Counts:
             self._counted = (*start, counts) if start is not None else None
             return {name: n for name, n in counts.items() if n}
 
-    def waiting(self) -> int:
+    def waiting(self, fresh: bool = True) -> int:
+        """The proposals waiting for a person. Not `fresh`, while another call counts them, the last count, which is
+        at most that call behind: a call that may have filed or decided one asks `fresh`, so it sees its own."""
+        if not fresh and (last := self._waited) is not None:
+            if not self._lock.acquire(blocking=False):
+                return last[2]
+            self._lock.release()
         with self._lock:
             if (moved := self._since(self._waited)) is not None and self._waited is not None:
                 changed, at = moved
@@ -1415,10 +1422,10 @@ class Counts:
             self._waited = (*start, waiting) if start is not None else None
             return waiting
 
-    def waiting_or_none(self) -> int | None:
+    def waiting_or_none(self, fresh: bool = True) -> int | None:
         """`waiting`, or None and a warning in the server's log, masked, when it fails, so no note is said."""
         try:
-            return self.waiting()
+            return self.waiting(fresh)
         except Exception as error:  # noqa: BLE001 - a failed count leaves the reply as it was
             logger.warning("proposals: %s", hide_tokens(_line(self.workspace.mask_every()(str(error)))))
             return None
@@ -1449,8 +1456,8 @@ def _instructed(made: MCPServer, workspace: Cerebro) -> None:
                 lambda: (instructions(workspace, counts), counts.waiting_or_none()))
             said = note(ctx, waiting, opening=True)
             result = result | {"instructions": "\n\n".join([text, *([said] if said else [])])}
-        elif ctx.method == "tools/call" and not result.get("isError") and (
-                said := note(ctx, await anyio.to_thread.run_sync(counts.waiting_or_none), opening=False)):
+        elif ctx.method == "tools/call" and not result.get("isError") and (said := note(ctx, await anyio.to_thread.run_sync(
+                counts.waiting_or_none, (ctx.params or {}).get("name") not in READS), opening=False)):
             note_block = {"type": "text", "text": said, "_meta": {NOTE: "proposals"}}
             result = result | {"content": [*result.get("content", []), note_block]}
         return result
