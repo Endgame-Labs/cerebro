@@ -238,8 +238,8 @@ class Extraction:
         raise NotImplementedError
 
     def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Hit]:
-        """The facts that stand whose words match `text`, best first, as hits by fact id. A hit may carry the fact
-        itself, as `facts` gives it, under `fact`, so it is not read again."""
+        """The facts that stand whose words match `text`, best first, as hits by fact id, each carrying the fact itself,
+        as `facts` gives it, under `fact`."""
         raise NotImplementedError
 
     def search_spent(self, text: str, top_k: int = 10, *, source: str | None = None) -> tuple[list[Hit], Extracted]:
@@ -1475,8 +1475,7 @@ class FactoidExtraction(Extraction):
     def _read_all(self, app: Any, facts: list[Any]) -> list[Fact]:
         """Each of these Factoid facts as `_read` gives it, the kinds and the documents of the lot read in one call
         each."""
-        own = [fact.id for fact in facts if _factoids(fact)]
-        classes = {row["id"]: row["class"] for row in app.store.fact_rows(own)} if own else {}
+        classes = _classes(app, facts)
         unseen = list({id for f in facts for id in (f.document_id, *(q.document_id for q in f.quotes))} - set(self._origins))
         for row in app.store.document_rows(unseen) if unseen else []:
             self._origins[row["id"]] = _origin_of(row["uri"])
@@ -1487,34 +1486,25 @@ class FactoidExtraction(Extraction):
         event tells it: the replacing save's own time, or when its documents were withdrawn. A retired one comes with
         the facts that retired it, as Factoid relates them, each with its own status, leaving out one a person
         retracted, since Factoid undid what it did."""
-        read = _fact(fact, self._origin, self._kind(app, fact, classes))
+        read = _fact(fact, self._origin, _kind(fact, classes))
         if fact.status in RETIRED:
             by = [r["fact_id"] for r in app.store.relations(fact.id)
                   if r["other_id"] == fact.id and r["relation"] == RETIRED[fact.status]]
-            return replace(read, retired_by=[_fact(f, self._origin, self._kind(app, f)) for f in
-                                             (app.load_fact(id) for id in dict.fromkeys(by))
-                                             if f is not None and f.status != "retracted"])
+            return replace(read, retired_by=self._related(app, by, lambda f: f.status != "retracted"))
         if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
             pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
                      if r["relation"] == "contradicts"]
-            return replace(read, disputed_by=[_fact(f, self._origin, self._kind(app, f)) for f in
-                                              (app.load_fact(id) for id in dict.fromkeys(pairs))
-                                              if f is not None and f.status in LIVE])
+            return replace(read, disputed_by=self._related(app, pairs, lambda f: f.status in LIVE))
         if fact.status != REPLACED:
             return read
         last = _replaced(app, fact)
         return replace(read, replaced_at=_utc(last.get("replaced_at") or ""), taken_back=last.get("reason") == _TAKEN_BACK)
 
-    def _kind(self, app: Any, fact: Any, classes: Mapping[str, str] | None = None) -> str:
-        """A fact's kind, from its class. A field's fact, or one of a kind the workspace no longer defines, comes back as
-        Factoid's own class, so its kind is read from the class name Factoid kept for it, in `classes` by its id when
-        read there: it keeps the kind it was given."""
-        if _factoids(fact):
-            if (name := (classes or {}).get(fact.id)) is None:
-                row = app.store.fact_row(fact.id)
-                name = row["class"] if row is not None else None
-            return _snake(name) if name is not None else kind_name(type(fact))
-        return kind_name(type(fact))
+    def _related(self, app: Any, ids: list[str], kept: Callable[[Any], bool]) -> list[Fact]:
+        """The facts with these ids that `kept` keeps, as a retired or disputed fact names them, each with its kind."""
+        found = [f for f in (app.load_fact(id) for id in dict.fromkeys(ids)) if f is not None and kept(f)]
+        classes = _classes(app, found)
+        return [_fact(f, self._origin, _kind(f, classes)) for f in found]
 
     def _origin(self, document_id: str) -> tuple[str, str]:
         """The source and record of a Factoid document, from the uri Cerebro gave it, its text's or its fields'. A
@@ -1544,9 +1534,17 @@ class FactoidExtraction(Extraction):
                                 else None)
 
 
-def _factoids(fact: Any) -> bool:
-    """Whether a fact came back as Factoid's own class, so its kind is read from the class name kept for it."""
-    return type(fact).__module__.split(".")[0] == "factoid"
+def _classes(app: Any, facts: list[Any]) -> dict[str, str]:
+    """The class name Factoid kept for each of these facts that came back as Factoid's own class, as a field's fact or
+    one of a kind the workspace no longer defines does, read in one call."""
+    own = [fact.id for fact in facts if type(fact).__module__.split(".")[0] == "factoid"]
+    return {row["id"]: row["class"] for row in app.store.fact_rows(own)} if own else {}
+
+
+def _kind(fact: Any, classes: Mapping[str, str]) -> str:
+    """A fact's kind: the class name Factoid kept for it, in `classes`, so it keeps the kind it was given, else its
+    class's."""
+    return _snake(classes[fact.id]) if fact.id in classes else kind_name(type(fact))
 
 
 def _keep_own(app: Any, record: Record) -> None:
