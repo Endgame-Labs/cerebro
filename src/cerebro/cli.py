@@ -4869,6 +4869,7 @@ def mcp(root: Path | None) -> None:
                         os.close(held)
                     with contextlib.ExitStack() as attempt:
                         again = attempt.enter_context(open_workspace(root))
+                        again.open_facts()  # as the server it stands in for opens it at its start
                         attempt.enter_context(held_open(again))
                         made = server(again)
                         opened.push(attempt.pop_all())

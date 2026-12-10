@@ -224,6 +224,32 @@ def test_mcp_or_serve_whose_facts_layer_does_not_open_writes_nothing_before_it_f
         assert done.exit_code != 0 and store.cursor() == 0, (args, done.output)
 
 
+def test_a_retract_or_a_decide_whose_facts_layer_does_not_open_refuses_in_its_line_and_writes_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import Caller
+    from cerebro.errors import CerebroError
+    from cerebro.fakes import MemoryStore
+    from cerebro.records import Proposal, propose
+
+    class Broken(FakeExtraction):
+        def open(self) -> None:
+            raise CerebroError("the facts layer does not open (its index is not a database)")
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    store = MemoryStore()
+    told = Cerebro(tmp_path, trusted=True, store=store, extraction=FakeExtraction(), secrets=FakeSecrets()).tell(
+        Caller("you", "person"), "Vega moved the review to Friday.", as_="fact").record
+    propose(store, Proposal("p_1", "article.archive", "things/vega", Caller("things/curator", "agent"),
+                            "2026-12-10T09:00:00Z", reason="gone quiet"))
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(tmp_path, trusted=True, store=store,
+                                                                    extraction=Broken(), secrets=FakeSecrets()))
+    before = store.cursor()
+    for asked in (["retract", "--json", json.dumps({"id": told})], ["decide", "--json", '{"accept": ["p_1"]}']):
+        done = CliRunner().invoke(main, ["tools", *asked, "--workspace", str(tmp_path)])
+        assert done.output == "Error: the facts layer does not open (its index is not a database)\n", done.output
+        assert store.cursor() == before, asked
+
+
 def test_a_bare_serve_runs_the_current_folder_and_never_one_above(tmp_path: Path, monkeypatch) -> None:
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "extensions.py").write_text("raise SystemExit('the parent ran')\n")
