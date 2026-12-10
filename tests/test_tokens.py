@@ -245,12 +245,12 @@ def test_a_check_takes_only_a_bearer_token_of_the_prefix_and_saves_its_last_use_
                   f"Bearer {made.token}x", f"Bearer {made.token[:-1]}"):
         assert keeper.check(wrong) is None, wrong
     assert keeper.live()[0].used == ""
-    assert keeper.check(f"bearer   {made.token} ") == Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:00:00Z")
-    assert keeper.live() == [Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:00:00Z")]
+    assert keeper.check(f"bearer   {made.token} ") == Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:00:30Z")
+    assert keeper.live() == [Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:00:30Z")]
     mark = store.cursor()
     assert keeper.check(f"Bearer {made.token}") is not None and store.cursor() == mark  # the same minute: no write
     assert keeper.check(f"Bearer {made.token}") is not None and store.cursor() > mark
-    assert keeper.live() == [Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:01:00Z")]
+    assert keeper.live() == [Token("agent-a", "2026-11-17T09:00:00Z", "2026-11-17T10:01:05Z")]
 
 
 def test_tokens_new_prints_the_token_once_and_list_and_revoke_never_show_it(tmp_path: Path) -> None:
