@@ -1390,6 +1390,37 @@ def test_a_retract_that_lands_while_a_pass_reads_its_kept_record_leaves_nothing_
     assert extraction.facts(record=kept.id) == []
 
 
+def test_what_a_retract_took_back_as_a_pass_read_it_is_withdrawn_after_the_passs_write_or_by_the_next_pass(
+        tmp_path: Path) -> None:
+    import threading
+
+    from cerebro.caller import Caller
+
+    you, held, free = Caller("you", "person"), {}, []
+
+    class Stopping(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            if not held:
+                held["retract"] = cerebro.retract(you, record.id, "wrong")
+            return super().extract(record)
+
+        def retract(self, fact_id: str) -> None:
+            other = threading.Thread(target=cerebro.store.set_state, args=("other", 1))  # the store's writers go on
+            other.start()
+            other.join(1)
+            free.append(not other.is_alive())
+            if len(free) == 1:
+                raise KeyboardInterrupt  # the process stops before its first withdrawal
+            super().retract(fact_id)
+
+    extraction = Stopping()
+    cerebro = kept_items(tmp_path, extraction)
+    kept = cerebro.handle.keep(you, "item", "Alder opens at eight.", {"collection": "items"})
+    with pytest.raises(KeyboardInterrupt):
+        cerebro.run_once()
+    assert (cerebro.run_once().retracted, extraction.facts(record=kept.id), free) == (1, [], [True, True])
+
+
 def test_a_pass_withdraws_what_an_earlier_pass_saved_of_a_retracted_record_and_stopped_before_it_checked(
         tmp_path: Path) -> None:
     from cerebro.caller import Caller
