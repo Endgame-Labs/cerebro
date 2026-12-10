@@ -192,3 +192,19 @@ def test_status_and_serve_both_say_a_workspace_whose_model_calls_moved_was_trust
     never = _workspace(tmp_path / "never", tmp_path / "NEVER_RAN")
     status, serve = said(never)
     assert status.startswith("trust     not trusted") and f"{never} is not a workspace you trust" in serve
+
+
+def test_a_workspace_that_fails_to_open_after_its_trust_check_closes_the_store_the_check_opened(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import Cerebro
+    from cerebro.errors import CerebroError
+    from cerebro.store import SQLiteStore
+
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    trusting.trust(root)
+    closed, close = [], SQLiteStore.close
+    monkeypatch.setattr(SQLiteStore, "close", lambda store: closed.append(store) or close(store))
+    monkeypatch.setenv("CEREBRO_TODAY", "tomorrow")  # refused once trust has passed
+    with pytest.raises(CerebroError):
+        Cerebro(root)
+    assert len(closed) == 1
