@@ -119,13 +119,13 @@ $ printf '%s' "$DATABASE_URL" | cerebro init ~/wikis/team-wiki --store postgres
 $ op read "op://Private/team-wiki-db/connection string" | cerebro init ~/wikis/team-wiki --store postgres
 ```
 
-The last one reads the string from 1Password. Each ends with this line:
+The last one reads the string from 1Password. Each prints this line first, then the workspace's own lines:
 
 ```text
 store     PostgreSQL connection verified, connection string added to secrets store
 ```
 
-If you press Escape at the prompt, or give init no string, it ends with this line instead. Nothing runs until you set the string:
+If you press Escape at the prompt, or give init no string, it ends with this line. Nothing runs until you set the string:
 
 ```text
 store     add a PostgreSQL connection string to secrets: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki and provide the connection string when prompted
