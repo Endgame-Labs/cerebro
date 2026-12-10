@@ -406,7 +406,8 @@ class PostgresStore(Store):
                 self._inside.conn = None
                 if conn is not None:
                     with self._lock:
-                        if self._closed or conn.broken:
+                        # one a write left in its transaction, as one whose undo the server skipped, is never handed on
+                        if self._closed or conn.broken or conn.info.transaction_status != pq.TransactionStatus.IDLE:
                             conn.close()
                         else:
                             self._idle.append(conn)

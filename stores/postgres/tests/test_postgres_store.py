@@ -632,6 +632,15 @@ def test_a_nested_write_the_server_refuses_is_undone_alone_and_the_write_around_
     assert (store.state("a"), store.state("c"), store.drops()) == (1, 1, {})
 
 
+def test_a_write_that_stops_with_a_refused_statement_unread_hands_the_next_call_a_sound_connection(
+        wired: PostgresStore, wires: list[Wire]) -> None:
+    with pytest.raises(RuntimeError), wired.exclusive():
+        next(wire for wire in wires if not wire.closed).execute(  # refused after the write stops, so never read
+            "do $$ begin perform pg_sleep(0.5); raise exception 'refused'; end $$")
+        raise RuntimeError("the write stops")
+    assert wired.state("n") is None
+
+
 @pytest.mark.timeout(10)  # a statement left part sent waits forever
 def test_a_nested_write_larger_than_the_sockets_buffer_lands(wired: PostgresStore, wires: list[Wire]) -> None:
     for wire in (wire for wire in wires if not wire.closed):  # as over a cold network link: a little at a time
