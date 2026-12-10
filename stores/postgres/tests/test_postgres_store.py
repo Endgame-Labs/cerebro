@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -169,8 +170,10 @@ def test_a_store_that_cannot_find_a_table_says_whether_its_session_lost_the_sche
         "the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in "
         f"transaction mode: use the database's direct address, see {docs}#connection-poolers")
     store._idle[0].execute("set search_path to cerebro; drop table state")
-    with pytest.raises(SchemaError) as refused:
+    with pytest.raises(SchemaError) as refused, store.exclusive():  # its last statement fails: all of it is undone
+        store.append("proposals", {"id": "p_1"})
         store.set_state("n", 1)
+    assert store.rows("proposals") == []
     assert str(refused.value) == ('the PostgreSQL store is missing one of its tables (relation "state" does not '
                                   f"exist): see {docs}#troubleshooting")
 
@@ -196,28 +199,39 @@ def test_a_new_database_behind_a_pooler_that_shares_its_session_is_refused_befor
         assert db.execute("select to_regnamespace('cerebro')").fetchone() == (None,)
 
 
-def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_its_transactions_own(
-        dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_one_and_one_for_each_read_in_it(
+        dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from cerebro_store_postgres import store as module
 
-    opened, trips, connect = [], [0], module.connected
+    if sys.platform != "linux":
+        pytest.skip("the driver traces a connection on Linux alone")
+    opened, connect, log = [], module.connected, tmp_path / "sent"
 
-    def counting(dsn: str) -> psycopg.Connection[Any]:  # each wait for the server is a round trip
+    def traced(dsn: str) -> psycopg.Connection[Any]:
         conn = connect(dsn)
-        waits = conn.wait
-        conn.wait = lambda *args, **kwargs: trips.__setitem__(0, trips[0] + 1) or waits(*args, **kwargs)
+        conn.pgconn.trace(out.fileno())
         opened.append(conn)
         return conn
 
+    def waits() -> int:
+        """The times a connection waited for the server: each query, sync or flush it sent, a flush right after a sync
+        in the same wait."""
+        for conn in opened:
+            conn.pgconn.untrace()  # writes out what it traced
+            conn.pgconn.trace(out.fileno())
+        sent = re.findall(r"\tF\t\d+\t(\w+)", log.read_text())
+        return sum(m in ("Query", "Sync") or m == "Flush" and sent[i - 1] != "Sync" for i, m in enumerate(sent))
+
     def cost(call: Callable[[], object]) -> int:
-        trips[0] = 0
+        before = waits()
         call()
-        return trips[0]
+        return waits() - before
 
     PostgresStore(dsn, "wiki-1").close()  # made: the open below finds its tables
-    monkeypatch.setattr(module, "connected", counting)
+    monkeypatch.setattr(module, "connected", traced)
+    out = log.open("w")
     store = PostgresStore(dsn, "wiki-1")
-    assert (len(opened), trips[0]) == (1, 1)
+    assert (len(opened), waits()) == (1, 1)
     make(store, "things/a", stage="open")
     store.write_compilation(Compilation("things/a", "Summary", "It moved.", by="things/article"))
     store.keep(Record(id="r_1", source="notes", revision="1", fields={}))
@@ -235,8 +249,17 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
              "search": lambda: index.search("articles", "moved", 5), "ids": lambda: index.ids("articles", {}),
              "synced": lambda: index.synced("articles"), "facts_settings": store.facts_settings}
     assert {name: cost(read) for name, read in reads.items()} == dict.fromkeys(reads, 1)
-    assert cost(lambda: store.set_state("n", 1)) == 5  # begin, the lock, the row, its change, commit
+    assert cost(lambda: store.set_state("n", 1)) == 2  # begin and the lock; the row, its change and the commit
+
+    def nested() -> None:
+        with store.exclusive():
+            store.set_state("a", 1)
+            store.state("a")
+            store.append("proposals", {"id": "p_1"})
+
+    assert cost(nested) == 4  # the lock, the read, the row's seq, the commit
     assert len(opened) == 1
+    out.close()
 
 
 def test_a_thread_reads_on_a_connection_of_its_own_while_another_thread_writes(store: PostgresStore) -> None:
@@ -259,6 +282,8 @@ def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_wr
             store.set_state("n", 1)
         with pytest.raises(StoreBusy), store.brief_wait(0):
             store.set_state("n", 1)
+        drawn = other.execute("select last_value from pg_sequences where sequencename = 'changes_seq_seq'").fetchone()
+    assert drawn == (None,)  # nothing of the write was sent before the lock's answer
     store.set_state("n", 2)
     assert store.state("n") == 2
 

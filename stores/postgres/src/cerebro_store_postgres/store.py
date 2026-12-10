@@ -15,13 +15,13 @@ import re
 import secrets
 import threading
 from collections.abc import Callable, Collection, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import psycopg
-from psycopg import errors, sql
+from psycopg import errors, pq, sql
 
 from cerebro.store import (
     OPEN_WAIT,
@@ -246,25 +246,64 @@ class PostgresStore(Store):
     def _tx(self) -> Iterator[psycopg.Connection[Any]]:
         """One write under the store's lock; inside another, a savepoint of it."""
         with self._connection() as db:
-            nested, self._inside.depth = self._inside.depth, self._inside.depth + 1
+            depth = self._inside.depth
+            self._inside.depth += 1
             try:
-                with db.transaction():
-                    if not nested:
-                        self._take_lock(db)
+                with self._savepoint(db, depth) if depth else self._locked(db):
                     yield db
             finally:
                 self._inside.depth -= 1
 
+    @contextmanager
+    def _locked(self, db: psycopg.Connection[Any]) -> Iterator[None]:
+        """A write's transaction in one pipeline: its statements go out together once the lock's answer is read, and
+        only one whose answer is read, or the commit, waits for the server. A write that fails is rolled back whole."""
+        try:
+            with db.pipeline() as self._inside.pipeline:
+                db.execute("begin")
+                try:
+                    self._take_lock(db)
+                    yield
+                except BaseException:
+                    self._drain()
+                    db.execute("rollback")
+                    raise
+                db.execute("commit")
+        except psycopg.Error:  # a statement that failed with nothing read after it, said at the commit
+            if not db.broken and db.info.transaction_status != pq.TransactionStatus.IDLE:
+                db.execute("rollback")
+            raise
+
+    @contextmanager
+    def _savepoint(self, db: psycopg.Connection[Any], depth: int) -> Iterator[None]:
+        db.execute(f"savepoint nested_{depth}")
+        try:
+            yield
+        except BaseException:
+            self._drain()
+            db.execute(f"rollback to savepoint nested_{depth}")
+            db.execute(f"release savepoint nested_{depth}")
+            raise
+        db.execute(f"release savepoint nested_{depth}")
+
+    def _drain(self) -> None:
+        """Once a statement failed, the server skips the rest of the pipeline until a sync: sync, so an undo that
+        follows goes through. What the sync says is moot, since the write is undone."""
+        if self._inside.pipeline.status == pq.PipelineStatus.ABORTED:
+            with suppress(psycopg.Error):
+                self._inside.pipeline.sync()
+
     def _take_lock(self, db: psycopg.Connection[Any]) -> None:
-        """Wait for the write lock as long as this thread's wait, then say the store is busy. A wait holds for the lock
-        alone, never for the write's own statements."""
+        """Wait for the write lock as long as this thread's wait, then say the store is busy. Its answer is read before
+        any other statement of the write is sent, and a wait holds for the lock alone."""
         wait, taken = getattr(self._waits, "seconds", WAIT), True
         try:
             if wait <= 0:
                 taken = db.execute("select pg_try_advisory_xact_lock(%s)", (WRITE,)).fetchone()[0]
             else:
-                db.execute(f"set local lock_timeout = {math.ceil(wait * 1000)}; select pg_advisory_xact_lock({WRITE}); "
-                           "set local lock_timeout = 0")
+                db.execute(f"set local lock_timeout = {math.ceil(wait * 1000)}")
+                db.execute("select pg_advisory_xact_lock(%s)", (WRITE,)).fetchone()
+                db.execute("set local lock_timeout = 0")
         except errors.LockNotAvailable:
             taken = False
         if not taken:
@@ -322,8 +361,9 @@ class PostgresStore(Store):
         return str(row[0])
 
     @staticmethod
-    def _changed(db: psycopg.Connection[Any], kind: str, id: str) -> int:
-        return int(db.execute("insert into changes (kind, id) values (%s, %s) returning seq", (kind, id)).fetchone()[0])
+    def _changed(db: psycopg.Connection[Any], kind: str, id: str) -> psycopg.Cursor[Any]:
+        """The change row, its `seq` read only by a caller that fetches it."""
+        return db.execute("insert into changes (kind, id) values (%s, %s) returning seq", (kind, id))
 
     @staticmethod
     def _names(identity: Identity) -> list[str]:
@@ -368,8 +408,8 @@ class PostgresStore(Store):
 
     def delete_compilation(self, article: str, heading: str) -> None:
         with self._tx() as db:
-            if db.execute("delete from compilations where article_id = %s and heading = %s",
-                          (article, heading)).rowcount:
+            if db.execute("delete from compilations where article_id = %s and heading = %s returning 1",
+                          (article, heading)).fetchone():
                 self._changed(db, "article", article)
 
     def _set_field(self, article: str, name: str, prop: Property) -> None:
@@ -384,7 +424,8 @@ class PostgresStore(Store):
     def drop_field(self, article: str, name: str) -> None:
         with self._tx() as db:
             collection = self._collection(db, article)
-            if db.execute("delete from properties where article_id = %s and field = %s", (article, name)).rowcount:
+            if db.execute("delete from properties where article_id = %s and field = %s returning 1",
+                          (article, name)).fetchone():
                 self._reindex(db, collection, article, name, None)
                 self._changed(db, "article", article)
 
@@ -476,7 +517,7 @@ class PostgresStore(Store):
     # -- first-party records
     def _keep(self, record: Record) -> None:
         with self._tx() as db:
-            seq = self._changed(db, "record", record.id)
+            seq = self._changed(db, "record", record.id).fetchone()[0]
             db.execute("insert into records values (%s, %s, %s, %s) on conflict (id) do update set source = "
                        "excluded.source, seq = excluded.seq, body = excluded.body",
                        (record.id, record.source, seq, json.dumps(asdict(record), default=str)))
