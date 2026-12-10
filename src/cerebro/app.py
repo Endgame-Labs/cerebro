@@ -38,7 +38,7 @@ from .agent import Agent, load_agents, refuse_unknown_kinds, refuse_unknown_tool
 from .apps import App, Exposed, bind, check_apps, collect
 from .article import Identity, made_by_its_agent, pending
 from .bridge import Bridge, Refused
-from .budget import LAYERS, Held, Ledger, Metered
+from .budget import LAYERS, Held, Ledger, Metered, Spend
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
@@ -1334,14 +1334,16 @@ class Cerebro:
                  "path": f"agents/{a.id}.md", "last_run": last.get(a.id, {}).get("status")} for a in self.agents]
         return {"agents": rows, "refused": [line for line in self.refused if line.startswith("agents/")]}
 
-    def status(self) -> dict[str, Any]:
+    def status(self, spend: Spend | None = None) -> dict[str, Any]:
         """What is in the workspace, as `cerebro status` shows it: its agents, sources, articles and facts, what waits
-        for a person, today's cost against its caps, and what did not load or has no key, read as a run reads it."""
+        for a person, today's cost against its caps, from `spend` when the caller read it already, and what did not
+        load or has no key, read as a run reads it."""
         from .scaffold import missing_keys
 
         self.files_read()
         you = Caller("you", "person")
         now = self.clock()
+        spend = self.ledger.today(now) if spend is None else spend
         caps = self.ledger.caps
         waits = [a.identity for c in self.store.collections() for a in self.store.query(c) if pending(a)]
         working = working_set(self.store)
@@ -1365,12 +1367,9 @@ class Cerebro:
                           for a in self.agents if a.id in last},
             "articles": articles,
             "pending": [who.id for who in waits],
-            "spent_today": {"extraction": self.ledger.spent(now, "extraction"),
-                            "compilation": self.ledger.spent(now, "compilation"),
-                            "evaluation": self.ledger.spent(now, "evaluation"),
-                            "rerank": self.ledger.spent(now, "rerank"), "total": self.ledger.spent(now),
+            "spent_today": {**{layer: spend.spent(layer) for layer in LAYERS}, "total": spend.spent(),
                             "decisions": {layer: usd for layer in LAYERS  # each job's share, where it has one
-                                          if (usd := self.ledger.spent(now, layer, decisions=True))}},
+                                          if (usd := spend.spent(layer, decisions=True))}},
             "caps": {"extraction": caps.extraction, "compilation": caps.compilation, "evaluation": caps.evaluation,
                      "rerank": caps.rerank},
             "rerank": self._rerank_status(),

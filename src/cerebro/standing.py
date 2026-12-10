@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
 from .article import holds_text_of
-from .budget import spent_words, stop_line
+from .budget import Spend, spent_words, stop_line
 from .clock import stamp
 from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .lookup import REQUESTS
@@ -40,18 +40,18 @@ def _clock(at: datetime, zone: tzinfo) -> str:
     return at.astimezone(zone).strftime("%H:%M %Z")
 
 
-def caps_reached(workspace: Cerebro, now: datetime) -> list[dict[str, Any]]:
+def caps_reached(workspace: Cerebro, now: datetime, spend: Spend, stopped: Any) -> list[dict[str, Any]]:
     """Each cap today's spend reached: the setting, the layer, the cap, what the day spent so far, past the cap too, as
     an approved run spends, when the cap was met, and when calls resume, at midnight. With them, what the last passes
-    left waiting for it, `records` and `agent_runs`, while the cap stands reached on the day they counted, by the
-    same call or a later one, as after a raise to less than the day's spend."""
-    kept = {stop.get("cap"): stop for stop in (workspace.store.state(STOPPED) or {}).get("stops") or []}
+    left waiting for it, `records` and `agent_runs`, by `stopped`, the state a pass keeps, while the cap stands
+    reached on the day they counted, by the same call or a later one, as after a raise to less than the day's spend."""
+    kept = {stop.get("cap"): stop for stop in (stopped or {}).get("stops") or []}
     out, day = [], workspace.ledger.day
-    for crossing in workspace.ledger.reached(now):
+    for crossing in spend.reached():
         stop = kept.get(crossing["cap"]) or {}
         if stop and day(_when(stop["at"])) == day(now):  # kept today: a later crossing keeps it
             crossing |= {kind: stop[kind] for kind in ("records", "agent_runs") if stop.get(kind) is not None}
-        out.append(crossing | {"spent": round(workspace.ledger.spent(now, crossing["layer"]), 6)})
+        out.append(crossing | {"spent": round(spend.spent(crossing["layer"]), 6)})
     return out
 
 
@@ -125,10 +125,9 @@ def _reason(rows: list[dict[str, Any]], article: str, target: str) -> str:
     return ""
 
 
-def held_runs(workspace: Cerebro, runs: dict[str, list[dict[str, Any]]], now: datetime) -> list[dict[str, Any]]:
-    """Each agent's run on an article that waits after failing on the same evidence, as compile backs it off, until
-    when, and why its last run there failed. One whose wait has ended runs when next due, and is not held. A subagent
-    runs on its composer's articles, so those are looked at for it too."""
+def wait_keys(workspace: Cerebro, runs: dict[str, list[dict[str, Any]]]) -> dict[str, tuple[str, str, str]]:
+    """The state key of each wait compile may keep for an agent's run on an article after it failed, with the agent,
+    the article and the agent's target. A subagent runs on its composer's articles, so those are looked at too."""
     collections = set(workspace.store.collections())
 
     def articles_of(target: str) -> list[str]:
@@ -138,33 +137,44 @@ def held_runs(workspace: Cerebro, runs: dict[str, list[dict[str, Any]]], now: da
     for agent in workspace.agents:
         for sub in agent.subagent_ids:
             composers.setdefault(sub, []).append(agent.target)
-    out = []
+    out = {}
     for agent in workspace.agents:
         if not any(row.get("status") == "failed" for row in runs.get(agent.id) or []):
             continue  # compile clears an agent's wait on an article when a run there does not fail, one by one
         targets = [agent.target, *composers.get(agent.id, [])]
         for article in dict.fromkeys(a for target in targets for a in articles_of(target)):
-            kept = workspace.store.state(f"failing:{agent.id}:{article}")
-            if not isinstance(kept, dict) or not kept.get("at"):
-                continue
-            times = int(kept.get("times", 1))
-            until = _when(str(kept["at"])) + timedelta(seconds=min(FAILED_WAIT * 2 ** (times - 1), FAILED_WAIT_MOST))
-            if now >= until:
-                continue
-            out.append({"agent": agent.id, "article": article, "times": times, "at": str(kept["at"]),
-                        "until": stamp(until), "reason": _reason(runs.get(agent.id) or [], article, agent.target)})
+            out[f"failing:{agent.id}:{article}"] = (agent.id, article, agent.target)
     return out
 
 
-def failed_records(workspace: Cerebro) -> list[dict[str, Any]]:
-    """The records each pass tries again because they failed on their last try: each source's, by its name,
-    the kept records of an app's kinds, by their kind, and the told records, as `told`."""
-    kept = workspace.store.state(STOPPED) or {}
+def held_runs(waiting: dict[str, tuple[str, str, str]], states: dict[str, Any], runs: dict[str, list[dict[str, Any]]],
+              now: datetime) -> list[dict[str, Any]]:
+    """Each agent's run on an article that waits after failing on the same evidence, as compile backs it off, until
+    when, and why its last run there failed, of the `waiting` that `wait_keys` gives, as `states` holds them. One whose
+    wait has ended runs when next due, and is not held."""
+    out = []
+    for key, (agent, article, target) in waiting.items():
+        kept = states.get(key)
+        if not isinstance(kept, dict) or not kept.get("at"):
+            continue
+        times = int(kept.get("times", 1))
+        until = _when(str(kept["at"])) + timedelta(seconds=min(FAILED_WAIT * 2 ** (times - 1), FAILED_WAIT_MOST))
+        if now >= until:
+            continue
+        out.append({"agent": agent, "article": article, "times": times, "at": str(kept["at"]),
+                    "until": stamp(until), "reason": _reason(runs.get(agent) or [], article, target)})
+    return out
+
+
+def failed_records(workspace: Cerebro, states: dict[str, Any]) -> list[dict[str, Any]]:
+    """The records each pass tries again because they failed on their last try, as `states` holds them: each
+    source's, by its name, the kept records of an app's kinds, by their kind, and the told records, as `told`."""
+    kept = states.get(STOPPED) or {}
     waits, failed = kept.get("waiting") or {}, kept.get("failed") or {}
 
     def tried(key: str) -> list[str]:  # a record that waits for a daily cap, with no failure of its own before it
         hidden = set(waits.get(key) or []) - set(failed.get(key) or [])
-        return [str(id) for id in workspace.store.state(key) or [] if id not in hidden]
+        return [str(id) for id in states.get(key) or [] if id not in hidden]
 
     out = []
     for name in sorted(workspace.connectors):
@@ -245,18 +255,22 @@ def archived(workspace: Cerebro) -> int:
     return sum(1 for c in workspace.store.collections() for a in workspace.store.query(c) if a.identity.status == "archived")
 
 
-def gather(workspace: Cerebro, status: dict[str, Any]) -> dict[str, Any]:
-    """What `status` adds to `status`, the app object's own status, with `check`, what its last line names."""
+def gather(workspace: Cerebro, status: dict[str, Any], spend: Spend) -> dict[str, Any]:
+    """What `status` adds to `status`, the app object's own status, with `check`, what its last line names. `spend` is
+    the day's spend `status` read."""
     now = workspace.clock()
     zone = zone_of(workspace.settings)
     runs = runs_by_agent(workspace)
+    waiting = wait_keys(workspace, runs)
+    failed = [f"failed:{name}" for name in workspace.connectors]
+    states = workspace.store.states([STOPPED, *waiting, *failed, KEPT_FAILED, RETRY])
     data: dict[str, Any] = {
         "id": str(workspace.settings.get("id") or ""),
         "timezone": str(workspace.settings.get("timezone") or "UTC"),
-        "caps_reached": caps_reached(workspace, now),
+        "caps_reached": caps_reached(workspace, now, spend, states[STOPPED]),
         "failing": failing(workspace, runs),
-        "held_runs": held_runs(workspace, runs, now),
-        "failed_records": failed_records(workspace),
+        "held_runs": held_runs(waiting, states, runs, now),
+        "failed_records": failed_records(workspace, states),
         "agent_keys": agent_keys(workspace, list(status.get("missing_keys") or [])),
         "unpriced": unpriced(workspace, bool((status.get("rerank") or {}).get("on"))),
         "requests": requests(workspace),
