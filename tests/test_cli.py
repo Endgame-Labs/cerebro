@@ -70,7 +70,7 @@ def test_agents_run_and_compile_without_a_model_key_refuse_in_one_line_before_an
          "cerebro secrets set openai, or export OPENAI_API_KEY")], result.output
 
 
-def test_agents_run_and_compile_whose_facts_layer_does_not_open_refuse_in_its_line_before_any_run(
+def test_agents_run_and_compile_whose_facts_layer_does_not_open_refuse_in_its_line_before_anything(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import functools
 
@@ -89,7 +89,8 @@ def test_agents_run_and_compile_whose_facts_layer_does_not_open_refuse_in_its_li
     monkeypatch.setattr("cerebro.app.FactoidExtraction", functools.partial(FactoidExtraction, client=ScriptedModels()))
     monkeypatch.setattr("factoid.Factoid", refuse)
     monkeypatch.setenv("FIREWORKS_API_KEY", "fw-stand-in")  # no run is refused for want of a key
-    for args in (["agents", "run", "things/article"], ["compile", "--article", "things/alder"]):
+    for args in (["agents", "run", "things/article"], ["compile", "--article", "things/alder"],
+                 ["compile", "--dry-run", "--article", "things/alder"]):
         result = CliRunner().invoke(main, [*args, "--workspace", str(tmp_path)])
         assert result.exit_code == 1 and result.output.strip().splitlines() == ["Error: not yours"], result.output
 

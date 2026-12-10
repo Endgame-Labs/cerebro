@@ -217,3 +217,18 @@ def test_the_store_the_trust_check_opened_is_closed_when_its_id_read_or_the_load
     with pytest.raises(Exception, match="its own fault"):
         load(root)
     assert len(closed) == 3
+
+
+def test_status_on_an_untrusted_folder_whose_code_file_links_outside_says_it_is_not_trusted(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "settings.yaml").write_text("{}\n")
+    (tmp_path / "elsewhere.py").write_text("print('ran')\n")
+    (root / "extensions.py").symlink_to(tmp_path / "elsewhere.py")
+    result = CliRunner().invoke(main, ["status", "--workspace", str(root)])
+    assert result.exit_code == 0 and "trust     not trusted, so cerebro runs nothing of it" in result.output, \
+        result.output
