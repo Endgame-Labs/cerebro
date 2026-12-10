@@ -413,7 +413,7 @@ def _passes(workspace: Cerebro) -> Callable[[PassResult], None]:
     last: list[Any] = []  # the stop lines said last, the crossings they name, and the caps they were said under
 
     def printed(result: PassResult) -> None:
-        if last and not result.stops and not workspace.ledger.reached(workspace.clock()):
+        if last and not result.stops and not workspace.ledger.today(workspace.clock()).reached():
             if last[2] == workspace.ledger.caps:  # the same caps, so a new day lifted them: a raise says its own line
                 _echo("Daily budgets: a new day began, so model calls resume")
             last.clear()

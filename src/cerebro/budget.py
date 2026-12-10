@@ -620,10 +620,6 @@ class Ledger:
                               f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd",
                               layer)
 
-    def reached(self, at: datetime) -> list[dict[str, Any]]:
-        """Each cap the spend of `at`'s day reached, as `Spend.reached` gives it."""
-        return self.today(at).reached()
-
     def record(self, layer: str, at: datetime, model: ModelSpec, usage: Tokens, run: str = "") -> dict[str, Any]:
         """Keep what one call or run cost, priced on the model it asked for. Gives the row kept."""
         return self.keep(layer, at, model, cost(model.provider, model.model, usage), run)

@@ -125,33 +125,11 @@ def _reason(rows: list[dict[str, Any]], article: str, target: str) -> str:
     return ""
 
 
-def wait_keys(workspace: Cerebro, runs: dict[str, list[dict[str, Any]]]) -> dict[str, tuple[str, str, str]]:
-    """The state key of each wait compile may keep for an agent's run on an article after it failed, with the agent,
-    the article and the agent's target. A subagent runs on its composer's articles, so those are looked at too."""
-    collections = set(workspace.store.collections())
-
-    def articles_of(target: str) -> list[str]:
-        return [target, *(a.identity.id for a in workspace.store.query(target))] if target in collections else [target]
-
-    composers: dict[str, list[str]] = {}
-    for agent in workspace.agents:
-        for sub in agent.subagent_ids:
-            composers.setdefault(sub, []).append(agent.target)
-    out = {}
-    for agent in workspace.agents:
-        if not any(row.get("status") == "failed" for row in runs.get(agent.id) or []):
-            continue  # compile clears an agent's wait on an article when a run there does not fail, one by one
-        targets = [agent.target, *composers.get(agent.id, [])]
-        for article in dict.fromkeys(a for target in targets for a in articles_of(target)):
-            out[f"failing:{agent.id}:{article}"] = (agent.id, article, agent.target)
-    return out
-
-
 def held_runs(waiting: dict[str, tuple[str, str, str]], states: dict[str, Any], runs: dict[str, list[dict[str, Any]]],
               now: datetime) -> list[dict[str, Any]]:
     """Each agent's run on an article that waits after failing on the same evidence, as compile backs it off, until
-    when, and why its last run there failed, of the `waiting` that `wait_keys` gives, as `states` holds them. One whose
-    wait has ended runs when next due, and is not held."""
+    when, and why its last run there failed, of `waiting`, each wait's state key with its agent, article and the
+    agent's target, as `states` holds them. One whose wait has ended runs when next due, and is not held."""
     out = []
     for key, (agent, article, target) in waiting.items():
         kept = states.get(key)
@@ -261,7 +239,22 @@ def gather(workspace: Cerebro, status: dict[str, Any], spend: Spend) -> dict[str
     now = workspace.clock()
     zone = zone_of(workspace.settings)
     runs = runs_by_agent(workspace)
-    waiting = wait_keys(workspace, runs)
+    collections = set(workspace.store.collections())
+
+    def articles_of(target: str) -> list[str]:
+        return [target, *(a.identity.id for a in workspace.store.query(target))] if target in collections else [target]
+
+    composers: dict[str, list[str]] = {}  # a subagent runs on its composer's articles, so those are looked at too
+    for agent in workspace.agents:
+        for sub in agent.subagent_ids:
+            composers.setdefault(sub, []).append(agent.target)
+    waiting = {}  # the state key of each wait compile may keep for an agent's run on an article after it failed
+    for agent in workspace.agents:
+        if not any(row.get("status") == "failed" for row in runs.get(agent.id) or []):
+            continue  # compile clears an agent's wait on an article when a run there does not fail, one by one
+        targets = [agent.target, *composers.get(agent.id, [])]
+        for article in dict.fromkeys(a for target in targets for a in articles_of(target)):
+            waiting[f"failing:{agent.id}:{article}"] = (agent.id, article, agent.target)
     failed = [f"failed:{name}" for name in workspace.connectors]
     states = workspace.store.states([STOPPED, *waiting, *failed, KEPT_FAILED, RETRY])
     data: dict[str, Any] = {
