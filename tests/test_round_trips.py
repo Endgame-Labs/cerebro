@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import anyio
+import factoid.search
 import factoid.store
 import pytest
 from click.testing import CliRunner
@@ -30,23 +31,24 @@ from cerebro.fakes import FakeDecider, MemoryStore
 from cerebro.lookup import OPERATIONS
 from cerebro.mcp import server
 from cerebro.records import Proposal, Record, propose
-from cerebro.store import Store
+from cerebro.search import DurableIndex, Index
+from cerebro.store import SQLiteIndex, Store
 from cerebro.trust import trust
 
 # Each command's and each MCP tool's budget, as (opens of the workspace's store, calls on it, calls on Factoid's store,
 # its opens included). A tool's calls are counted once its server is up. Lower a budget when a change saves calls.
 BUDGETS = {
-    "admit": (2, 27, 1), "agents list": (2, 5, 1), "agents new": (1, 2, 0), "agents run": (2, 98, 67),
-    "archive": (2, 23, 1), "compile": (2, 95, 67), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
-    "completion zsh": (0, 0, 0), "connect": (6, 12, 3), "distill": (2, 46, 2), "eval": (2, 4, 1),
-    "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 6, 0), "mcp": (2, 10, 1), "prompts eject": (1, 2, 0),
-    "prompts list": (1, 2, 0), "review": (2, 24, 1), "secrets list": (2, 4, 1), "secrets set": (1, 2, 0),
-    "secrets unset": (2, 4, 1), "serve": (2, 163, 80), "sources check": (2, 18, 1), "sources new": (1, 2, 0),
-    "status": (3, 64, 3), "tokens list": (2, 5, 1), "tokens new": (2, 7, 1), "tokens revoke": (2, 8, 1),
-    "tools": (2, 12, 1), "trust": (3, 5, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
-    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 13, 0), "mcp tell": (0, 27, 18),
-    "mcp decide": (0, 22, 0), "mcp retract": (0, 19, 28), "mcp admit": (0, 32, 0), "mcp edit": (0, 27, 0),
-    "mcp archive": (0, 27, 0), "mcp merge": (0, 36, 0), "mcp split": (0, 36, 0),
+    "admit": (2, 28, 1), "agents list": (2, 6, 1), "agents new": (1, 2, 0), "agents run": (2, 99, 67),
+    "archive": (2, 24, 1), "compile": (2, 96, 67), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
+    "completion zsh": (0, 0, 0), "connect": (6, 15, 3), "distill": (2, 47, 2), "eval": (2, 5, 1),
+    "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (2, 11, 1), "prompts eject": (1, 2, 0),
+    "prompts list": (1, 2, 0), "review": (2, 25, 1), "secrets list": (2, 5, 1), "secrets set": (1, 2, 0),
+    "secrets unset": (2, 5, 1), "serve": (2, 164, 80), "sources check": (2, 19, 1), "sources new": (1, 2, 0),
+    "status": (3, 65, 3), "tokens list": (2, 6, 1), "tokens new": (2, 8, 1), "tokens revoke": (2, 9, 1),
+    "tools": (2, 13, 1), "trust": (3, 6, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
+    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 13, 0), "mcp tell": (0, 27, 25),
+    "mcp query matching": (0, 17, 0), "mcp decide": (0, 22, 0), "mcp retract": (0, 19, 32), "mcp admit": (0, 32, 0),
+    "mcp edit": (0, 27, 0), "mcp archive": (0, 27, 0), "mcp merge": (0, 36, 0), "mcp split": (0, 36, 0),
 }
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -66,7 +68,8 @@ INPUT = {"secrets set": "ghp-stand-in\n", "secrets unset": "ghp-stand-in\n"}
 
 TOOL_ARGS: dict[str, dict[str, Any]] = {
     "find": {"name": "Apollo"}, "query": {"from": "projects"}, "read": {"ids": ["projects/apollo"]},
-    "tell": {"text": "Apollo is on track."}, "decide": {"accept": ["p_0a1f"]},
+    "query matching": {"from": "projects", "matching": "moved"}, "tell": {"text": "Apollo is on track."},
+    "decide": {"accept": ["p_0a1f"]},
     "admit": {"article": "projects/mercury", "frontmatter": {"title": "Mercury"}, "reason": "x"},
     "edit": {"article": "projects/apollo", "frontmatter": {"title": "Apollo Two"}, "reason": "x"},
     "archive": {"article": "projects/vega", "reason": "x"},
@@ -76,9 +79,12 @@ TOOL_ARGS: dict[str, dict[str, Any]] = {
 
 # The methods that read and keep nothing: each of the others is a statement on a hosted store.
 LOCAL = {"close", "scrubbing", "masked", "titled", "valued", "landed", "logged", "brief_wait", "writer",
-         "search_index", "facts_settings", "from_settings", "exists"}
+         "search_index", "from_settings", "exists"}
 COUNTED = sorted(name for name, value in vars(Store).items()
                  if callable(value) and not name.startswith("__") and name not in LOCAL)
+INDEXED = sorted({name for kind in (Index, DurableIndex) for name in vars(kind) if not name.startswith("_")})
+FACTOID_INDEXED = sorted({name for kind in (factoid.search.Index, factoid.search.LocalIndex) for name, value in
+                          vars(kind).items() if callable(value) and not name.startswith("_")})
 
 tally: collections.Counter[str] = collections.Counter()
 _inside = threading.local()
@@ -121,21 +127,31 @@ class Counted(MemoryStore):
         return True
 
 
+def _counted(thing: Any, names: list[str], kind: str = "") -> Any:
+    for name in names:
+        setattr(thing, name, _counting(kind + name, getattr(thing, name)))
+    return thing
+
+
 def _counted_store() -> MemoryStore:
-    store = MemoryStore()
-    for name in COUNTED:
-        setattr(store, name, _counting(name, getattr(store, name)))
+    """A memory store whose calls are counted, each search index it gives too, made anew as its default makes it."""
+    store = _counted(MemoryStore(), COUNTED)
+    store.search_index = lambda: _counted(SQLiteIndex(), INDEXED, "index ")
     return store
 
 
 @pytest.fixture(autouse=True)
-def no_factoid_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Factoid as it ships, on its own files, with its model client stood in for, each call on its store counted."""
+def factoid_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Factoid as it ships, on its own files, with its model client stood in for, each call on its store and its index
+    counted. A transaction counts once, and the calls of its store that open one count once each."""
     monkeypatch.setattr("cerebro.app.FactoidExtraction",
                         lambda *args, **kwargs: FactoidExtraction(*args, client=ScriptedModels(), **kwargs))
     for name, value in vars(factoid.store.Store).items():
-        if callable(value) and name not in ("close", "tx") and (name == "__init__" or not name.startswith("_")):
+        if callable(value) and name != "close" and (name == "__init__" or not name.startswith("_")):
             monkeypatch.setattr(factoid.store.Store, name, _counting(f"factoid {name}", value))
+    for name in FACTOID_INDEXED:
+        monkeypatch.setattr(factoid.search.LocalIndex, name,
+                            _counting(f"factoid index {name}", getattr(factoid.search.LocalIndex, name)))
 
 
 @pytest.fixture
@@ -177,10 +193,12 @@ def _command(name: str, root: Path) -> tuple[bool, str]:
     return told.exit_code == 0, told.output
 
 
-def _tool(name: str, root: Path) -> tuple[bool, str]:
+def _tool(case: str, root: Path) -> tuple[bool, str]:
+    name = case.split()[0]
+
     async def run() -> Any:
         async with Client(server(cli.open_workspace(root), clock=lambda: NOW)) as client:
-            args = TOOL_ARGS.get(name, {})
+            args = TOOL_ARGS.get(case, {})
             if name == "retract":
                 told = await client.call_tool("tell", TOOL_ARGS["tell"])
                 args = {"id": told.structured_content["record"]}
@@ -192,7 +210,8 @@ def _tool(name: str, root: Path) -> tuple[bool, str]:
 
 
 @pytest.mark.untrusted  # trusted as a person trusts it, so a command's trust check opens what it opens
-@pytest.mark.parametrize("name", [" ".join(path) for path in _leaves()] + [f"mcp {tool}" for tool in OPERATIONS])
+@pytest.mark.parametrize("name", [" ".join(path) for path in _leaves()] + [f"mcp {tool}" for tool in OPERATIONS]
+                         + ["mcp query matching"])
 def test_each_command_and_mcp_tool_keeps_to_its_budget_of_store_calls(name: str, root: Path) -> None:
     tool = name.startswith("mcp ")
     worked, said = _tool(name.removeprefix("mcp "), root) if tool else _command(name, root)
