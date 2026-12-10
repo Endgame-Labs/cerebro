@@ -200,6 +200,24 @@ def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_noth
     assert isinstance(done.exception, RuntimeError) and done.stdout == "", done.output
 
 
+def test_mcp_whose_facts_layer_does_not_open_writes_nothing_before_it_fails(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.fakes import MemoryStore
+
+    class Broken(FakeExtraction):
+        def open(self) -> None:
+            raise RuntimeError("its index does not open")
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    store = MemoryStore()
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(tmp_path, trusted=True, store=store,
+                                                                    extraction=Broken(), secrets=FakeSecrets()))
+    hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    done = CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)], input=json.dumps(hello) + "\n")
+    assert isinstance(done.exception, RuntimeError) and store.cursor() == 0, done.output
+
+
 def test_a_bare_serve_runs_the_current_folder_and_never_one_above(tmp_path: Path, monkeypatch) -> None:
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "extensions.py").write_text("raise SystemExit('the parent ran')\n")
