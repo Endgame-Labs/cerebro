@@ -2686,7 +2686,7 @@ def _copies(workspace: Cerebro, result: PassResult) -> None:
     folder = workspace.root / "articles"
     ids = [path.relative_to(folder).with_suffix("").as_posix() for path in sorted(folder.rglob("*.md"))] \
         if folder.is_dir() else []
-    held = {a.identity.id: a for c in {id.rpartition("/")[0] for id in ids} for a in workspace.store.query(c)}
+    held = {a.identity.id: a for c in {_collection(id) for id in ids} for a in workspace.store.query(c)}
     for id in ids:  # the copy of one archived or merged since goes
         if id in held and not in_working_set(held[id].identity):
             mirror(held[id], workspace.root)

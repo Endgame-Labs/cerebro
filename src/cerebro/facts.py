@@ -1394,7 +1394,8 @@ class FactoidExtraction(Extraction):
                     ids = [id for doc in docs for id in app.store.fact_ids(document_id=doc)]
                 else:  # every fact, as for a record the workspace's store knows no source of
                     ids = [id for status in kept or (None,) for id in app.store.fact_ids(status=status)]
-                found = self._read_all(app, [f for f in _loaded(app, ids, kept) if _stood(app, f)])
+                found = self._read_all(app, [f for f in _loaded(app, ids) if (kept is None or f.status in kept)
+                                             and _stood(app, f)])
         found = [f for f in found if _meets(f, source, record, since, kinds)]
         found.sort(key=said_last, reverse=True)
         return found if limit is None else found[:limit]
@@ -1533,10 +1534,9 @@ class FactoidExtraction(Extraction):
                                 else None)
 
 
-def _loaded(app: Any, ids: list[str], kept: tuple[str, ...] | None = None) -> list[Any]:
-    """The Factoid facts with these ids, in that order, each as Factoid's `load_fact` builds it, of a status `kept`
-    names, or of any with none: their rows, then the quotes and the mentions of those kept, each read in one call for
-    them all. An id Factoid does not hold is left out."""
+def _loaded(app: Any, ids: list[str]) -> list[Any]:
+    """The Factoid facts with these ids, in that order, each as Factoid's `load_fact` builds it: their rows, then their
+    quotes and their mentions, each read in one call for them all. An id Factoid does not hold is left out."""
     from factoid import Fact as FactoidFact
     from factoid import Mention as FactoidMention
     from factoid import Quote as FactoidQuote
@@ -1546,7 +1546,7 @@ def _loaded(app: Any, ids: list[str], kept: tuple[str, ...] | None = None) -> li
         return parse_datetime(value) if value else None
 
     held = {row["id"]: row for row in app.store.fact_rows(ids)} if ids else {}
-    rows = [held[id] for id in ids if id in held and (kept is None or held[id]["status"] in kept)]
+    rows = [held[id] for id in ids if id in held]
     quotes: dict[str, list[Any]] = {row["id"]: [] for row in rows}
     mentions: dict[str, list[Any]] = {row["id"]: [] for row in rows}
     # by passage, and within one in the order they were saved, as Factoid reads one fact's quotes
