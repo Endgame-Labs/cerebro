@@ -50,7 +50,7 @@ from cerebro.trust import trust
 BUDGETS = {
     "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 39),
     "archive": (1, 14, 0), "compile": (1, 96, 39), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
-    "completion zsh": (0, 0, 0), "connect": (3, 12, 0), "distill": (1, 47, 2), "eval": (1, 4, 0),
+    "completion zsh": (0, 0, 0), "connect": (3, 12, 0), "distill": (1, 46, 2), "eval": (1, 4, 0),
     "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (1, 11, 1), "prompts eject": (1, 2, 0),
     "prompts list": (1, 2, 0), "review": (1, 23, 0), "secrets list": (1, 4, 0), "secrets set": (1, 2, 0),
     "secrets unset": (1, 4, 0), "serve": (1, 164, 44), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
@@ -294,5 +294,5 @@ def test_a_pass_that_finds_nothing_new_makes_no_more_store_calls_for_more_facts_
             ws.run_once()
             return sum(tally.values())
 
-        assert settled(range(2), range(2)) <= 177 and settled(range(2), range(2, 8)) <= 177  # 2 facts each, then 8
-        assert settled(range(2, 6), range(8)) <= 293  # six articles
+        assert settled(range(2), range(2)) <= 176 and settled(range(2), range(2, 8)) <= 176  # 2 facts each, then 8
+        assert settled(range(2, 6), range(8)) <= 288  # six articles

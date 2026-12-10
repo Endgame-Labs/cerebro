@@ -81,7 +81,6 @@ from .held import (
     same_name,
 )
 from .identity import redirects
-from .reach import reach_of
 from .records import ACCEPTED, WAITING, NotAllowed, Proposal, proposals, propose, stated
 from .records import _slug as record_slug
 from .review import held_lines
@@ -1363,7 +1362,7 @@ def distill_line(workspace: Cerebro) -> str:
     """The line `distill` ends with while the workspace is in its first run, or "": that a first run is waiting, and
     no record from a source is read into facts until its list is decided, or, once a person approved any of it, that
     its build runs at the next pass of serve, as the dry run says."""
-    if reach_of(workspace).preview is None:
+    if not in_first_run(workspace):
         return ""
     session = _state(workspace) or {}
     if session.get("status") == BUILDING or _decided_since(workspace, str(session.get("at") or ""))[0]:
