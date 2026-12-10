@@ -353,11 +353,16 @@ def parse_meetings(text: str, structured: Any = None) -> list[Meeting]:
     return out
 
 
-def next_page(text: str) -> str:
-    """The cursor to the next page of a `search_meetings` reply, or "" on its last."""
-    found = _PAGINATION.search(text)
-    said = attributes(found[1]) if found else {}
-    return said.get("next_cursor", "") if said.get("has_more", "").lower() == "true" else ""
+def next_page(text: str, structured: Any = None) -> str:
+    """The cursor to the next page of a `search_meetings` reply, or "" on its last. A JSON reply says it at its top or
+    under `pagination`, as tagged text says it in a `pagination` element."""
+    top = _json(text, structured)
+    if isinstance(top, dict):
+        said = top["pagination"] if isinstance(top.get("pagination"), dict) else top
+    else:
+        found = _PAGINATION.search(text)
+        said = attributes(found[1]) if found else {}
+    return str(said.get("next_cursor") or "") if str(said.get("has_more", "")).lower() == "true" else ""
 
 
 def parse_folders(text: str, structured: Any = None) -> list[tuple[str, str]]:

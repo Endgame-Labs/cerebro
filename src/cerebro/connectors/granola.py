@@ -295,7 +295,7 @@ class GranolaConnector(Connector):
                     # Granola reads a range by whole days, so a meeting before the floor comes back too.
                     if meeting.start is None or meeting.start >= floor:
                         found.setdefault(meeting.id, meeting)
-                after = next_page(reply.text)
+                after = next_page(reply.text, reply.structured)
                 if after in seen:
                     raise ToolError(f"{self.name}: granola gave the same page cursor twice for search_meetings, which "
                                     "would page forever: list again later, and report it if it repeats")

@@ -354,6 +354,26 @@ def test_a_login_that_is_gone_and_a_tool_error_stop_with_a_line_that_says_what_t
         connector.list()
 
 
+def test_a_search_that_answers_in_json_is_followed_to_its_last_page(server: StandIn) -> None:
+    pages = [{"meetings": [{"id": "11111111-1111-4111-8111-111111111111", "meeting_at": "2026-11-12T15:00:00Z"}],
+              "has_more": True, "next_cursor": "c-2"},
+             {"meetings": [{"id": "44444444-4444-4444-8444-444444444444", "meeting_at": "2026-11-15T11:00:00Z"}],
+              "pagination": {"has_more": True, "next_cursor": "c-3"}},
+             {"meetings": []}]  # no paging at all: the last page
+
+    def call(tool: str, arguments: dict[str, Any]) -> Any:  # a search gives plain data, as the MCP client gives JSON
+        if tool != "search_meetings":
+            return server(tool, arguments)
+        server.calls.append((tool, arguments))
+        return pages.pop(0)
+
+    listing = every_page(GranolaConnector(granola_source(), call, now=lambda: NOW))
+    assert [args for tool, args in server.calls if tool == "search_meetings"][1:] == [{"cursor": "c-2"},
+                                                                                     {"cursor": "c-3"}]
+    assert {r.id.partition(":")[2] for r in listing.records} == {"11111111-1111-4111-8111-111111111111",
+                                                                 "44444444-4444-4444-8444-444444444444"}
+
+
 def test_a_cursor_from_elsewhere_is_refused_and_a_changed_source_file_lists_every_record_anew(server: StandIn) -> None:
     cursor = every_page(GranolaConnector(granola_source(), server, now=lambda: NOW)).cursor
     again = every_page(GranolaConnector(granola_source(extract="records"), server, now=lambda: NOW), cursor)
