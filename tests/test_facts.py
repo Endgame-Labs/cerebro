@@ -103,15 +103,18 @@ def on_factoid(root: Path, gateway: Gateway | None = None) -> tuple[FactoidExtra
 
 
 def refused_older_index(root: Path, monkeypatch: pytest.MonkeyPatch) -> CerebroError:
-    """What opening the facts layer at `root` raises when its search index, an older Factoid's, opens read-only."""
-    on_factoid(root)[0].close()
+    """What the first read of the facts layer at `root` raises when its search index, an older Factoid's, opens
+    read-only."""
+    made = on_factoid(root)[0]
+    made.facts()
+    made.close()
     with sqlite3.connect(root / STATE / "index.db") as db:
         db.execute("pragma user_version = 0")  # as a file from before its full text was numbered by row
     real = sqlite3.connect
     monkeypatch.setattr(sqlite3, "connect", lambda path, *a, **kw: real(f"file:{path}?mode=ro", *a, uri=True, **kw)
                         if str(path).endswith("index.db") else real(path, *a, **kw))
     with pytest.raises(CerebroError) as refused:
-        on_factoid(root)
+        on_factoid(root)[0].facts()
     return refused.value
 
 
@@ -125,7 +128,7 @@ def test_an_older_index_that_cannot_be_written_is_refused_in_one_line_that_says_
 
     monkeypatch.setattr(sqlite3, "connect", refuse)
     with pytest.raises(CerebroError, match="^not yours$"):  # any other refusal keeps its own words
-        on_factoid(tmp_path / "other")
+        on_factoid(tmp_path / "other")[0].facts()
 
 
 @pytest.fixture(params=["fake", "factoid"])
@@ -931,3 +934,12 @@ def test_a_fact_another_record_says_again_later_comes_first_in_a_read_by_that_re
                            keys={"project": ["Atlas"]}, body="Vega leads the review, as agreed."))
     assert [f.record for f in handler.facts(keys={"project": ["Atlas"]}, limit=1)] == ["a"]
     handler.close()
+
+
+def test_the_facts_layer_opens_at_its_first_read_so_a_command_that_reads_none_opens_none(tmp_path: Path) -> None:
+    made = on_factoid(tmp_path)[0]
+    assert not (tmp_path / STATE).exists()
+    assert made.facts() == [] and (tmp_path / STATE / "index.db").is_file()
+    made.close()
+    on_factoid(tmp_path / "unread")[0].close()
+    assert not (tmp_path / "unread" / STATE).exists()

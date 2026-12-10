@@ -4201,12 +4201,19 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
         from .runner import held_open
 
         with open_workspace(root) as workspace, _masked_errors(workspace), held_open(workspace):
+            _facts_opened(workspace)
             _echo(f"workspace {workspace.root}", cap=None)
             _serving(workspace, taken, host, port, allowed, origins)
     finally:
         for sockets in taken:
             if sockets is not None:
                 sockets.close()  # the server has let them go already; a refusal before it ran leaves them here
+
+
+def _facts_opened(workspace: Cerebro) -> None:
+    """Open the facts layer, which a command opens at its first read, as a server starts: its calls never wait for it,
+    and one that does not open refuses the start."""
+    getattr(workspace.extraction, "app", None)
 
 
 def _null_when_closed() -> None:
@@ -4834,6 +4841,7 @@ def mcp(root: Path | None) -> None:
     try:
         workspace = opening.enter_context(open_workspace(root))
         opening.enter_context(held_open(workspace))  # the first read of its store, which may refuse too
+        _facts_opened(workspace)
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
         opening.close()
         refused = _refusal(error, root)

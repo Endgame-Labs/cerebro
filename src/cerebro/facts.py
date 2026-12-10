@@ -1070,25 +1070,39 @@ class FactoidExtraction(Extraction):
                  masks: Callable[[], Callable[[str], str]] | None = None,
                  speakers: Callable[[str], str] = lambda source: "", decision: ModelSpec | None = None,
                  bridge: Bridge | None = None):
-        from factoid import Factoid, Settings
-
         self.root, self.store, self.bridge, self.decision = Path(root), store, bridge, decision
         self.speakers, self.gateway, self.masks = speakers, gateway, masks
         self.classes = list(kinds) if kinds is not None else load_kinds(self.root)
         self._kinds = [kind_name(k) for k in self.classes] or ["fact"]
         self.data = self.root / STATE
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
-        model = self.model = model or DEFAULTS["extraction"]
-        models = factoid_models(model, key, gateway, decision, bridge)
+        self.model = model or DEFAULTS["extraction"]
+        self._models = factoid_models(self.model, key, gateway, decision, bridge)
+        self._client, self._mask, self._app, self._opening = client, mask, None, threading.Lock()
+        self._lock_ahead, self._failed = threading.RLock(), False
+        self._flying: dict[str, threading.Event] = {}  # each request under way, by its key in Factoid's call log
+
+    @property
+    def app(self) -> Any:
+        """Factoid's app, opened at its first use, so a command that reads no fact opens none."""
+        with self._opening:
+            if self._app is None:
+                self._app = self._open()
+        return self._app
+
+    def _open(self) -> Any:
+        from factoid import Factoid, Settings
+
+        model, gateway, mask, bridge = self.model, self.gateway, self._mask, self.bridge
         # a call queued past Factoid's own wait is asked again, so it runs no more at once than its providers do
-        at_once = min(PROVIDERS[s.provider].at_once for s in (model, decision) if s is not None)
+        at_once = min(PROVIDERS[s.provider].at_once for s in (model, self.decision) if s is not None)
         # its folder named on the settings, since one handed to Factoid makes it keep SQLite files whatever they name
-        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": at_once,
-                                                           "data_dir": str(self.data), **store.facts_settings()})
+        settings = type("WorkspaceSettings", (Settings,), {"models": self._models, "concurrency": at_once,
+                                                           "data_dir": str(self.data), **self.store.facts_settings()})
         make_folder(self.data)
         with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its files or tables
             try:
-                self.app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root)
+                app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root)
             except PermissionError as error:
                 cause = error.__cause__  # SQLite's refusal to write is how Factoid's index says an older one wrote it
                 if isinstance(cause, sqlite3.OperationalError) and cause.sqlite_errorcode == sqlite3.SQLITE_READONLY:
@@ -1096,12 +1110,10 @@ class FactoidExtraction(Extraction):
                                        f"{self.data} can't be written here: run any cerebro command where it can be, "
                                        "such as cerebro status") from None
                 raise CerebroError(str(error)) from None
-            if client is not None:
-                self.app.client = client
-        self._lock_ahead, self._failed = threading.RLock(), False
-        self._flying: dict[str, threading.Event] = {}  # each request under way, by its key in Factoid's call log
-        http = getattr(getattr(self.app, "client", None), "_http", None)
-        if client is None and isinstance(http, httpx.Client):  # its own client, which a test has not stood in for
+            if self._client is not None:
+                app.client = self._client
+        http = getattr(getattr(app, "client", None), "_http", None)
+        if self._client is None and isinstance(http, httpx.Client):  # its own client, which a test has not stood in for
             # Factoid tries a failing call 12 times, for minutes
             tries = model.retries + 1
             # the bridge's token and the records it carries never go by way of a proxy
@@ -1109,8 +1121,9 @@ class FactoidExtraction(Extraction):
             http._transport = _Bounded(http._transport, tries, gateway, mask, loopback)
             http._mounts = {pattern: _Bounded(mounted, tries, gateway, mask, loopback) if mounted is not None else None
                             for pattern, mounted in http._mounts.items()}  # a proxy's
-            self.app.client.meter = _attributing(self.app.client.meter, self._lock_ahead)
-            self.app.client._post = self._checked(self.app.client._post)
+            app.client.meter = _attributing(app.client.meter, self._lock_ahead)
+            app.client._post = self._checked(app.client._post)
+        return app
 
     @contextmanager
     def _in(self) -> Iterator[Any]:
@@ -1199,11 +1212,12 @@ class FactoidExtraction(Extraction):
         from factoid import runtime
 
         with _lock:
-            runtime._global[:] = [other for other in runtime._global if other is not self.app]
-            self.app.close()
-            self.app.store.close()
-            if (close := getattr(self.app.index, "close", None)) is not None:  # Factoid's own file index has none
-                close()
+            if (app := self._app) is not None:
+                runtime._global[:] = [other for other in runtime._global if other is not app]
+                app.close()
+                app.store.close()
+                if (close := getattr(app.index, "close", None)) is not None:  # Factoid's own file index has none
+                    close()
         if self.bridge is not None:
             self.bridge.close()
 
