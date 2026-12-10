@@ -781,7 +781,7 @@ class _Curation:
         self.wake = "hand"  # first, a schedule word, change, or hand: what woke this run
         self.lookup: Lookup | None = None  # what `reject` decides through
         self.answers: list[str] = []  # the proposals the act under way answers, which each row it files cites
-        self.answered: list[Proposal] = []  # their rows, as the act's write read them, in the log's order
+        self.rows: dict[str, Proposal] = {}  # the proposals as the act's write read them, when it answers any
         self.taken: list[str] = []  # those its act took
 
     # -- what every act shares
@@ -795,7 +795,7 @@ class _Curation:
         and applied at once, as the sender's own act, and a caller's yes it carries out stays that caller's one
         decision. Any other waits. A curator's act that would undo what a caller decided, with nothing new since, is
         refused."""
-        named = self.answered
+        named = [p for p in self.rows.values() if p.id in self.answers]
         moved = redirects(self.store) if named else {}
         if kind != "article.admit" and (off := [p.id for p in named if not _alike(
                 _thing(moved, kind, p.target, p.payload), _thing(moved, kind, target, payload))]):
@@ -840,7 +840,7 @@ class _Curation:
 
     def yes(self) -> list[Proposal]:
         """The proposals a caller accepted that the act under way names, and so carries out."""
-        return [p for p in self.answered if p.status == "accepted"]
+        return [p for p in self.rows.values() if p.id in self.answers and p.status == "accepted"]
 
     def answering(self, ids: list[str] | None, kind: str, act: Callable[[], dict[str, Any]],
                   distinct: bool = False) -> dict[str, Any]:
@@ -859,12 +859,11 @@ class _Curation:
                 raise CurateError(f"{_either(other, 'and')} {'asks' if len(other) == 1 else 'ask'} for another act "
                                   f"than {'keeping two apart' if distinct else kind.partition('.')[2]}: turn "
                                   f"{'it' if len(other) == 1 else 'them'} down with a reason")
-            self.answers, self.taken = list(ids or []), []
-            self.answered = [p for p in rows.values() if p.id in self.answers]
+            self.answers, self.taken, self.rows = list(ids or []), [], rows
             try:
                 out = act()
             finally:
-                self.answers, self.answered = [], []
+                self.answers, self.rows = [], {}
         status = {p.id: p.status for p in proposals(self.store) if p.id in self.taken} if self.taken else {}
         took = {"carried_out": [id for id in self.taken if status.get(id) == "accepted"],
                 "waits_with_it": [id for id in self.taken if status.get(id) == "waiting"]}

@@ -176,6 +176,11 @@ def test_an_admit_that_carries_out_a_callers_request_of_an_article_there_closes_
         assert "things/patricia-quill is in the working set already: nothing is admitted, and the request is carried out" in reply, reply
         assert f"'carried_out': ['{asked}']" in reply, reply
         assert done.admitted == [] and done.carried == [asked]  # the run admitted nothing
+        act(w, "admit", article="things/pat")
+        act(w, "merge", article="things/patricia-quill", other="things/pat")
+        [again] = w.tell(YOU, "Admit Pat.", target="things/pat", kind="article.admit").proposals
+        [reply] = curated(w, ("admit", {"article": "things/pat", "reason": "its path", "proposals": [again]}))
+        assert "things/patricia-quill is in the working set already: nothing is admitted" in reply, reply  # where it leads
 
 
 def test_a_split_leaves_each_article_with_what_it_states(tmp_path: Path) -> None:
