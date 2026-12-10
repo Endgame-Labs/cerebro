@@ -258,7 +258,7 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
             store.state("a")
             store.append("proposals", {"id": "p_1"})
 
-    assert cost(nested) == 4  # the lock, the read, the row's seq, the commit
+    assert cost(nested) == 6  # the lock, each nested write's end, the read, the row's seq, the commit
     assert len(opened) == 1
     out.close()
 
@@ -469,14 +469,31 @@ def test_a_drop_a_pooler_passes_on_as_another_driver_error_is_said_as_a_drop_and
 
 
 def test_a_write_a_dropped_connection_cut_off_is_never_carried_on_over_a_new_connection(
-        store: PostgresStore, dsn: str) -> None:
-    with pytest.raises(StoreError, match="^lost the connection to the PostgreSQL database"), store.exclusive():
+        store: PostgresStore, dsn: str, caplog: pytest.LogCaptureFixture) -> None:
+    lost = "^lost the connection to the PostgreSQL database"
+    with pytest.raises(StoreError, match=lost), store.exclusive():
         store.set_state("a", 1)
         dropped(dsn)
-        with pytest.raises(StoreError):
+        assert served(dsn) == 0  # the drop has landed
+        with pytest.raises(StoreError, match=lost + r" \((?!the connection is)"):  # the server's own reason
             store.set_state("b", 1)
         store.set_state("c", 1)
     assert (store.state("a"), store.state("c")) == (None, None)
+    assert not caplog.records  # nothing the driver says reaches a person
+
+
+def test_a_nested_write_the_server_refuses_is_undone_alone_and_the_write_around_it_goes_on(
+        store: PostgresStore, dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as db:  # as a rule another program added to the table would
+        db.execute("create function cerebro.refuse() returns trigger language plpgsql as $$ begin raise exception "
+                   "'refused'; end $$; create trigger refuse before insert on cerebro.drops for each row execute "
+                   "function cerebro.refuse()")
+    with store.exclusive():
+        store.set_state("a", 1)
+        with pytest.raises(psycopg.errors.RaiseException):
+            store.keep_drops("doc", {"dropped": 1})
+        store.set_state("c", 1)
+    assert (store.state("a"), store.state("c"), store.drops()) == (1, 1, {})
 
 
 def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afresh_and_each_close_closes_them(

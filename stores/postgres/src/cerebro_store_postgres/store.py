@@ -267,32 +267,45 @@ class PostgresStore(Store):
     @contextmanager
     def _locked(self, db: psycopg.Connection[Any]) -> Iterator[None]:
         """A write's transaction in one pipeline: its statements go out together once the lock's answer is read, and
-        only one whose answer is read, or the commit, waits for the server. A write that fails is rolled back whole."""
+        only one whose answer is read, a nested write's end, or the commit, waits for the server. A write that fails
+        is rolled back whole."""
+        lost: BaseException | None = None
         try:
             with db.pipeline() as self._inside.pipeline:
                 db.execute("begin")
                 try:
                     self._take_lock(db)
                     yield
-                except BaseException:
-                    self._drain()
-                    db.execute("rollback")
-                    raise
-                db.execute("commit")
+                except BaseException as error:
+                    if not db.broken:
+                        self._drain()
+                        db.execute("rollback")
+                        raise
+                    lost = error  # raised once the pipeline ends: raised through its end, the driver logs a line
+                else:
+                    db.execute("commit")
         except psycopg.Error:  # a statement that failed with nothing read after it, said at the commit
+            if lost is not None:
+                raise lost from None
             if not db.broken and db.info.transaction_status != pq.TransactionStatus.IDLE:
                 db.execute("rollback")
             raise
+        if lost is not None:
+            raise lost
 
     @contextmanager
     def _savepoint(self, db: psycopg.Connection[Any], depth: int) -> Iterator[None]:
+        """A nested write, its results read at its end, so a statement of it that fails is raised there and undoes
+        it alone."""
         db.execute(f"savepoint nested_{depth}")
         try:
             yield
+            self._inside.pipeline.sync()
         except BaseException:
-            self._drain()
-            db.execute(f"rollback to savepoint nested_{depth}")
-            db.execute(f"release savepoint nested_{depth}")
+            if not db.broken:
+                self._drain()
+                db.execute(f"rollback to savepoint nested_{depth}")
+                db.execute(f"release savepoint nested_{depth}")
             raise
         db.execute(f"release savepoint nested_{depth}")
 
