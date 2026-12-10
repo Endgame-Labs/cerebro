@@ -168,6 +168,9 @@ def test_a_pass_that_ran_one_run_and_failed_another_writing_nothing_exits_0(
         def __exit__(self, *exc: object) -> None:
             return None
 
+        def open_facts(self) -> None:
+            return None
+
     result = PassResult(ran={"reports/b": "it said there is nothing to write: nothing new"},
                         failed={"reports/c": "run r: failed: e"})
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Opened(root=tmp_path, agents=[], files_read=lambda: None,
