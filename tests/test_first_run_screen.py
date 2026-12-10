@@ -102,6 +102,29 @@ def test_a_source_that_fails_its_listing_takes_the_warning_mark_with_why_and_one
     assert screen_of(out.getvalue()) == "! Listed 1 record from 1 source; west: ConnectError: refused  12s"
 
 
+def test_a_source_that_lists_page_after_page_counts_up_on_the_screen_as_each_page_lands(tmp_path: Path) -> None:
+    from cerebro import Cerebro
+    from cerebro.connector import Record
+    from cerebro.fakes import FakeConnector, FakeExtraction
+    from cerebro.runner import run_pass
+
+    screen, out, _ = still()
+    frames: list[str] = []
+
+    class Paged(FakeConnector):
+        def list(self, since: str | None = None) -> Any:
+            frames.append(next(row for row in screen_of(out.getvalue()).split("\n") if "north:" in row))
+            return super().list(since)
+
+    notes = [Record(id=f"n{n}", source="north", revision="1", at="2026-11-17T09:00:00Z", body=f"Note {n}.")
+             for n in range(5)]
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    screen(Progress("read", "start"))
+    with Cerebro(tmp_path, extraction=FakeExtraction(), connectors=[Paged("north", notes, page_size=2)]) as workspace:
+        run_pass(workspace, agents=False, on=screen)
+    assert frames == ["    north: 0 records", "    north: 2 records", "    north: 4 records"]
+
+
 def test_a_read_that_lists_nothing_leaves_no_line() -> None:
     screen, out, _ = still()
     screen(Progress("read", "start"))

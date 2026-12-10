@@ -173,7 +173,7 @@ class Progress:
     `kind` is open, with the `total` the stage counts, or start or end of the work `key` names. An end's `mark` is
     done, failed, warning, skipped, or for a compile ran, a run that ran and wrote nothing, `text` what its row says
     after its key, `cost` what an agent's run spent, and `why` what went wrong, or for a curator's start in a first
-    run's discovery what it does. A check's end carries in `total` how many records it listed, and a
+    run's discovery what it does. A check's count, after each page, and its end carry in `total` what it listed, and a
     distill pass's `count` how many of the `total` records it reads it is `done` with, `text` its facts and how many
     of them it reads with their text, a column each. Its `heard`, under the source of the record at its turn, gives
     in `text` what a stall of the read says, as `stall_line` words it, with the `mark` moved when its turn began or a
@@ -1192,6 +1192,7 @@ def _articles(workspace: Cerebro, connector: Connector, listed: _Listed, name: s
         listed.removed += listing.removed
         listed.cursor, listed.moved = listing.cursor, True
         more = listing.more and listing.cursor is not None
+        result.step("check", "count", name, total=result.listed[name])
         if more and result.on is None and (now := workspace.clock()) >= told + SAID_EVERY:
             told = now
             result.tell(f"list      sources/{name}: {_n(result.listed[name], 'record')} listed so far")

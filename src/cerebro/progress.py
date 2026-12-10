@@ -528,6 +528,8 @@ class FirstRunScreen:
         elif event.stage == "check" and self.reading is not None:
             if event.kind == "start":
                 self.listed.setdefault(event.key, 0)
+            elif event.kind == "count":  # what it has listed so far, after each page
+                self.listed[event.key] = event.total
             elif event.kind == "end":
                 self.listed[event.key] = event.total
                 if event.mark == "failed":
