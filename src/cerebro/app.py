@@ -1208,7 +1208,15 @@ class Cerebro:
 
     def tell(self, caller: Caller, text: str, target: str | None = None, as_: str | None = None,
              kind: str | None = None) -> TellResult:
+        self.open_facts()
         return self.masked(self.lookup.tell(caller, text, target, as_, kind))
+
+    def open_facts(self) -> None:
+        """Open the facts layer now, where a command that writes inputs or runs agents starts, or a server starts: one
+        that does not open refuses in its own line before anything is written or run. A command that only reads opens
+        it at its first read, and one that reads no fact never does. A layer with no `open` opens as it is made."""
+        if (opening := getattr(self.extraction, "open", None)) is not None:
+            opening()
 
     def decide(self, caller: Caller, accept: list[str | Decision] | None = None,
                reject: list[str | Decision] | None = None) -> DecideResult:

@@ -1659,6 +1659,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             for line in preview.shown_lines(preview.show(workspace, agent, article or "")):
                 _echo(line, cap=None)
             return
+        workspace.open_facts()
         if agent.role == "curator" and article:
             raise click.ClickException(f"{id} runs on its collection, not on one article: give no article")
         if agent.role == "curator" and approve_overage:
@@ -2177,6 +2178,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
         if why := _out_of_working_set(workspace, article):
             _echo(f"Nothing to run. {why}.")  # said before a key is asked for, since no model would run
             return
+        workspace.open_facts()
         refused, picked = _refused_files(workspace, lambda: preview.chosen(workspace, workspace.lookup, article))
         approved(picked)
         for agent, _ in picked.jobs:  # a missing key refuses the whole command in one line, before any run
@@ -4188,6 +4190,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     _null_when_closed()
     if once:
         with open_workspace(root) as workspace, _masked_errors(workspace):
+            workspace.open_facts()  # its pass writes facts and runs agents: refused before its first line
             if not under_init:  # init's run step goes on under the walk's summaries, which name the workspace
                 _echo(f"workspace {workspace.root}", cap=None)
             _serve_once(workspace, approve_suggested, plain, under_init)
@@ -4201,19 +4204,13 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
         from .runner import held_open
 
         with open_workspace(root) as workspace, _masked_errors(workspace), held_open(workspace):
-            _facts_opened(workspace)
+            workspace.open_facts()  # as a server starts: its calls never wait for it
             _echo(f"workspace {workspace.root}", cap=None)
             _serving(workspace, taken, host, port, allowed, origins)
     finally:
         for sockets in taken:
             if sockets is not None:
                 sockets.close()  # the server has let them go already; a refusal before it ran leaves them here
-
-
-def _facts_opened(workspace: Cerebro) -> None:
-    """Open the facts layer, which a command opens at its first read, as a server starts: its calls never wait for it,
-    and one that does not open refuses the start."""
-    getattr(workspace.extraction, "app", None)
 
 
 def _null_when_closed() -> None:
@@ -4841,7 +4838,7 @@ def mcp(root: Path | None) -> None:
     try:
         workspace = opening.enter_context(open_workspace(root))
         opening.enter_context(held_open(workspace))  # the first read of its store, which may refuse too
-        _facts_opened(workspace)
+        workspace.open_facts()  # as a server starts: its calls never wait for it
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
         opening.close()
         refused = _refusal(error, root)

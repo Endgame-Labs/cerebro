@@ -944,3 +944,36 @@ def test_the_facts_layer_opens_at_its_first_read_so_a_command_that_reads_none_op
     made.close()
     on_factoid(tmp_path / "unread")[0].close()
     assert not (tmp_path / "unread" / STATE).exists()
+
+
+def test_a_facts_layer_that_does_not_open_says_its_own_error_at_the_first_read(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("no index here")
+
+    monkeypatch.setattr("factoid.Factoid", refuse)
+    with pytest.raises(RuntimeError, match="^no index here$"):  # its own words, not a failed call's
+        on_factoid(tmp_path)[0].facts()
+
+
+def test_a_tell_or_a_pass_whose_facts_layer_does_not_open_is_refused_before_anything_is_kept(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import functools
+
+    from cerebro import Caller, Cerebro
+    from cerebro.records import TOLD
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError("not yours")
+
+    root = tmp_path / "desk"
+    root.mkdir()
+    (root / "settings.yaml").write_text("{}\n")
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", functools.partial(FactoidExtraction, client=ScriptedModels()))
+    monkeypatch.setattr("factoid.Factoid", refuse)
+    with Cerebro(root, store=MemoryStore()) as workspace:
+        with pytest.raises(CerebroError, match="^not yours$"):
+            workspace.tell(Caller("you", "person"), "Alder needs a new part.", as_="fact")
+        with pytest.raises(CerebroError, match="^not yours$"):
+            workspace.run_once()
+        assert workspace.store.records(TOLD) == [] and workspace.store.cursor() == 0

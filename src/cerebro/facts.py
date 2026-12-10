@@ -1085,12 +1085,17 @@ class FactoidExtraction(Extraction):
     @property
     def app(self) -> Any:
         """Factoid's app, opened at its first use, so a command that reads no fact opens none."""
+        return self.open()
+
+    def open(self) -> Any:
+        """Open Factoid's app, if it is not open yet, and give it: where a command that writes inputs or runs agents
+        starts, so one that does not open refuses before anything is written or run."""
         with self._opening:
             if self._app is None:
-                self._app = self._open()
+                self._app = self._made()
         return self._app
 
-    def _open(self) -> Any:
+    def _made(self) -> Any:
         from factoid import Factoid, Settings
 
         model, gateway, mask, bridge = self.model, self.gateway, self._mask, self.bridge
@@ -1130,7 +1135,9 @@ class FactoidExtraction(Extraction):
     def _in(self) -> Iterator[Any]:
         """Factoid's app made active, its store and index opened afresh first when a call in it failed, whatever
         failed, so a database that dropped its connections is reached again by the next call. A failure the
-        workspace's store can name, as a lost connection, is said in the store's line, any other in one of its own."""
+        workspace's store can name, as a lost connection, is said in the store's line, any other in one of its own. An
+        app that does not open says its own line, and marks no call failed."""
+        self.open()
         if self._failed:
             fresh = self.store.facts_settings()
             with _lock:
