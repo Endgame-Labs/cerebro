@@ -125,7 +125,8 @@ def test_init_with_a_store_reads_its_login_from_standard_input_and_says_first_wh
     assert refused.exit_code == 1 and refused.output.startswith(
         f"Error: the shelf does not open with that login: run cerebro secrets set shelf-login --workspace "
         f"{shell_path(root.resolve())} with the right string\nworkspace "), refused.output
-    assert "\nnext " not in refused.output and "\nmcp " in refused.output, refused.output
+    assert "\nnext " not in refused.output and "\nmcp " not in refused.output and "\nkey " in refused.output, \
+        refused.output
     assert "shelf-login" not in open_secrets(settings_id(root), root=root).names()
     kept = run("init", str(tmp_path / "other"), "--store", "shelf", input=LOGIN + "\n")
     assert kept.exit_code == 0 and kept.output.startswith(f"store     {STORE_KEPT.format('Shelf DB')}\nworkspace "), \

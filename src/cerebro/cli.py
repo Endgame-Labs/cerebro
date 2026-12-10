@@ -1241,6 +1241,8 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
 
         for line in unready([ModelSpec(provider, "")]):
             _echo(f"plan      {line}")
+    if refused is not None:
+        raise click.exceptions.Exit(refused.exit_code)
     entry = done.mcp
     env = [word for name, value in entry["env"].items() for word in ("-e", f"{name}={value}")]
     command = " ".join(shell_path(word) for word in [*env, "--", entry["command"], *entry["args"]])
@@ -1250,8 +1252,6 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     snippet = {"mcpServers": {entry["name"]: {key: entry[key] for key in ("command", "args", "env") if entry[key]}}}
     for line in json.dumps(snippet, indent=2).splitlines():
         _echo(f"            {line}", cap=None)
-    if refused is not None:
-        raise click.exceptions.Exit(refused.exit_code)
     where = "" if done.root == Path.cwd().resolve() else f" --workspace {shell_path(done.root)}"
     if template is None:
         _echo(f"next      write a first context agent: cerebro agents new <collection>/<name>{where}", cap=None)
