@@ -189,6 +189,16 @@ def test_a_split_leaves_each_article_with_what_it_states(tmp_path: Path) -> None
         assert split["gone"] == ["site s1"]
 
 
+def test_a_split_into_a_path_that_leads_elsewhere_and_holds_no_article_takes_the_path_back(tmp_path: Path) -> None:
+    from cerebro.identity import redirects
+
+    with workspace(tmp_path) as w:
+        act(w, "admit", article="things/alder")
+        w.store.append("merges", {"redirect": "things/alder-two", "to": "things/alder", "path": "things/alder-two"})
+        act(w, "split", article="things/alder", into=[{"article": "things/alder-two"}])
+        assert "things/alder-two" not in redirects(w.store)
+
+
 def test_an_edit_gives_a_new_title_and_the_path_stays(tmp_path: Path) -> None:
     from cerebro.article import markdown
 

@@ -243,9 +243,9 @@ def proposals(store: Store, status: str | None = None) -> list[Proposal]:
 
 
 def propose(store: Store, proposal: Proposal) -> Proposal:
-    """File a proposal as it stands, or record its new state: either way one new row of the `proposals` log."""
-    store.append("proposals", asdict(proposal))
-    return proposal
+    """File a proposal as it stands, or record its new state: either way one new row of the `proposals` log. Gives
+    the proposal as the row keeps it."""
+    return proposal_from(store.append("proposals", asdict(proposal)).data)
 
 
 def _proposal(store: Store, id: str) -> Proposal | None:
@@ -313,7 +313,7 @@ def _refuse_secret(store: Store, id: str, name: str = "", keys: dict[str, list[s
     from .secrets import MARK  # here: the secrets module reads source files, which load this one
 
     mask = store.masks() if store.masks is not None else None
-    if mask is not None and store.article(id) is None and (store.masks(slug=_slug)(id) != id or MARK in mask(name)):
+    if mask is not None and (store.masks(slug=_slug)(id) != id or MARK in mask(name)) and store.article(id) is None:
         raise error(f"admit into {id.rpartition('/')[0]}: its name holds a value the secrets store keeps, which "
                     "its article's id would hold, so nothing is admitted: give a name without the value, or "
                     "change the stored value")
@@ -375,15 +375,16 @@ def _may_tell(caller: Caller, lane: str, kind: str | None) -> None:
         raise NotAllowed("instruct is for a caller: say what you want changed in prose and cite the fact")
 
 
-def _may_take_back(store: Store, extraction: Extraction | None, caller: Caller, id: str, verb: str) -> str:
+def _may_take_back(store: Store, extraction: Extraction | None, caller: Caller, id: str, verb: str) -> Said:
     """What `id` names, as `_said_by` gives it, once the caller may take it back: `retract` and a told retract refuse
     alike, each in its own `verb`'s name."""
-    what, by = _said_by(store, extraction, id)
+    found = _said_by(store, extraction, id)
+    what, by, _ = found
     if what and not _reaches(caller, by):
         said = describe(by) if by is not None else "a source"
         raise NotAllowed(f"{verb}: {caller.name} is {KIND_WORDS.get(caller.kind, caller.kind)}, and {id} was said "
                          f"by {said}: only a caller, or the one that said it, can take it back")
-    return what
+    return found
 
 
 # -- applying an accepted row ---------------------------------------------------------------------------------------
@@ -422,7 +423,7 @@ def _apply(store: Store, extraction: Extraction | None, proposal: Proposal, at: 
     if kind in APPLIES:
         return apply(store, proposal, at)
     if kind in RETRACTS:
-        withdrew, _ = _take_back(store, extraction, proposal)
+        withdrew, _ = _take_back(store, extraction, proposal, _said_by(store, extraction, target))
         return {"at": at, "withdrew": withdrew}, f"Withdrew {', '.join(withdrew)}."
     if kind == "article.instruct":
         if proposal.by.kind == "person":
@@ -482,26 +483,31 @@ def was_retracted(record: Record, retracted: dict[str, tuple[str, str]]) -> bool
     return record.id in retracted and _taken_back(record.by, record.at, *retracted[record.id])  # type: ignore[arg-type]
 
 
-def _said_by(store: Store, extraction: Extraction | None, id: str) -> tuple[str, Caller | None]:
-    """What an id names, `record` or `fact`, and who said it, or ("", None) for nothing."""
+Said = tuple[str, Caller | None, "Record | Fact | None"]  # what an id names, who said it, and the thing
+
+
+def _said_by(store: Store, extraction: Extraction | None, id: str) -> Said:
+    """What an id names, `record` or `fact`, who said it, and the record or the fact, or ("", None, None) for
+    nothing."""
     if (record := store.record(id)) is not None:
-        return "record", record.by
+        return "record", record.by, record
     found = extraction.facts(ids=[id]) if extraction is not None else []
     if found:
         record = store.record(found[0].record)
-        return "fact", record.by if record is not None else None
-    return "", None
+        return "fact", record.by if record is not None else None, found[0]
+    return "", None, None
 
 
-def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) -> tuple[list[str], list[str]]:
-    """Withdraw the record or the fact an accepted retract names, and give what was withdrawn and a line for each
-    applied row that stands. A record's facts, and its unapplied rows that cite it, go with it. Raises `NothingStands`
-    when nothing is left."""
+def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal,
+               said: Said) -> tuple[list[str], list[str]]:
+    """Withdraw the record or the fact an accepted retract names, as `_said_by` read it, and give what was withdrawn
+    and a line for each applied row that stands. A record's facts, and its unapplied rows that cite it, go with it.
+    Raises `NothingStands` when nothing is left."""
     id, at = proposal.target, proposal.decided_at
-    what, by = _said_by(store, extraction, id)
+    what, by, thing = said
     if what == "fact":
-        fact = extraction.facts(ids=[id])[0] if extraction is not None else None
-        if fact is None or fact.status == "retracted":
+        fact = thing
+        if fact is None or fact.status == "retracted":  # type: ignore[union-attr]
             raise NothingStands(f"retract: fact {id} is retracted already: query facts for those that stand")
         extraction.retract(id)  # type: ignore[union-attr]
         return [id], []
@@ -515,7 +521,7 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal) 
             if id in claims and not _lives(claims[id], datetime.fromisoformat(at)):  # its facts are retracted below
                 store.set_state(CLAIMED, {k: v for k, v in claims.items() if k != id})
     withdrew: list[str] = []
-    taken, kept = retracted_records(store), store.record(id)
+    taken, kept = retracted_records(store), thing
     first_by_caller = decided_by_caller(proposal) and not taken.get(id, ("", ""))[1]  # it holds back later saves
     if first_by_caller or not was_retracted(kept, taken):  # type: ignore[arg-type]
         propose(store, proposal)  # filed before its facts are read: a pass that saves them later sees it as it checks
@@ -556,13 +562,14 @@ def retract(store: Store, extraction: Extraction | None, caller: Caller, id: str
         return _take_back_expire(store, caller, row, reason, stamp(clock()))
     if row is not None and row.kind in APPLIES:
         return _take_back_accepted(store, caller, row, reason, stamp(clock()))
-    what = _may_take_back(store, extraction, caller, id, "retract")
+    said = _may_take_back(store, extraction, caller, id, "retract")
+    what = said[0]
     at = stamp(clock())
     row = Proposal(_new_id("p"), "record.retract" if what == "record" else "fact.retract", id, caller, at,
                    cites=[id] if what == "record" else [], reason=reason, status=ACCEPTED, decided_by=caller,
                    decided_at=at, decision_reason=reason)
     try:
-        withdrew, stands = _take_back(store, extraction, row)
+        withdrew, stands = _take_back(store, extraction, row, said)
     except Exception as error:
         if _proposal(store, row.id) is not None:
             raise CerebroError(_partway(id, row.kind, error)) from error
@@ -596,7 +603,7 @@ def finish_retracts(store: Store, extraction: Extraction, at: str) -> tuple[dict
             kept = store.record(row.target)  # None for a fact's retract
             standing = {f.id for f in extraction.facts(source=kept.source, record=row.target, latest=False)} \
                 if kept is not None else {row.target}
-            withdrew, _ = _take_back(store, extraction, row)
+            withdrew, _ = _take_back(store, extraction, row, _said_by(store, extraction, row.target))
         except NothingStands:
             withdrew = []
         except Exception as error:  # noqa: BLE001 - its row stays unapplied, and the rest go on
@@ -1660,20 +1667,22 @@ def _change(store: Store, extraction: Extraction | None, p: Proposal) -> str:
     if p.kind == "article.archive":
         from .curate import moot_archive  # imported here, as in `_apply`
 
-        if why := moot_archive(store, p.target):
+        if why := moot_archive(store, p.target, store.article(p.target)):
             return f"nothing: {why}, so accepting closes this row"
         return f"{p.target} leaves the working set: its status becomes archived, and a read by id still serves it"
     if p.kind == "article.merge":
         from .curate import brought_back, moot_archive  # imported here, as in `_apply`
 
-        gone = next((why for why in (moot_archive(store, id) for id in (p.target, str(p.payload.get("with", ""))))
+        ids = (p.target, str(p.payload.get("with", "")))
+        both = [store.article(id) for id in ids]
+        gone = next((why for why in (moot_archive(store, id, f) for id, f in zip(ids, both))
                      if "merged into" in why or why.endswith("is gone")), "")
         if gone:
             return f"nothing: {gone}, so accepting closes this row"
         if p.payload.get("distinct"):
             return (f"{p.target} and {p.payload.get('with', '?')} are kept apart: neither is merged into the other until "
                     "something new about them arrives")
-        back = brought_back(store, p.target, str(p.payload.get("with", "")))
+        back = brought_back(store, *both)
         return (f"{p.target} and {p.payload.get('with', '?')} become one article: {p.target}, the first named, stays, "
                 "and the other's path leads there" + (f"; {back}" if back else "") + _stated(p))
     if p.kind in ("article.edit", "article.split") and p.payload.get("text"):

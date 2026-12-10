@@ -62,7 +62,6 @@ from .records import (
     Decision,
     Gone,
     Proposal,
-    _proposal,
     _refuse_secret,
     _slug,
     proposals,
@@ -383,10 +382,9 @@ def may_answer(agent: Agent, p: Proposal, named: Collection[str]) -> bool:
     return not carried_out(p) or p.id not in named and p.status == "waiting" and another_curators(p, agent.id)
 
 
-def moot_archive(store: Store, target: str) -> str:
-    """Why an archive filed earlier has nothing left to do with the article as it stands, or "": it was merged away
-    or archived since."""
-    found = store.article(target)
+def moot_archive(store: Store, target: str, found: Article | None) -> str:
+    """Why an archive filed earlier has nothing left to do with the article as it stands, `found` at `target`, or "":
+    it was merged away or archived since."""
     if found is None:
         return f"{target} is gone"
     article = found.identity
@@ -403,10 +401,10 @@ def moot(store: Store, p: Proposal) -> str:
     if p.kind == "article.admit":  # its curator judges what a name refers to, and an admit of it answers
         return ""
     if p.kind == "article.archive":
-        return moot_archive(store, p.target)
+        return moot_archive(store, p.target, store.article(p.target))
     if p.kind == "article.merge":
         return next((why for id in (p.target, str(p.payload.get("with", ""))) if "merged into" in (
-            why := moot_archive(store, id)) or why.endswith("is gone")), "")
+            why := moot_archive(store, id, store.article(id))) or why.endswith("is gone")), "")
     return "" if store.article(p.target) else f"{p.target} is gone"
 
 
@@ -433,14 +431,13 @@ def close_moot(store: Store, collections: Collection[str]) -> list[str]:
     return lines
 
 
-def brought_back(store: Store, a: str, b: str) -> str:
+def brought_back(store: Store, a: Article | None, b: Article | None) -> str:
     """What a merge of `a` and `b` would undo, or "": an archive of one while the other is in the working set, as
     the merged article stays in it, with the row that archived it and who decided it."""
-    found = [store.article(id) for id in (a, b)]
-    status = [f.identity.status if f is not None else "" for f in found]
+    status = [f.identity.status if f is not None else "" for f in (a, b)]
     if sorted(status) != ["active", "archived"]:
         return ""
-    gone = (a, b)[status.index("archived")]
+    gone = next(f.identity.id for f in (a, b) if f is not None and f.identity.status == "archived")
     row = next((p for p in reversed(proposals(store, "accepted")) if p.kind == "article.archive" and p.target == gone),
                None)
     by = f", archived in {row.id} by {row.decided_by.name if row.decided_by else row.by.name}" if row else ""
@@ -505,10 +502,9 @@ def slug_path(article: str, act: str) -> str:
     return path
 
 
-def _parts(store: Store, id: str) -> list[str]:
+def _parts(found: Article | None) -> list[str]:
     """What an article holds that an act carries or leaves: each value of its keys as `key value`, each alias as
     `alias <it>`, and each link as `link <id>`."""
-    found = store.article(id)
     if found is None:
         return []
     who, links = found.identity, found.properties.get(LINKED)
@@ -564,10 +560,9 @@ def _restate(store: Store, article: Identity, front: Mapping[str, Any], by: Call
 
 
 
-def _free(store: Store, path: str) -> Article | None:
-    """The article an admit's path holds, or the one a merge folded it into, refused when it is in the working set:
-    an admit of one makes nothing."""
-    found = store.article(path)
+def _free(store: Store, path: str, found: Article | None) -> Article | None:
+    """The article an admit's path holds, `found`, or the one a merge folded it into, refused when it is in the
+    working set: an admit of one makes nothing."""
     if found is not None and found.identity.status == "merged":
         found = store.article(follow(path, redirects(store)))
     if found is not None and found.identity.status == "active":
@@ -578,18 +573,20 @@ def _free(store: Store, path: str) -> Article | None:
 def _admit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
     """Make the article an admit names, or bring an archived one back, as its frontmatter states it, and keep the
     record it was made of, if any."""
-    held = store.article(follow(p.target, redirects(store)))
+    moved = redirects(store)
+    found = store.article(p.target)
+    held = found if follow(p.target, moved) == p.target else store.article(follow(p.target, moved))
     if held is not None and held.identity.status == "active" and any(
             not carried_out(q) for q in proposals(store, "accepted") if q.id in p.cites):
         return {"at": at, "article": held.identity.id}, (f"{held.identity.id} is in the working set already: nothing "
                                                          "is admitted, and the request is carried out.")
-    front, found = dict(p.payload.get("frontmatter") or {}), _free(store, p.target)
+    front, found = dict(p.payload.get("frontmatter") or {}), _free(store, p.target, found)
     if found is None:
         collection, _, slug = p.target.rpartition("/")
         article = Identity(p.target, collection, slug, {}, "active", p.by, at, p.reason.strip())
         _refuse_secret(store, p.target, front.get("title") or slug, front.get("identity"), CurateError)
         store.create(article)
-        if p.target in redirects(store):  # a path a merge led elsewhere names this article from now on
+        if p.target in moved:  # a path a merge led elsewhere names this article from now on
             store.append("merges", {"at": at, "redirect": p.target, "path": p.target})
         line = f"{p.target} is a new article in the working set."
     else:
@@ -605,8 +602,8 @@ def _admit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
 
 
 def _edit(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
-    article = _article_of(store, follow(p.target, redirects(store)))
-    before = _parts(store, article.id)
+    found = _article_of(store, follow(p.target, redirects(store)))
+    article, before = found.identity, _parts(found)
     set_ = _restate(store, article, dict(p.payload.get("frontmatter") or {}), p.by, at)
     return _changed(store, article.id, at, set_, before, [article.id])
 
@@ -615,7 +612,7 @@ def _changed(store: Store, id: str, at: str, set_: list[str], before: list[str],
              more: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], str]:
     """An act's `applied` and its line: the parts it set, and what the articles held before that none of `kept`
     holds now, each value, alias or link now on none."""
-    now = {part for article in kept for part in _parts(store, article)}
+    now = {part for article in kept for part in _parts(store.article(article))}
     gone = [part for part in dict.fromkeys(before) if part not in now]
     applied = {"at": at, "article": id, **(more or {})} | ({"set": set_} if set_ else {}) | ({"gone": gone} if gone
                                                                                           else {})
@@ -669,9 +666,10 @@ def note(store: Store, article: str, text: str, by: Caller, at: str) -> str:
 
 
 def _archive(store: Store, target: str, at: str) -> tuple[dict[str, Any], str]:
-    if why := moot_archive(store, target):
+    found = store.article(target)
+    if why := moot_archive(store, target, found):
         raise Gone(f"{why}, so nothing is left to apply")
-    article = _article_of(store, target)
+    article = found.identity  # type: ignore[union-attr]  # moot_archive says when it is gone
     article.status = "archived"
     store.set_identity(article)
     drop_material(store, article.id)
@@ -689,7 +687,8 @@ def _whole(article: Identity, front: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _merge(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
-    a, b = _article_of(store, p.target), _article_of(store, str(p.payload.get("with", "")))
+    found = _article_of(store, p.target), _article_of(store, str(p.payload.get("with", "")))
+    a, b = found[0].identity, found[1].identity
     if a.id == b.id:
         raise CurateError(f"{a.id} and {b.id} are one article: name two articles")
     if "merged" in (a.status, b.status):
@@ -698,7 +697,7 @@ def _merge(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
         store.append("merges", {"at": at, "distinct_from": [a.id, b.id], "by": p.by.name, "proposal": p.id,
                                 "reason": p.reason})
         return {"at": at, "article": a.id, "distinct": [a.id, b.id]}, f"{a.id} and {b.id} are kept apart."
-    back, before = brought_back(store, a.id, b.id), [*_parts(store, a.id), *_parts(store, b.id)]
+    back, before = brought_back(store, *found), [*_parts(found[0]), *_parts(found[1])]
     store.append("merges", {"at": at, "merge": [a.id, b.id], "into": a.id, "by": p.by.name, "proposal": p.id,
                             "reason": p.reason})
     a.status = "active" if "active" in (a.status, b.status) else a.status
@@ -715,19 +714,21 @@ def _merge(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
 def _split(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
     """Split an article as stated: what stays on it, and each new article at its path. A path a merge led elsewhere
     is taken back by the new article, and one any other article holds is refused."""
-    article = _article_of(store, follow(p.target, redirects(store)))
+    moved = redirects(store)
+    found = _article_of(store, follow(p.target, moved))
+    article = found.identity
     if article.status == "merged":
         raise Gone(f"{article.id} was merged away already, so nothing is left to apply")
-    before, made, sets = _parts(store, article.id), [], {}
+    before, made, sets = _parts(found), [], {}
     set_ = _restate(store, article, _whole(article, p.payload.get("frontmatter") or {}), p.by, at)
     for new in p.payload.get("into") or []:
-        path, found = str(new["article"]), store.article(str(new["article"]))
-        if found is not None and found.identity.status != "merged":
+        path, held = str(new["article"]), store.article(str(new["article"]))
+        if held is not None and held.identity.status != "merged":
             raise CurateError(f"split: {path} is an article already: give each new article a path no article has")
         collection, _, slug = path.rpartition("/")
         one = Identity(path, collection, slug, {}, "active", p.by, at, p.reason.strip())
-        store.set_identity(one) if found is not None else store.create(one)
-        if found is not None or path in redirects(store):  # a path a merge led elsewhere is this article's again
+        store.set_identity(one) if held is not None else store.create(one)
+        if held is not None or path in moved:  # a path a merge led elsewhere is this article's again
             store.append("merges", {"at": at, "redirect": path, "path": path})
         if parts := _restate(store, one, dict(new.get("frontmatter") or {}), p.by, at):
             sets[path] = parts
@@ -739,11 +740,11 @@ def _split(store: Store, p: Proposal, at: str) -> tuple[dict[str, Any], str]:
     return applied, f"{article.id} is split, into {_either(made, 'and')}. {line}"
 
 
-def _article_of(store: Store, id: str) -> Identity:
+def _article_of(store: Store, id: str) -> Article:
     found = store.article(id.strip().removeprefix("articles/").removesuffix(".md"))
     if found is None:
         raise Gone(f"{id} is gone, so nothing is left to apply")
-    return found.identity
+    return found
 
 
 # -- the acts, as a curator's run or a caller makes them ---------------------------------------------------------------
@@ -780,6 +781,7 @@ class _Curation:
         self.wake = "hand"  # first, a schedule word, change, or hand: what woke this run
         self.lookup: Lookup | None = None  # what `reject` decides through
         self.answers: list[str] = []  # the proposals the act under way answers, which each row it files cites
+        self.answered: list[Proposal] = []  # their rows, as the act's write read them, in the log's order
         self.taken: list[str] = []  # those its act took
 
     # -- what every act shares
@@ -787,12 +789,14 @@ class _Curation:
     def now(self) -> str:
         return stamp(self.clock())
 
-    def file(self, kind: str, target: str, payload: dict[str, Any], reason: str, lands: bool) -> tuple[str, str]:
-        """A row of the `proposals` log, and a line that says what it did. One that lands is accepted and applied at
-        once, as the sender's own act, and a caller's yes it carries out stays that caller's one decision. Any other
-        waits. A curator's act that would undo what a caller decided, with nothing new since, is refused."""
-        named = [p for p in proposals(self.store) if p.id in self.answers]
-        moved = redirects(self.store)
+    def file(self, kind: str, target: str, payload: dict[str, Any], reason: str,
+             lands: bool) -> tuple[Proposal, str]:
+        """A row of the `proposals` log, as it is kept, and a line that says what it did. One that lands is accepted
+        and applied at once, as the sender's own act, and a caller's yes it carries out stays that caller's one
+        decision. Any other waits. A curator's act that would undo what a caller decided, with nothing new since, is
+        refused."""
+        named = self.answered
+        moved = redirects(self.store) if named else {}
         if kind != "article.admit" and (off := [p.id for p in named if not _alike(
                 _thing(moved, kind, p.target, p.payload), _thing(moved, kind, target, payload))]):
             raise CurateError(f"{_either(off, 'and')} {'asks' if len(off) == 1 else 'ask'} about another article than "
@@ -819,7 +823,7 @@ class _Curation:
                 self.store.set_identity(made)
         else:
             self.done.proposed.append(proposal.id)
-        propose(self.store, proposal)
+        filed = propose(self.store, proposal)
         if proposal.status == "accepted":
             self.done.carried += [p.id for p in yes]
             for p in named:
@@ -828,15 +832,15 @@ class _Curation:
                                             decided_at=p.decided_at if kept else at,
                                             decision_reason=p.decision_reason if kept else reason,
                                             applied=proposal.applied))
-            for p in [q for q in proposals(self.store, "accepted") if not carried_out(q)
+            for p in [q for q in (proposals(self.store, "accepted") if yes else []) if not carried_out(q)
                       and any(q.id in n.cites for n in yes)]:  # what a caller's yes accepted with it
                 propose(self.store, replace(p, applied=proposal.applied))
         self.taken = self.answers
-        return proposal.id, note
+        return filed, note
 
     def yes(self) -> list[Proposal]:
         """The proposals a caller accepted that the act under way names, and so carries out."""
-        return [p for p in proposals(self.store, "accepted") if p.id in self.answers]
+        return [p for p in self.answered if p.status == "accepted"]
 
     def answering(self, ids: list[str] | None, kind: str, act: Callable[[], dict[str, Any]],
                   distinct: bool = False) -> dict[str, Any]:
@@ -845,8 +849,8 @@ class _Curation:
         and they are accepted with it or wait with it. The act reads the store as it lands, in one write. Its reply
         gives the ids it took."""
         with self.store.exclusive():
-            rows = {p.id: p for p in proposals(self.store)}
-            named = cited(rows.values()) | for_a_person(self.store, rows.values())
+            rows = {p.id: p for p in proposals(self.store)} if ids else {}
+            named = cited(rows.values()) | for_a_person(self.store, rows.values()) if ids else set()
             if wrong := [id for id in ids or [] if id not in rows or not self.may_answer(rows[id], named)]:
                 raise CurateError(f"{_either(wrong, 'and')} {'is not one' if len(wrong) == 1 else 'are not ones'} you "
                                   "decide: answer the proposals that wait or that a caller accepted")
@@ -856,11 +860,12 @@ class _Curation:
                                   f"than {'keeping two apart' if distinct else kind.partition('.')[2]}: turn "
                                   f"{'it' if len(other) == 1 else 'them'} down with a reason")
             self.answers, self.taken = list(ids or []), []
+            self.answered = [p for p in rows.values() if p.id in self.answers]
             try:
                 out = act()
             finally:
-                self.answers = []
-        status = {p.id: p.status for p in proposals(self.store) if p.id in self.taken}
+                self.answers, self.answered = [], []
+        status = {p.id: p.status for p in proposals(self.store) if p.id in self.taken} if self.taken else {}
         took = {"carried_out": [id for id in self.taken if status.get(id) == "accepted"],
                 "waits_with_it": [id for id in self.taken if status.get(id) == "waiting"]}
         return out | {k: v for k, v in took.items() if v}
@@ -890,13 +895,13 @@ class _Curation:
         home = target.rpartition("/")[0]
         if self.agent is not None and home != self.collection:
             self.keeper(home)
-            id, _ = self.file(kind, target, payload, reason.strip(), lands=False)
-            return self.waits(id, {"article": target}, home)
+            filed, _ = self.file(kind, target, payload, reason.strip(), lands=False)
+            return self.waits(filed.id, {"article": target}, home)
         lands = self.lands(kind)
-        id, note = self.file(kind, target, payload, reason.strip(), lands=lands)
+        filed, note = self.file(kind, target, payload, reason.strip(), lands=lands)
         if not lands:
-            return self.waits(id, {"article": target})
-        applied = _proposal(self.store, id).applied  # type: ignore[union-attr]  # filed just above
+            return self.waits(filed.id, {"article": target})
+        applied = filed.applied
         done = {"article.admit": self.done.admitted, "article.edit": self.done.edited,
                 "article.archive": self.done.archived, "article.merge": self.done.merged,
                 "article.split": self.done.split}[kind]
@@ -944,7 +949,7 @@ class _Curation:
         """Admit an article at a path in slug form, as its frontmatter states it, or bring an archived one back."""
         path = slug_path(article, "admit")
         if not self.yes():  # an admit that carries out a caller's ask of an article there closes the ask
-            _free(self.store, path)
+            _free(self.store, path, self.store.article(path))
         return self.act("article.admit", path, {"frontmatter": frontmatter(front)}, reason)
 
     def edit(self, article: str, front: Any, reason: str) -> dict[str, Any]:
