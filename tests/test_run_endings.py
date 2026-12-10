@@ -26,6 +26,7 @@ from cerebro.run import (
     UNMARKED,
     WROTE_NOTHING,
     PydanticRun,
+    lowered,
 )
 
 
@@ -289,6 +290,26 @@ def test_a_turn_cut_at_its_output_limit_is_asked_for_again_once_and_a_second_cut
         assert twice.status == "failed" and twice.result is None and twice.note == CUT_NOTHING
         assert twice.usage.requests == 2 and [e.text for e in twice.transcript if e.role == "model"] == kept * 2
 
+
+
+def test_a_writer_asked_again_after_a_cut_reply_is_asked_one_effort_lower() -> None:
+    from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    for effort, then in (("high", "medium"), ("low", "none"), ("none", "none"), (None, None)):
+        asked: list[Any] = []
+
+        def reply(messages: list[ModelMessage], info: AgentInfo, asked: list[Any] = asked) -> ModelResponse:
+            asked.append((info.model_settings or {}).get("openai_reasoning_effort"))
+            if len(asked) == 1:
+                return ModelResponse(parts=[TextPart("## Summary\n\nThe review mo")], finish_reason="length")
+            return ModelResponse(parts=[TextPart("## Summary\n\nThe review moved.")])
+
+        settings = {"openai_reasoning_effort": effort} if effort else None
+        run = PydanticRun(FunctionModel(reply), settings).run(AGENT, EVIDENCE, [lookup], Budget())
+        assert run.status == "done" and asked == [effort, then], (effort, asked)
+    assert lowered({"thinking": "high"}) == {"thinking": "medium"} and lowered({"thinking": "low"}) == {"thinking": False}
+    assert lowered({"thinking": False}) == {"thinking": False} and lowered({"max_retries": 2}) == {"max_retries": 2}
 
 # -- what a subagent takes from its last turn
 

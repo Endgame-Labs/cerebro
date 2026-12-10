@@ -70,6 +70,7 @@ from .file import File
 from .gateway import STOP
 from .models import (
     DEADLINE,
+    EFFORTS,
     PROVIDERS,
     REPLY_MOST,
     RETRIES,
@@ -226,6 +227,17 @@ def model_settings(block: dict[str, Any]) -> dict[str, Any]:
         settings["openai_reasoning_effort"] = block["effort"]
     if block.get("retries") is not None:
         settings["max_retries"] = int(block["retries"])
+    return settings
+
+
+def lowered(settings: dict[str, Any]) -> dict[str, Any]:
+    """`settings` (see `model_settings`) one effort lower: `high` asks at `medium`, and Anthropic's `low` at no
+    thinking. Settings with no effort, or with the least one, are as they are."""
+    for key in ("openai_reasoning_effort", "thinking"):
+        effort = settings.get(key)
+        if isinstance(effort, str) and effort in EFFORTS[1:]:
+            below = EFFORTS[EFFORTS.index(effort) - 1]
+            return {**settings, key: False if key == "thinking" and below == "none" else below}
     return settings
 
 
@@ -1445,8 +1457,8 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
         """End the run in place of a request past its budget, one a cap it is held to refuses, or, when the editor never
         spoke, a second ask to hand in: after a second reply in text, or a second reply that calls only the hand-in,
         each counted on its own. Tell a curator ahead of its turn, once, that its room is short while it still has
-        its tools, offer only the hand-in once no tool may run, and mask what the request holds, as it leaves for the
-        model."""
+        its tools, offer only the hand-in once no tool may run, ask one effort lower after a writer's cut reply, and
+        mask what the request holds, as it leaves for the model."""
         called = [{p.tool_name for p in m.parts if isinstance(p, ToolCallPart)} for m in request.messages
                   if isinstance(m, ModelResponse)]
         again = max(called.count(set()), sum(bool(names) and names <= own for names in called))
@@ -1465,6 +1477,8 @@ def _guarded(room: _Room, takes: _Candidates, asked: _Asked, masks: Masks | None
         asked.offered = not room.closed()
         if not asked.offered:
             request = replace(request, model_settings={**(request.model_settings or {}), "tool_choice": "none"})
+        if asked.cut:  # after a cut reply, one effort lower, so less of the output limit goes to thinking
+            request = replace(request, model_settings=lowered(request.model_settings or {}))
         if masks is not None:
             mask = masks()
             request = replace(request, messages=masked(list(request.messages), mask),
