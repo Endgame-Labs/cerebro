@@ -89,7 +89,7 @@ def test_a_tokens_use_stamp_or_another_state_key_during_a_first_run_counts_no_co
         now = [datetime(2026, 11, 19, 9, 0, tzinfo=UTC)]
         tokens = Tokens(workspace.store, lambda: now[0])
         for _ in range(3):
-            now[0] += timedelta(seconds=1)
+            now[0] += timedelta(minutes=1)  # a use is saved once a minute
             before = workspace.store.cursor()
             assert tokens.check(f"Bearer {token}") is not None and workspace.store.cursor() > before  # its use is stamped
             assert counts.collections() == {"c0": 4, "c1": 4, "c2": 4}
