@@ -80,6 +80,7 @@ __all__ = [
     "Metered",
     "Priced",
     "RoundCut",
+    "Spend",
     "Spending",
     "Stopped",
     "UnpricedModel",
@@ -483,6 +484,46 @@ def _layer(layer: str) -> str:
     return layer
 
 
+@dataclass(frozen=True)
+class Spend:
+    """One day's spend, as one read of the ledger found it."""
+
+    sums: dict[tuple[str, bool], float]  # dollars by layer and whether a decision model spent them
+    planned: dict[str, bool]  # by layer, whether every row of it was on a plan
+    rows: list[tuple[str, str, float]]  # each row's layer, time and dollars, in order
+    caps: Caps
+    resumes: str  # when calls resume: the midnight that ends the day
+
+    def spent(self, layer: str | None = None, decisions: bool = False) -> float:
+        """Dollars spent by one layer, or by every layer with no layer; with `decisions`, only what decision models
+        spent of it."""
+        return sum(usd for (kind, decided), usd in self.sums.items()
+                   if (layer is None or kind == layer) and (decided or not decisions))
+
+    def on_plan(self, layer: str) -> bool:
+        """Whether `layer` spent, and every call of it ran on a plan."""
+        return self.planned.get(layer, False)
+
+    def reached(self) -> list[dict[str, Any]]:
+        """Each cap the spend reached: its setting, its layer, the cap, the sum at the call that reached it, when that
+        was, and when calls resume."""
+        out = []
+        for layer in LAYERS:
+            cap, key = self.caps.of(layer), f"{layer}_daily_usd"
+            if cap is None:
+                continue
+            spent = 0.0
+            for kind, when, usd in self.rows:
+                if kind != layer:
+                    continue
+                spent += usd
+                if spent >= cap:
+                    out.append({"cap": key, "layer": layer, "usd": cap, "spent": round(spent, 6), "at": when,
+                                "resumes": self.resumes})
+                    break
+        return out
+
+
 class Ledger:
     """The day's spend of a workspace, kept in its store, held to its caps, each day ending at midnight in `zone`, the
     workspace's own, which `serve` sets again as it reads settings.yaml. A row counts on the day its time falls on in
@@ -536,20 +577,21 @@ class Ledger:
         midnight = datetime.combine(self.day(at) + timedelta(days=1), time(), self.zone)
         return midnight.astimezone(UTC).astimezone(self.zone)
 
+    def today(self, at: datetime) -> Spend:
+        """The spend of `at`'s day from one read of the log, for a caller that shows more than one thing of it."""
+        day = self.day(at)
+        with self._lock:
+            self._read(at)
+            sums = {(kind, decided): usd for (d, kind, decided), usd in self._sums.items() if d == day}
+            planned = {kind: on for (d, kind), on in self._planned.items() if d == day}
+            rows = list(self._kept.get(day, []))
+        return Spend(sums, planned, rows, self.caps, stamp(self.day_ends(at)))
+
     def spent(self, at: datetime, layer: str | None = None, decisions: bool = False) -> float:
         """Dollars spent on the day of `at`, by one layer, or by every layer with no layer; with `decisions`, only
         what decision models spent of it."""
-        day, name = self.day(at), None if layer is None else _layer(layer)
-        with self._lock:
-            self._read(at)
-            return sum(usd for (d, kind, decided), usd in self._sums.items()
-                       if d == day and (name is None or kind == name) and (decided or not decisions))
-
-    def on_plan(self, at: datetime, layer: str) -> bool:
-        """Whether `layer` spent on the day of `at`, and every call of it ran on a plan."""
-        with self._lock:
-            self._read(at)
-            return self._planned.get((self.day(at), _layer(layer)), False)
+        name = None if layer is None else _layer(layer)
+        return self.today(at).spent(name, decisions)
 
     def spent_by_runs(self, runs: list[str]) -> float:
         """Dollars the ledger holds for these runs, by their ids, whatever the day."""
@@ -577,29 +619,6 @@ class Ledger:
             raise BudgetSpent(f"{layer} spent ${spent:.2f} of its ${cap:g} cap on {day} ({self.zone}): its "
                               f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd",
                               layer)
-
-    def reached(self, at: datetime) -> list[dict[str, Any]]:
-        """Each cap the spend of `at`'s day reached: its setting, its layer, the cap, the sum at the call that reached
-        it, when that was, and when calls resume, at the midnight that ends the day."""
-        with self._lock:
-            self._read(at)
-            rows = list(self._kept.get(self.day(at), []))
-        resumes = stamp(self.day_ends(at))
-        out = []
-        for layer in LAYERS:
-            cap, key = self.caps.of(layer), f"{layer}_daily_usd"
-            if cap is None:
-                continue
-            spent = 0.0
-            for kind, when, usd in rows:
-                if kind != layer:
-                    continue
-                spent += usd
-                if spent >= cap:
-                    out.append({"cap": key, "layer": layer, "usd": cap, "spent": round(spent, 6), "at": when,
-                                "resumes": resumes})
-                    break
-        return out
 
     def record(self, layer: str, at: datetime, model: ModelSpec, usage: Tokens, run: str = "") -> dict[str, Any]:
         """Keep what one call or run cost, priced on the model it asked for. Gives the row kept."""

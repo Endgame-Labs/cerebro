@@ -284,6 +284,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     or the one named `only`. With `agents` false, as `distill` runs it, no agent runs. With `curators` false, as the
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
     compiled, and every other one due stays due."""
+    workspace.open_facts()  # a pass writes facts and runs agents: one that cannot open refuses before either
     result = PassResult(refused=list(workspace.refused), notices=list(workspace.notices), say=say, on=on)
     workspace.gateway.new_pass()  # a host's refusal, or a plan not ready, stops it for one pass: the next asks again
     if agents and workspace.store.state(FIRST_RUN_KEY) is None and left_first_run(workspace.store):
@@ -2810,7 +2811,7 @@ def _paused(workspace: Cerebro, layer: str, result: PassResult, error: BaseExcep
 def _crossed(workspace: Cerebro, layer: str, result: PassResult) -> None:
     """Keep the crossing of the cap that holds `layer`, as the first refusal met it, so a pass that ends after
     midnight still names it."""
-    if (crossing := next((c for c in workspace.ledger.reached(workspace.clock()) if c["layer"] == layer),
+    if (crossing := next((c for c in workspace.ledger.today(workspace.clock()).reached() if c["layer"] == layer),
                          None)) is not None:
         result.crossed[layer] = crossing
 
@@ -2905,9 +2906,9 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
     kept.pop("gone", None)
     workspace.ledger.zone = zone
     now = workspace.clock()
-    was = {reached["cap"] for reached in workspace.ledger.reached(now)}
+    was = {reached["cap"] for reached in workspace.ledger.today(now).reached()}
     workspace.ledger.caps = caps
-    still = {reached["cap"] for reached in workspace.ledger.reached(now)}
+    still = {reached["cap"] for reached in workspace.ledger.today(now).reached()}
     for layer in LAYERS:
         if f"{layer}_daily_usd" in was - still and say is not None:
             usd = caps.of(layer)

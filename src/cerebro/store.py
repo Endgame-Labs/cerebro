@@ -651,6 +651,11 @@ class Store:
         step, none when it is current. Cerebro runs on no store that gives a step. A store with no layout gives none."""
         return []
 
+    def states(self, keys: Iterable[str]) -> dict[str, Any]:
+        """The value kept under each of `keys`, by key, None for one that holds none, as `state` reads it. The default
+        reads each with `state`."""
+        return {key: self.state(key) for key in dict.fromkeys(keys)}
+
     @classmethod
     def exists(cls, root: Path, **options: Any) -> bool:
         """Whether the store `from_settings` would open with `options` exists yet, found without making it. The

@@ -70,6 +70,31 @@ def test_agents_run_and_compile_without_a_model_key_refuse_in_one_line_before_an
          "cerebro secrets set openai, or export OPENAI_API_KEY")], result.output
 
 
+def test_agents_run_and_compile_whose_facts_layer_does_not_open_refuse_in_its_line_before_anything(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import functools
+
+    from test_facts import ScriptedModels
+
+    from cerebro.facts import FactoidExtraction
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise PermissionError("not yours")
+
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "article.md").write_text(
+        "---\nevidence:\n  - facts: { about: this }\n---\n\n# Instructions\n\nSum up the thing.\n")
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    keyed(tmp_path, "things/alder", {"thing": ["Alder"]})
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", functools.partial(FactoidExtraction, client=ScriptedModels()))
+    monkeypatch.setattr("factoid.Factoid", refuse)
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-stand-in")  # no run is refused for want of a key
+    for args in (["agents", "run", "things/article"], ["compile", "--article", "things/alder"],
+                 ["compile", "--dry-run", "--article", "things/alder"]):
+        result = CliRunner().invoke(main, [*args, "--workspace", str(tmp_path)])
+        assert result.exit_code == 1 and result.output.strip().splitlines() == ["Error: not yours"], result.output
+
+
 def test_a_named_workspace_folder_must_hold_settings_and_is_never_looked_for_above(tmp_path: Path) -> None:
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "extensions.py").write_text("raise SystemExit('the parent ran')\n")
@@ -174,6 +199,29 @@ def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_noth
         "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
     done = CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)], input=json.dumps(hello) + "\n")
     assert isinstance(done.exception, RuntimeError) and done.stdout == "", done.output
+
+
+def test_mcp_or_serve_whose_facts_layer_does_not_open_writes_nothing_before_it_fails(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_tokens import taken_port
+
+    from cerebro.fakes import MemoryStore
+
+    class Broken(FakeExtraction):
+        def open(self) -> None:
+            raise RuntimeError("its index does not open")
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    store = MemoryStore()
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(tmp_path, trusted=True, store=store,
+                                                                    extraction=Broken(), secrets=FakeSecrets()))
+    hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    taken_port(monkeypatch)  # serve takes no real port, and serves nothing should it pass the open
+    monkeypatch.setattr("cerebro.mcp.serve", lambda *args, **kwargs: None)
+    for args in (["mcp"], ["serve"]):
+        done = CliRunner().invoke(main, [*args, "--workspace", str(tmp_path)], input=json.dumps(hello) + "\n")
+        assert done.exit_code != 0 and store.cursor() == 0, (args, done.output)
 
 
 def test_a_bare_serve_runs_the_current_folder_and_never_one_above(tmp_path: Path, monkeypatch) -> None:

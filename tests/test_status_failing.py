@@ -13,13 +13,13 @@ import pytest
 from click.testing import CliRunner
 from test_thin_path import WEEKLY
 
-from cerebro import Cerebro, cli
+from cerebro import Cerebro, Record, cli
 from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.fakes import FakeConnector, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.records import RETRY, Proposal, propose
-from cerebro.runner import STOPPED
+from cerebro.runner import KEPT_FAILED, STOPPED
 from cerebro.store import Store
 
 NOW = datetime(2026, 11, 19, 10, 0, tzinfo=UTC)
@@ -125,13 +125,16 @@ def test_records_that_failed_are_named_by_source(tmp_path: Path, monkeypatch: py
     store = MemoryStore()
     store.set_state("failed:local", ["notes/a.md", "notes/b.md"])
     store.set_state(RETRY, ["tell_0a1f"])
+    store.keep(Record(id="item_1", source="item", revision="1", body="kept"))
+    store.set_state(KEPT_FAILED, ["item_1"])
     lines = status(monkeypatch, root, store).output.splitlines()
-    at = lines.index("failed     3 records failed on their last try, and each pass tries them again")
-    assert lines[at + 1:at + 3] == ["           local: notes/a.md, notes/b.md", "           told: tell_0a1f"]
-    assert lines[-1] == CLOSING + "3 records failed on their last try: see the failed line"
+    at = lines.index("failed     4 records failed on their last try, and each pass tries them again")
+    assert lines[at + 1:at + 4] == ["           local: notes/a.md, notes/b.md", "           item: item_1",
+                                    "           told: tell_0a1f"]
+    assert lines[-1] == CLOSING + "4 records failed on their last try: see the failed line"
     data = json.loads(status(monkeypatch, root, store, "--json").output)
     assert data["failed_records"] == [{"source": "local", "id": "notes/a.md"}, {"source": "local", "id": "notes/b.md"},
-                                      {"source": "told", "id": "tell_0a1f"}]
+                                      {"source": "item", "id": "item_1"}, {"source": "told", "id": "tell_0a1f"}]
 
 
 def test_a_spent_cap_leads_status_with_when_it_was_reached_and_when_calls_resume(

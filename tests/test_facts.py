@@ -103,29 +103,33 @@ def on_factoid(root: Path, gateway: Gateway | None = None) -> tuple[FactoidExtra
 
 
 def refused_older_index(root: Path, monkeypatch: pytest.MonkeyPatch) -> CerebroError:
-    """What opening the facts layer at `root` raises when its search index, an older Factoid's, opens read-only."""
-    on_factoid(root)[0].close()
+    """What the first read of the facts layer at `root` raises when its search index, an older Factoid's, opens
+    read-only."""
+    made = on_factoid(root)[0]
+    made.facts()
+    made.close()
     with sqlite3.connect(root / STATE / "index.db") as db:
         db.execute("pragma user_version = 0")  # as a file from before its full text was numbered by row
     real = sqlite3.connect
     monkeypatch.setattr(sqlite3, "connect", lambda path, *a, **kw: real(f"file:{path}?mode=ro", *a, uri=True, **kw)
                         if str(path).endswith("index.db") else real(path, *a, **kw))
     with pytest.raises(CerebroError) as refused:
-        on_factoid(root)
+        on_factoid(root)[0].facts()
     return refused.value
 
 
 def test_an_older_index_that_cannot_be_written_is_refused_in_one_line_that_says_to_open_it_writable(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     said = str(refused_older_index(tmp_path, monkeypatch))
-    assert said == (f"after the upgrade, this workspace's search index must be rebuilt once, and {tmp_path / STATE} "
-                    "can't be written here: run any cerebro command where it can be, such as cerebro status"), said
+    assert said == ("this workspace's search index is from an older Cerebro and must be rebuilt once, but you don't "
+                    f"have permission to write to {tmp_path / STATE}: give your account write access to it, or run "
+                    "cerebro status once as an account that has it"), said
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise PermissionError("not yours")
 
     monkeypatch.setattr(sqlite3, "connect", refuse)
     with pytest.raises(CerebroError, match="^not yours$"):  # any other refusal keeps its own words
-        on_factoid(tmp_path / "other")
+        on_factoid(tmp_path / "other")[0].facts()
 
 
 @pytest.fixture(params=["fake", "factoid"])
@@ -709,10 +713,14 @@ def test_a_workspaces_kinds_reach_factoid_and_a_fact_keeps_its_kind_when_the_wor
     assert facts == {"The launch review moved to March 3.": "risk_objection", "Vega leads the review.": "owner"}
     assert [f.text for f in handler.facts(kinds=["owner"])] == ["Vega leads the review."]
     assert any("Name who owns each piece of work." in text for text in models.seen)  # the extractor read its guidance
+    models.pairs = "contradicts"
+    handler.extract(Record(id="memo-2", source="notes", revision="1", at="2026-11-05T09:00:00Z",
+                           body="The launch review moved to March 10."))
     handler.close()
     (tmp_path / "facts" / "kinds.py").write_text(KINDS.split("class RiskObjection")[0])
     again, _ = on_factoid(tmp_path)
     assert again.kinds() == ["owner", "field_value"] and {f.kind for f in again.facts()} == {"owner", "risk_objection"}
+    assert {other.kind for f in again.facts() for other in f.disputed_by} == {"risk_objection"}  # the other side's too
     assert kind_notices({}, again.kinds(), {"owner": 1, "risk_objection": 1}) == [(
         "1 facts carry the kind risk_objection, which this workspace does not define now: a fact keeps the kind it was "
         "given, and its record takes the kinds under facts/ when it is extracted again")]
@@ -931,3 +939,49 @@ def test_a_fact_another_record_says_again_later_comes_first_in_a_read_by_that_re
                            keys={"project": ["Atlas"]}, body="Vega leads the review, as agreed."))
     assert [f.record for f in handler.facts(keys={"project": ["Atlas"]}, limit=1)] == ["a"]
     handler.close()
+
+
+def test_the_facts_layer_opens_at_its_first_read_so_a_command_that_reads_none_opens_none(tmp_path: Path) -> None:
+    made = on_factoid(tmp_path)[0]
+    assert not (tmp_path / STATE).exists()
+    assert made.facts() == [] and (tmp_path / STATE / "index.db").is_file()
+    made.close()
+    on_factoid(tmp_path / "unread")[0].close()
+    assert not (tmp_path / "unread" / STATE).exists()
+
+
+def test_a_facts_layer_that_does_not_open_says_its_own_error_at_the_first_read(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("no index here")
+
+    monkeypatch.setattr("factoid.Factoid", refuse)
+    with pytest.raises(RuntimeError, match="^no index here$"):  # its own words, not a failed call's
+        on_factoid(tmp_path)[0].facts()
+
+
+def test_a_tell_or_a_pass_whose_facts_layer_does_not_open_is_refused_before_anything_is_kept(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import functools
+
+    from click.testing import CliRunner
+
+    from cerebro import Caller, Cerebro, cli
+    from cerebro.records import TOLD
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError("not yours")
+
+    root = tmp_path / "desk"
+    root.mkdir()
+    (root / "settings.yaml").write_text("{}\n")
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", functools.partial(FactoidExtraction, client=ScriptedModels()))
+    monkeypatch.setattr("factoid.Factoid", refuse)
+    store = MemoryStore()
+    with Cerebro(root, store=store) as workspace, pytest.raises(CerebroError, match="^not yours$"):
+        workspace.tell(Caller("you", "person"), "Alder needs a new part.", as_="fact")
+    monkeypatch.setattr(cli, "open_workspace", lambda at: Cerebro(at, store=store))
+    for args in (["distill"], ["serve", "--once"]):
+        result = CliRunner().invoke(cli.main, [*args, "--workspace", str(root)])
+        assert result.exit_code == 1 and result.output.strip().splitlines() == ["Error: not yours"], result.output
+    assert store.records(TOLD) == [] and store.cursor() == 0

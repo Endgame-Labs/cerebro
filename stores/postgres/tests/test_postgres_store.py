@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 
 import psycopg
 import pytest
@@ -34,6 +34,39 @@ from cerebro.suites.store import *
 
 @pytest.fixture
 def store(dsn: str) -> Iterator[PostgresStore]:
+    with PostgresStore(dsn, "wiki-1") as made:
+        yield made
+
+
+class Wire:
+    """A connection the store opened, passed through, with any attribute a test sets in place of its own: as a server
+    that refuses each statement, its `execute`."""
+
+    def __init__(self, conn: psycopg.Connection[Any]):
+        self.conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.conn, name)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.conn.close()
+
+
+@pytest.fixture
+def wires(monkeypatch: pytest.MonkeyPatch) -> list[Wire]:
+    """Each connection a store opens from here on, as a `Wire`."""
+    from cerebro_store_postgres import store as module
+
+    made, connect = [], module.connected
+    monkeypatch.setattr(module, "connected", lambda dsn: made.append(Wire(connect(dsn))) or made[-1])
+    return made
+
+
+@pytest.fixture
+def wired(dsn: str, wires: list[Wire]) -> Iterator[PostgresStore]:
     with PostgresStore(dsn, "wiki-1") as made:
         yield made
 
@@ -112,12 +145,13 @@ def test_the_drivers_common_failures_each_read_as_one_plain_line_and_any_other_a
 
 
 def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the_password_masked(
-        store: PostgresStore, monkeypatch: pytest.MonkeyPatch) -> None:
+        wired: PostgresStore, wires: list[Wire], monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: object) -> None:  # as a server whose refusal quotes the password
         raise psycopg.errors.InsufficientPrivilege("permission denied for a role with password hunter2-k3y")
 
+    store = wired
     monkeypatch.setattr(store, "dsn", make_conninfo(store.dsn, password="hunter2-k3y"))
-    monkeypatch.setattr(store, "conn", SimpleNamespace(execute=refuse, broken=False))
+    wires[0].execute = refuse
     with pytest.raises(StoreError, match="^the PostgreSQL database has no vector extension, which search needs") \
             as refused:
         store.facts_settings()
@@ -160,17 +194,19 @@ def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made
 
 
 def test_a_store_that_cannot_find_a_table_says_whether_its_session_lost_the_schema_or_the_table_is_gone(
-        store: PostgresStore) -> None:
-    docs = "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md"
-    store.conn.execute("set search_path to public")  # as a pooler in transaction mode hands over another connection
+        wired: PostgresStore, wires: list[Wire]) -> None:
+    store, docs = wired, "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md"
+    wires[0].execute("set search_path to public")  # as a pooler in transaction mode hands over another connection
     with pytest.raises(SchemaError) as refused, store.exclusive():  # said once the write around it is rolled back
         store.state("n")
     assert str(refused.value) == (
         "the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in "
         f"transaction mode: use the database's direct address, see {docs}#connection-poolers")
-    store.conn.execute("set search_path to cerebro; drop table state")
-    with pytest.raises(SchemaError) as refused:
+    wires[0].execute("set search_path to cerebro; drop table state")
+    with pytest.raises(SchemaError) as refused, store.exclusive():  # its last statement fails: all of it is undone
+        store.append("proposals", {"id": "p_1"})
         store.set_state("n", 1)
+    assert store.rows("proposals") == []
     assert str(refused.value) == ('the PostgreSQL store is missing one of its tables (relation "state" does not '
                                   f"exist): see {docs}#troubleshooting")
 
@@ -196,6 +232,201 @@ def test_a_new_database_behind_a_pooler_that_shares_its_session_is_refused_befor
         assert db.execute("select to_regnamespace('cerebro')").fetchone() == (None,)
 
 
+def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_one_and_one_for_each_read_in_it(
+        dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from cerebro_store_postgres import store as module
+
+    if sys.platform != "linux":
+        pytest.skip("the driver traces a connection on Linux alone")
+    opened, connect, log = [], module.connected, tmp_path / "sent"
+
+    def traced(dsn: str) -> psycopg.Connection[Any]:
+        conn = connect(dsn)
+        conn.pgconn.trace(out.fileno())
+        opened.append(conn)
+        return conn
+
+    def waits() -> int:
+        """The times a connection waited for the server: each query, sync or flush it sent, a flush right after a sync
+        in the same wait."""
+        for conn in opened:
+            conn.pgconn.untrace()  # writes out what it traced
+            conn.pgconn.trace(out.fileno())
+        sent = re.findall(r"\tF\t\d+\t(\w+)", log.read_text())
+        return sum(m in ("Query", "Sync") or m == "Flush" and sent[i - 1] != "Sync" for i, m in enumerate(sent))
+
+    def cost(call: Callable[[], object]) -> int:
+        before = waits()
+        call()
+        return waits() - before
+
+    PostgresStore(dsn, "wiki-1").close()  # made: the open below finds its tables
+    monkeypatch.setattr(module, "connected", traced)
+    out = log.open("w")
+    store = PostgresStore(dsn, "wiki-1")
+    assert (len(opened), waits()) == (1, 1)
+    make(store, "things/a", stage="open")
+    store.write_compilation(Compilation("things/a", "Summary", "It moved.", by="things/article"))
+    store.keep(Record(id="r_1", source="notes", revision="1", fields={}))
+    store.keep_unread("notes", [Record(id="n_1", source="notes", revision="1", fields={})])
+    index = store.search_index()
+    reads = {"article": lambda: store.article("things/a"), "named": lambda: store.named("things/a"),
+             "query": lambda: store.query("things", [Where("stage", "=", "open")], order_by="stage"),
+             "keyed": lambda: store.keyed("a"), "collections": store.collections,
+             "linking_to": lambda: store.linking_to("stage", ["open"]), "record": lambda: store.record("r_1"),
+             "records": lambda: store.records("notes"), "unread": lambda: list(store.unread("notes")),
+             "rows": lambda: store.rows("spend"), "latest": lambda: store.latest("spend"),
+             "total": lambda: store.total("spend", "usd"), "state": lambda: store.state("n"),
+             "states": lambda: store.states(["n", "m"]), "states_ending": lambda: store.states_ending("n"),
+             "drops": store.drops, "cursor": store.cursor, "changed_since": lambda: store.changed_since(0),
+             "search": lambda: index.search("articles", "moved", 5), "ids": lambda: index.ids("articles", {}),
+             "synced": lambda: index.synced("articles"), "facts_settings": store.facts_settings}
+    assert {name: cost(read) for name, read in reads.items()} == dict.fromkeys(reads, 1)
+    assert cost(lambda: store.set_state("n", 1)) == 2  # begin and the lock; the row, its change and the commit
+    assert store.states(key for key in ("n", "n", "m")) == {"n": 1, "m": None}
+
+    def nested() -> None:
+        with store.exclusive():
+            store.set_state("a", 1)
+            store.state("a")
+            store.append("proposals", {"id": "p_1"})
+
+    assert cost(nested) == 6  # the lock, each nested write's end, the read, the row's seq, the commit
+    assert len(opened) == 1
+    out.close()
+
+
+def test_a_thread_reads_on_a_connection_of_its_own_while_another_thread_writes(store: PostgresStore) -> None:
+    import threading
+
+    read = threading.Event()
+    with store.exclusive():
+        store.set_state("n", 1)
+        thread = threading.Thread(target=lambda: store.state("n") is None and read.set())
+        thread.start()
+        assert read.wait(10)
+    thread.join(10)
+
+
+def test_a_writes_wait_holds_for_the_lock_alone_and_never_for_a_row_its_statements_wait_on(
+        store: PostgresStore, dsn: str) -> None:
+    import threading
+    import time
+
+    def write() -> None:
+        with store.brief_wait(0.05):
+            store.set_state("n", 1)
+
+    store.set_state("n", 0)
+    with psycopg.connect(dsn, autocommit=True) as other, other.transaction():
+        other.execute("select 1 from cerebro.state where key = 'n' for update")  # as another program might
+        writer = threading.Thread(target=write)
+        writer.start()
+        time.sleep(0.5)  # ten times the write's wait for the lock
+    writer.join(10)
+    assert store.state("n") == 1
+
+
+def test_a_close_while_another_thread_is_in_a_call_closes_its_connection_once_the_call_ends(
+        store: PostgresStore, dsn: str) -> None:
+    import threading
+
+    inside, ended = threading.Event(), threading.Event()
+
+    def write() -> None:
+        with store.exclusive():
+            store.set_state("a", 1)
+            inside.set()
+            ended.wait(10)
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    assert inside.wait(10)
+    store.close()
+    ended.set()
+    writer.join(10)
+    assert served(dsn) == 0
+
+
+def test_a_connection_the_server_ended_while_it_was_idle_is_replaced_before_a_call_takes_it(
+        store: PostgresStore, dsn: str) -> None:
+    import threading
+    import time
+
+    def together(call: Callable[[], object]) -> list[str]:
+        gate, failed = threading.Barrier(4), []
+
+        def one() -> None:
+            gate.wait(10)
+            try:
+                call()
+            except StoreError as error:
+                failed.append(str(error))
+
+        threads = [threading.Thread(target=one) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        return failed
+
+    def write() -> None:
+        with store.brief_wait(10):
+            store.set_state("n", 1)
+
+    with psycopg.connect(dsn, autocommit=True) as other, other.transaction():
+        other.execute("select pg_advisory_xact_lock(%s)", (WRITE,))
+        writers = [threading.Thread(target=write) for _ in range(4)]
+        for writer in writers:  # each waits for the lock on a connection of its own
+            writer.start()
+        for _ in range(100):  # until each waits for the lock on a connection of its own
+            if read(dsn, "select count(*) from pg_stat_activity where application_name = 'cerebro' and "
+                         "wait_event_type = 'Lock'") == [(4,)]:
+                break
+            time.sleep(0.05)
+    for writer in writers:
+        writer.join(10)
+    dropped(dsn)  # as a restart of the server, or a hosted database's pause
+    assert served(dsn) == 0
+    assert together(lambda: store.state("n")) == []
+
+
+def test_a_burst_of_calls_holds_four_connections_at_most_and_each_call_waits_its_turn_and_lands(
+        wired: PostgresStore, wires: list[Wire], dsn: str) -> None:
+    import threading
+
+    def write(n: int) -> None:
+        with wired.brief_wait(10):
+            wired.set_state(f"n{n}", n)
+
+    with psycopg.connect(dsn, autocommit=True) as other, other.transaction():
+        other.execute("select pg_advisory_xact_lock(%s)", (WRITE,))  # each call holds its connection while it waits
+        writers = [threading.Thread(target=write, args=(n,)) for n in range(12)]
+        for writer in writers:
+            writer.start()
+        assert served(dsn, more_than=3) == 4
+    for writer in writers:
+        writer.join(10)
+    assert sum(not wire.closed for wire in wires) == 4  # the one a new database's open checks its session on is closed
+    assert wired.states(f"n{n}" for n in range(12)) == {f"n{n}": n for n in range(12)}
+
+
+def test_a_store_whose_connections_are_past_the_first_1024_files_of_its_process_reads_as_any_other(dsn: str) -> None:
+    resource = pytest.importorskip("resource")
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if 0 <= hard < 1200:
+        pytest.skip("the process may not hold 1200 files")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 1200) if hard < 0 else min(max(soft, 1200), hard), hard))
+    held = [os.open(os.devnull, os.O_RDONLY) for _ in range(1100)]  # as a busy server holds many sockets
+    try:
+        with PostgresStore(dsn, "wiki-1") as store:
+            assert (store.state("n"), store.state("n")) == (None, None)
+    finally:
+        for fd in held:
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
 def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_writes_and_goes_once_it_ends(
         store: PostgresStore, dsn: str) -> None:
     with psycopg.connect(dsn, autocommit=True) as other, other.transaction():
@@ -204,6 +435,8 @@ def test_a_write_in_a_brief_wait_says_the_store_is_busy_while_another_process_wr
             store.set_state("n", 1)
         with pytest.raises(StoreBusy), store.brief_wait(0):
             store.set_state("n", 1)
+        drawn = other.execute("select last_value from pg_sequences where sequencename = 'changes_seq_seq'").fetchone()
+    assert drawn == (None,)  # nothing of the write was sent before the lock's answer
     store.set_state("n", 2)
     assert store.state("n") == 2
 
@@ -239,20 +472,20 @@ def test_a_backup_holds_factoids_tables_and_a_restore_puts_them_back_as_they_wer
     facts = Postgres(url=store.dsn).open()  # Factoid's own store, as the facts layer opens it beside this one
     with facts.tx() as db:
         db.execute("insert into events (at, type, subject) values ('t1', 'made', 'one')")
-    made = store._all("select indexname, indexdef from pg_indexes where schemaname = 'factoid' order by 1")
+    made = read(store.dsn, "select indexname, indexdef from pg_indexes where schemaname = 'factoid' order by 1")
     store.backup("0.1.0-20261209-090000")  # an upgrade stopped before it named its copy, then one in the same second
     copy = store.backup("0.1.0-20261209-090000")
     with facts.tx() as db:
         db.execute("insert into events (at, type, subject) values ('t2', 'made', 'two')")
     store.restore(copy)
     facts.close()
-    assert store._all("select subject from factoid.events order by seq") == [("one",)]
-    assert store._all("select indexname, indexdef from pg_indexes where schemaname = 'factoid' order by 1") == made
+    assert read(store.dsn, "select subject from factoid.events order by seq") == [("one",)]
+    assert read(store.dsn, "select indexname, indexdef from pg_indexes where schemaname = 'factoid' order by 1") == made
     again = Postgres(url=store.dsn).open()  # makes what it misses, so a copy that lost an index name gains one
     with again.tx() as db:
         db.execute("insert into events (at, type, subject) values ('t3', 'made', 'three')")
-    assert store._all("select seq, subject from factoid.events order by seq") == [(1, "one"), (2, "three")]
-    assert store._all("select indexname, indexdef from pg_indexes where schemaname = 'factoid' order by 1") == made
+    assert read(store.dsn, "select seq, subject from factoid.events order by seq") == [(1, "one"), (2, "three")]
+    assert read(store.dsn, "select indexname, indexdef from pg_indexes where schemaname = 'factoid' order by 1") == made
     again.close()
 
 
@@ -262,7 +495,28 @@ def test_a_backup_label_names_a_copy_and_is_never_read_as_sql(store: PostgresSto
     store.set_state("kept", 1)
     store.drop_backup(hostile)
     store.restore(store.backup(hostile))
-    assert store.state("kept") == 1 and store._held([f"cerebro@{hostile}"]) == []
+    assert store.state("kept") == 1 and read(store.dsn, "select 1 from information_schema.schemata where "
+                                            f"schema_name = 'cerebro@{hostile}'") == []
+
+
+def read(dsn: str, query: str) -> list[tuple[Any, ...]]:
+    with psycopg.connect(dsn, autocommit=True) as db:
+        return db.execute(query).fetchall()
+
+
+def served(dsn: str, more_than: int = -1) -> int:
+    """How many connections of the store the server serves: once those it is ending have ended, or once there are
+    more than `more_than`, waiting a while for either."""
+    import time
+
+    with psycopg.connect(dsn, autocommit=True) as db:
+        for _ in range(50):
+            count = db.execute("select count(*) from pg_stat_activity where datname = current_database() and "
+                               "application_name = %s", (APPLICATION,)).fetchone()[0]
+            if count == 0 if more_than < 0 else count > more_than:
+                break
+            time.sleep(0.1)
+    return count
 
 
 def dropped(dsn: str, *programs: str) -> None:
@@ -272,12 +526,14 @@ def dropped(dsn: str, *programs: str) -> None:
                    "application_name = any(%s)", (list(programs or [APPLICATION]),))
 
 
-@pytest.mark.parametrize("way", ["write", "read", "snapshot", "facts_settings", "backup"])
+@pytest.mark.parametrize("way", ["write", "read", "facts_settings", "backup"])
 def test_each_way_into_the_store_says_a_dropped_connection_in_its_line_and_the_next_call_connects_again(
-        store: PostgresStore, dsn: str, way: str) -> None:
+        store: PostgresStore, dsn: str, way: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro_store_postgres import store as module
+
     call = {"write": lambda: store.set_state("n", 1), "read": lambda: store.state("n"),
-            "snapshot": lambda: store.article("things/a"), "facts_settings": store.facts_settings,
-            "backup": lambda: store.backup("0.1.11-20261209-100000")}[way]
+            "facts_settings": store.facts_settings, "backup": lambda: store.backup("0.1.11-20261209-100000")}[way]
+    monkeypatch.setattr(module, "ended", lambda conn: False)  # as a drop the client has not heard of yet
     dropped(dsn)
     with pytest.raises(StoreError, match="^lost the connection to the PostgreSQL database"):
         call()
@@ -285,29 +541,45 @@ def test_each_way_into_the_store_says_a_dropped_connection_in_its_line_and_the_n
 
 
 def test_a_drop_a_pooler_passes_on_as_another_driver_error_is_said_as_a_drop_and_the_next_call_connects_again(
-        store: PostgresStore, monkeypatch: pytest.MonkeyPatch) -> None:
-    class Cut:  # as PgBouncer in session mode leaves the connection once the server behind it restarts
-        broken = False
+        wired: PostgresStore, wires: list[Wire]) -> None:
+    store, cut = wired, wires[0]
 
-        def execute(self, *args: object) -> None:
-            self.broken = True
-            raise psycopg.InternalError("received 2 results from command 'BEGIN'")
+    def execute(*args: object) -> None:  # as PgBouncer in session mode leaves the connection once the server restarts
+        cut.broken = True
+        raise psycopg.InternalError("received 2 results from command 'BEGIN'")
 
-    monkeypatch.setattr(store, "conn", Cut())
+    cut.execute = execute
     with pytest.raises(StoreError, match=r"^lost the connection to the PostgreSQL database \(received 2 results"):
         store.state("n")
     assert store.state("n") is None
 
 
 def test_a_write_a_dropped_connection_cut_off_is_never_carried_on_over_a_new_connection(
-        store: PostgresStore, dsn: str) -> None:
-    with pytest.raises(StoreError, match="^lost the connection to the PostgreSQL database"), store.exclusive():
+        store: PostgresStore, dsn: str, caplog: pytest.LogCaptureFixture) -> None:
+    lost = "^lost the connection to the PostgreSQL database"
+    with pytest.raises(StoreError, match=lost), store.exclusive():
         store.set_state("a", 1)
         dropped(dsn)
-        with pytest.raises(StoreError):
+        assert served(dsn) == 0  # the drop has landed
+        with pytest.raises(StoreError, match=lost + r" \((?!the connection is)"):  # the server's own reason
             store.set_state("b", 1)
         store.set_state("c", 1)
     assert (store.state("a"), store.state("c")) == (None, None)
+    assert not caplog.records  # nothing the driver says reaches a person
+
+
+def test_a_nested_write_the_server_refuses_is_undone_alone_and_the_write_around_it_goes_on(
+        store: PostgresStore, dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as db:  # as a rule another program added to the table would
+        db.execute("create function cerebro.refuse() returns trigger language plpgsql as $$ begin raise exception "
+                   "'refused'; end $$; create trigger refuse before insert on cerebro.drops for each row execute "
+                   "function cerebro.refuse()")
+    with store.exclusive():
+        store.set_state("a", 1)
+        with pytest.raises(psycopg.errors.RaiseException):
+            store.keep_drops("doc", {"dropped": 1})
+        store.set_state("c", 1)
+    assert (store.state("a"), store.state("c"), store.drops()) == (1, 1, {})
 
 
 def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afresh_and_each_close_closes_them(
@@ -380,8 +652,9 @@ def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_c
     finally:
         _, err = server.communicate(timeout=30)
     assert [reply["result"].get("isError", False) for reply in replies] == [False, True, False]
-    assert replies[1]["result"]["content"][0]["text"] == (
-        "Error executing tool query: lost the connection to the PostgreSQL database (terminating connection due to "
-        "administrator command): try again, or see "
-        "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting")
+    assert re.fullmatch(  # Factoid's connection, or Cerebro's if it has not heard of the drop by the call
+        r"Error executing tool query: (a facts call failed|lost the connection to the PostgreSQL database) \("
+        r"terminating connection due to administrator command\): try again, or see "
+        r"https://github\.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres\.md#troubleshooting",
+        replies[1]["result"]["content"][0]["text"])
     assert "Traceback" not in err, err

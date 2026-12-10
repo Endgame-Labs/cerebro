@@ -693,6 +693,8 @@ SALES_KEPT: dict[str, dict[str, str]] = {
         "VENDORED": "the name of that list of folders",
         "accounts/fireworks/": "a provider's own model path",
     },
+    "facts.py": {"account write access to it, or run cerebro status once as an account that has":
+                 "an operating system's account, not a sales one"},
     "models.py": {"accounts/fireworks/": "a provider's own model path"},
     "private.py": {"other accounts on this": "an operating system's account, not a sales one"},
     "run.py": {"accounts/fireworks/": "a provider's own model path"},
@@ -1028,41 +1030,61 @@ def test_a_busy_stores_line_and_the_search_behind_note_say_no_section_brain_or_p
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
-def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no_section_brain_or_page() -> None:
-    import threading
+def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no_section_brain_or_page(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
     from types import SimpleNamespace
 
     psycopg = pytest.importorskip("psycopg")
-    from cerebro_store_postgres.store import PostgresStore
+    from cerebro_store_postgres import store as module
+    from cerebro_store_postgres.schema import APPLICATION, LAYOUT
 
     from cerebro.cli import _failed_pass
     from cerebro.errors import Dropped
 
-    def failing(*args: Any) -> None:
+    quiet, far = socket.socketpair()  # a socket the server never writes to
+
+    class Server:  # a connection each of whose statements `answer` answers, for a server that is not there
+        broken, fileno, close = False, quiet.fileno, lambda self: None
+
+        def answer(self, sql: str) -> list[Any]:
+            return [(None, {"application": APPLICATION, "layout": LAYOUT, "workspace": "wiki-1"})]
+
+        def execute(self, sql: str, params: Any = ()) -> Any:
+            rows = self.answer(sql)
+            return SimpleNamespace(fetchone=lambda: rows[0], fetchall=lambda: rows)
+
+    def failing(sql: str) -> None:
         raise psycopg.OperationalError("server closed the connection unexpectedly")
 
-    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    store, lines = object.__new__(PostgresStore), []
-    store.dsn, store._lock, store._depth = "postgresql://u:pw-0123456@db.example/wiki", threading.RLock(), 1
-    for execute in (failing, lambda *args: SimpleNamespace(fetchone=lambda: ("extensions",))):
-        store.conn = SimpleNamespace(execute=execute, broken=False)
+    def missing(sql: str, stands: bool | None) -> list[Any]:  # a table that stands, found from a session that lost
+        if "to_regclass" in sql:  # the schema, or one gone
+            return [(stands,)]
+        raise psycopg.errors.UndefinedTable('relation "state" does not exist')
+
+    def lost(sql: str) -> None:
+        server.broken = True
+        failing(sql)
+
+    server, words, lines = Server(), re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE), []
+    monkeypatch.setattr(module, "connected", lambda dsn: server)
+    store = module.PostgresStore("postgresql://u:pw-0123456@db.example/wiki", "wiki-1")
+    for answer, call in ((failing, store.facts_settings), (lambda sql: [("extensions",)], store.facts_settings),
+                         (lambda sql: missing(sql, True), lambda: store.state("n")),
+                         (lambda sql: missing(sql, None), lambda: store.state("n"))):
+        server.answer = answer
         with pytest.raises(Exception) as refused:
-            store.facts_settings()
+            call()
         lines.append(str(refused.value))
-    store._depth = 0
-    for stands in (True, None):  # a table that stands, found from a session that lost the schema, and one gone
-        store.conn = SimpleNamespace(execute=lambda *args, stands=stands: SimpleNamespace(fetchall=lambda: [(stands,)]),
-                                     broken=False)
-        lines.append(str(store._missing(psycopg.errors.UndefinedTable('relation "state" does not exist'))))
-    store._depth = 1
-    store.conn = SimpleNamespace(execute=failing, broken=True)
-    for docs in (PostgresStore.docs_url, ""):  # a store with no page of its own, as SQLite
+    server.answer = lost
+    for docs in (module.PostgresStore.docs_url, ""):  # a store with no page of its own, as SQLite
         store.docs_url = docs
-        with pytest.raises(Dropped) as lost:
+        with pytest.raises(Dropped) as dropped:
             store.state("n")
-        for error in (lost.value, Dropped("a facts call failed (a timeout)", docs)):
+        for error in (dropped.value, Dropped("a facts call failed (a timeout)", docs)):
             lines += [str(error), _failed_pass(SimpleNamespace(mask_every=lambda: str), error)]
-    assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+    quiet.close(), far.close()
+    assert len(lines) == 12 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
 def test_a_cut_reply_and_a_search_its_limit_cut_say_no_section_brain_or_page(tmp_path: Path) -> None:

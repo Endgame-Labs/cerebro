@@ -413,7 +413,7 @@ def _passes(workspace: Cerebro) -> Callable[[PassResult], None]:
     last: list[Any] = []  # the stop lines said last, the crossings they name, and the caps they were said under
 
     def printed(result: PassResult) -> None:
-        if last and not result.stops and not workspace.ledger.reached(workspace.clock()):
+        if last and not result.stops and not workspace.ledger.today(workspace.clock()).reached():
             if last[2] == workspace.ledger.caps:  # the same caps, so a new day lifted them: a raise says its own line
                 _echo("Daily budgets: a new day began, so model calls resume")
             last.clear()
@@ -1276,6 +1276,7 @@ def trust_command(folder: Path | None, root: Path | None, new_id: bool) -> None:
     prints what that allows, its code, scripts and source commands, each source and where it points, and its agents,
     then keeps the folder's real path and the workspace's id in your list of trusted workspaces, outside the workspace.
     A copy of a workspace on this machine shares its id: --new-id gives it one of its own."""
+    from .project import read_settings
     from .secrets import claimed_by
 
     if folder is not None and root is not None and folder.resolve() != root.resolve():
@@ -1304,7 +1305,7 @@ def trust_command(folder: Path | None, root: Path | None, new_id: bool) -> None:
     for line in trusting.allows(target):
         _echo(line, cap=None)
     _echo(f"trusted   {trusting.trust(target)}", cap=None)
-    _checked_workspace(target)
+    read_settings(target, trusted=True)  # trusted just now: its settings and code files checked as loading checks them
 
 
 # -- status, agents, compile ----------------------------------------------------------------------------------------
@@ -1361,7 +1362,11 @@ def status(root: Path | None, as_json: bool) -> None:
 
     click.get_current_context().meta[ACCENT] = True
     target = (root or Path.cwd()).resolve()
-    if (target / "settings.yaml").is_file() and not trusting.trusted(target):
+    try:
+        opened = open_workspace(root)
+    except trusting.TrustError as refused:  # an untrusted folder is said so before a link in it is refused
+        if not isinstance(refused, trusting.UntrustedWorkspace) and trusting.trusted(target):
+            raise
         allowed = trusting.allows(target)
         if as_json:
             _print_json({"root": str(target), "trusted": False, "allows": allowed})
@@ -1377,11 +1382,12 @@ def status(root: Path | None, as_json: bool) -> None:
     from .gateway import calls_go_to, route_lines
     from .project import zone_of
 
-    with open_workspace(root) as workspace:
+    with opened as workspace:
         click.get_current_context().call_on_close(latest.refresh())  # for the next status: this one reads what is kept
-        data = workspace.status()
+        spend = workspace.ledger.today(workspace.clock())
+        data = workspace.status(spend)
         data["cursors"] = workspace.cursors()
-        data |= standing.gather(workspace, data)
+        data |= standing.gather(workspace, data, spend)
         data["waits"] = waiting_runs(workspace) + reviewing.held_lines(workspace)
         data |= {"calls_go_to": hosts} if (hosts := calls_go_to(workspace.settings)) else {}
         aside = workspace.masked(first_run.set_aside(workspace))
@@ -1394,7 +1400,7 @@ def status(root: Path | None, as_json: bool) -> None:
         zone, held_to, routes = zone_of(workspace.settings), workspace.ledger.caps, route_lines(workspace.settings)
         resets = workspace.ledger.day_ends(workspace.clock())
         now = workspace.clock()
-        plan = {layer for layer in LAYERS if workspace.ledger.on_plan(workspace.clock(), layer)}
+        plan = {layer for layer in LAYERS if spend.on_plan(layer)}
     data["refused"] = list(map(_masking(data["refused"], root), data["refused"]))
     if as_json:
         _print_json(data)
@@ -1656,6 +1662,7 @@ def agents_run(id: str, article: str | None, root: Path | None, show_prompt: boo
             for line in preview.shown_lines(preview.show(workspace, agent, article or "")):
                 _echo(line, cap=None)
             return
+        workspace.open_facts()
         if agent.role == "curator" and article:
             raise click.ClickException(f"{id} runs on its collection, not on one article: give no article")
         if agent.role == "curator" and approve_overage:
@@ -2157,6 +2164,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
 
     if dry_run:
         with open_workspace(root) as workspace, overage(approve_overage):
+            workspace.open_facts()  # its plan reads facts: refused before any line of it
             if article and (why := _out_of_working_set(workspace, article)):
                 _echo(f"Nothing to run. {why}.")  # as compile --article says it
                 return
@@ -2174,6 +2182,7 @@ def compile(article: str | None, root: Path | None, dry_run: bool, approve_overa
         if why := _out_of_working_set(workspace, article):
             _echo(f"Nothing to run. {why}.")  # said before a key is asked for, since no model would run
             return
+        workspace.open_facts()
         refused, picked = _refused_files(workspace, lambda: preview.chosen(workspace, workspace.lookup, article))
         approved(picked)
         for agent, _ in picked.jobs:  # a missing key refuses the whole command in one line, before any run
@@ -4185,6 +4194,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     _null_when_closed()
     if once:
         with open_workspace(root) as workspace, _masked_errors(workspace):
+            workspace.open_facts()  # before the line it prints ahead of the pass, which opens it too
             if not under_init:  # init's run step goes on under the walk's summaries, which name the workspace
                 _echo(f"workspace {workspace.root}", cap=None)
             _serve_once(workspace, approve_suggested, plain, under_init)
@@ -4197,9 +4207,11 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     try:
         from .runner import held_open
 
-        with open_workspace(root) as workspace, _masked_errors(workspace), held_open(workspace):
-            _echo(f"workspace {workspace.root}", cap=None)
-            _serving(workspace, taken, host, port, allowed, origins)
+        with open_workspace(root) as workspace, _masked_errors(workspace):
+            workspace.open_facts()  # as a server starts, before its lease is written: its calls never wait for it
+            with held_open(workspace):
+                _echo(f"workspace {workspace.root}", cap=None)
+                _serving(workspace, taken, host, port, allowed, origins)
     finally:
         for sockets in taken:
             if sockets is not None:
@@ -4807,6 +4819,7 @@ def distill(source: str | None, root: Path | None) -> None:
     """Check the sources now, or the one --source names, whatever their refresh:, and extract facts from
     what they list. No agent runs."""
     with open_workspace(root) as workspace:
+        workspace.open_facts()  # before the line it prints ahead of the pass, which opens it too
         _echo(f"workspace {workspace.root}", cap=None)
         from .first_run import distill_line
 
@@ -4830,6 +4843,7 @@ def mcp(root: Path | None) -> None:
     opening = contextlib.ExitStack()
     try:
         workspace = opening.enter_context(open_workspace(root))
+        workspace.open_facts()  # as a server starts, before its lease is written: its calls never wait for it
         opening.enter_context(held_open(workspace))  # the first read of its store, which may refuse too
     except REFUSALS as error:  # the client is answered all the same, so the person reads in it what to run
         opening.close()

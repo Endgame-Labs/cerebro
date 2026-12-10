@@ -222,6 +222,15 @@ def test_state_keeps_a_value_by_key_and_gives_the_keys_that_end_alike(store: Sto
     assert sorted(store.states_ending("/r 1")) == ["saved:mail/r 1", "saved:notes/a/r 1"]
 
 
+def test_states_reads_each_key_as_state_does(store: Store) -> None:
+    store.set_state("a", {"page": 2})
+    store.set_state("none", None)
+    keys = ["a", "missing", "none", "a"]
+    assert store.states(keys) == {key: store.state(key) for key in keys} == {"a": {"page": 2}, "missing": None,
+                                                                             "none": None}
+    assert store.states([]) == {}
+
+
 def test_what_changed_after_a_cursor_names_each_kind_and_id_once(store: Store) -> None:
     make(store, "projects/old")
     mark = store.cursor()

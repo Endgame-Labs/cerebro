@@ -24,7 +24,8 @@ import json
 import math
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, timedelta, tzinfo
 from pathlib import Path
@@ -90,6 +91,7 @@ class Project:
     caps: Caps = field(default_factory=Caps)
     zone: tzinfo = UTC
     kinds: list[type] = field(default_factory=list)
+    store: Any = None  # the store the trust check opened, which whoever loaded the workspace keeps or closes
 
 
 MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
@@ -1115,25 +1117,48 @@ def read_settings(root: Path, *, trusted: bool | None = None) -> dict[str, Any]:
     trusted it, unless `trusted` is True. The file is checked before trust when `trusted` is True or a trust record
     names the folder, since the trust check opens the store the settings name; for any other folder, the trust
     refusal comes first."""
+    settings, store = _trusted_settings(root, trusted)
+    if store is not None:
+        store.close()
+    return settings
+
+
+def _trusted_settings(root: Path, trusted: bool | None) -> tuple[dict[str, Any], Any]:
+    """`read_settings`, and the store the trust check opened to read the workspace's id, for the caller to keep and
+    close, or None when it opened none."""
     found = Path(root).resolve()
     text = _text(found)
     first = trusted or any(entry["path"] == str(found) for entry in trust_records())
     settings = _parsed(text) if first else {}
-    check_trust(found, trusted)  # before anything in settings.yaml is acted on
-    return settings if first else _parsed(text)
+    store = check_trust(found, trusted)  # before anything in settings.yaml is acted on
+    return settings if first else _parsed(text), store
 
 
 def load(root: Path | None = None, *, trusted: bool | None = None) -> Project:
     """Load the workspace at `root`, or the current folder. Folders above are never looked in, so no other folder's
     `extensions.py` runs. It loads only when `trusted` is True or its owner trusts it, as `trust.check` says, and
-    that is checked before anything in settings.yaml is acted on."""
+    that is checked before anything in settings.yaml is acted on. The project holds the store the trust check opened,
+    for the caller to keep or close."""
     found = Path(root if root is not None else Path.cwd()).resolve()
-    settings = read_settings(found, trusted=trusted)
-    agents, refused = load_agents(found / "agents")
-    functions, apps = _extensions(found)
-    notices = agent_notices(agents)
-    if "collections" in settings:
-        notices.insert(0, "settings.yaml: the collections key is no longer used and can be deleted")
-    return Project(root=found, settings=settings, agents=agents, refused=refused, notices=notices,
-                   extensions=functions, apps=apps, models=read_models(settings), caps=read_caps(settings),
-                   zone=zone_of(settings), kinds=load_kinds(found))
+    settings, store = _trusted_settings(found, trusted)
+    with closed_if_it_fails(store):
+        agents, refused = load_agents(found / "agents")
+        functions, apps = _extensions(found)
+        notices = agent_notices(agents)
+        if "collections" in settings:
+            notices.insert(0, "settings.yaml: the collections key is no longer used and can be deleted")
+        return Project(root=found, settings=settings, agents=agents, refused=refused, notices=notices,
+                       extensions=functions, apps=apps, models=read_models(settings), caps=read_caps(settings),
+                       zone=zone_of(settings), kinds=load_kinds(found), store=store)
+
+
+@contextmanager
+def closed_if_it_fails(store: Any) -> Iterator[None]:
+    """A block that closes `store`, the one a trust check opened, when anything in it raises: a load that fails never
+    leaves it open."""
+    try:
+        yield
+    except BaseException:
+        if store is not None:
+            store.close()
+        raise

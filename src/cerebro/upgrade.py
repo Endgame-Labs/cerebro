@@ -339,7 +339,7 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
         if type(store).backup is Store.backup or type(store).restore is Store.restore:  # revert needs both
             Store.backup(store, folder.name)  # refuses, with the line that says so
         if dry_run:
-            said.extend([*_detail(plan, load(root).notices), DRY_RUN])
+            said.extend([*_detail(plan, load(root, trusted=True).notices), DRY_RUN])
             return None
         if not stopped:
             _backup(root, folder, store, plan)
@@ -379,7 +379,7 @@ def _upgraded(root: Path, dry_run: bool, now: Callable[[], datetime]) -> list[st
     finally:
         store.close()
         alone.close()
-    return [f"backup    {folder.relative_to(root)}/", *_summary(plan, load(root).notices)]
+    return [f"backup    {folder.relative_to(root)}/", *_summary(plan, load(root, trusted=True).notices)]
 
 
 def _backup(root: Path, folder: Path, store: Store, plan: Plan) -> None:

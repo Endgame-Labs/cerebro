@@ -192,3 +192,43 @@ def test_status_and_serve_both_say_a_workspace_whose_model_calls_moved_was_trust
     never = _workspace(tmp_path / "never", tmp_path / "NEVER_RAN")
     status, serve = said(never)
     assert status.startswith("trust     not trusted") and f"{never} is not a workspace you trust" in serve
+
+
+def test_the_store_the_trust_check_opened_is_closed_when_its_id_read_or_the_load_after_it_fails(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import Cerebro
+    from cerebro.errors import CerebroError
+    from cerebro.store import SQLiteStore
+
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    trusting.trust(root)
+    closed, close, state = [], SQLiteStore.close, SQLiteStore.state
+    monkeypatch.setattr(SQLiteStore, "close", lambda store: closed.append(store) or close(store))
+    monkeypatch.setattr(SQLiteStore, "state", lambda store, key: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        trusting.trusted(root)
+    assert len(closed) == 1
+    monkeypatch.setattr(SQLiteStore, "state", state)
+    monkeypatch.setenv("CEREBRO_TODAY", "tomorrow")  # refused once trust has passed
+    with pytest.raises(CerebroError):
+        Cerebro(root)
+    assert len(closed) == 2
+    (root / "extensions.py").write_text("raise ValueError('its own fault')\n")
+    with pytest.raises(Exception, match="its own fault"):
+        load(root)
+    assert len(closed) == 3
+
+
+def test_status_on_an_untrusted_folder_whose_code_file_links_outside_says_it_is_not_trusted(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "settings.yaml").write_text("{}\n")
+    (tmp_path / "elsewhere.py").write_text("print('ran')\n")
+    (root / "extensions.py").symlink_to(tmp_path / "elsewhere.py")
+    result = CliRunner().invoke(main, ["status", "--workspace", str(root)])
+    assert result.exit_code == 0 and "trust     not trusted, so cerebro runs nothing of it" in result.output, \
+        result.output

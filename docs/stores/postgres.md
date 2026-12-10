@@ -6,7 +6,6 @@ Keep a workspace in one Postgres database instead of SQLite files: its articles,
 
 - [Install](#install)
 - [Run Postgres](#run-postgres)
-  - [Speed on a hosted database](#speed-on-a-hosted-database)
 - [Start a new workspace on Postgres](#start-a-new-workspace-on-postgres)
 - [Set the connection string](#set-the-connection-string)
 - [Connection poolers](#connection-poolers)
@@ -69,10 +68,6 @@ $ sudo -u postgres psql -d team_wiki -c "create extension vector schema public"
 
 On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https://wiki.postgresql.org/wiki/Apt) first, then install `postgresql-17` and `postgresql-17-pgvector` instead. On a server you already run, create the role and the database the same way, and have a superuser run `create extension vector schema public` in the database.
 
-### Speed on a hosted database
-
-Cerebro is slower on a hosted database than on one beside it, as each command makes many small calls to the server. Expect several seconds per command and about a second per MCP call, more the farther the database is from you. Pick the region nearest you.
-
 ### Neon
 
 In your Neon project, click **Connect**. Turn off **Connection pooling**, so the host has no `-pooler` in it, and turn on **Show password**, since the string shows `********` in place of the password until you do. Copy that string.
@@ -124,13 +119,13 @@ $ printf '%s' "$DATABASE_URL" | cerebro init ~/wikis/team-wiki --store postgres
 $ op read "op://Private/team-wiki-db/connection string" | cerebro init ~/wikis/team-wiki --store postgres
 ```
 
-The last one reads the string from 1Password. Each ends with this line:
+The last one reads the string from 1Password. Each prints this line first, then the workspace's own lines:
 
 ```text
 store     PostgreSQL connection verified, connection string added to secrets store
 ```
 
-If you press Escape at the prompt, or give init no string, it ends with this line instead. Nothing runs until you set the string:
+If you press Escape at the prompt, or give init no string, it ends with this line. Nothing runs until you set the string:
 
 ```text
 store     add a PostgreSQL connection string to secrets: run cerebro secrets set postgres --workspace /Users/you/wikis/team-wiki and provide the connection string when prompted
@@ -174,7 +169,7 @@ Neon's pooled address, whose host has `-pooler` in it, and Supabase's transactio
 
 Run `cerebro upgrade` on the workspace first, if it says an upgrade is due. Once it's on Postgres, Cerebro takes its data as this release's and won't say an upgrade is due.
 
-Then save the connection string, as above, and set the store in the workspace's `settings.yaml`:
+Then set the store in the workspace's `settings.yaml`:
 
 ```yaml
 store:
@@ -190,6 +185,8 @@ store     class postgres
 agents    0 agent files, each instructions to a model
 trusted   .../team-wiki
 ```
+
+Then save the connection string, as above.
 
 Cerebro doesn't copy a workspace's SQLite data into Postgres. A workspace you already have starts empty there.
 
