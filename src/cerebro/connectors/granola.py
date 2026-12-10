@@ -20,7 +20,8 @@ Granola says changed, or that changed less than three days before the last check
 with `get_meetings`, ten ids a call, and has its transcript asked for; a record is listed when its revision moved.
 A meeting the listing no longer holds, deleted, out of the login's sight or older than the window, is in `removed`.
 The cursor carries each meeting's change time and short hashes of its revisions, never a title, a name or a word
-said, so the connector keeps nothing of a meeting between calls.
+said, and between the pages of a pass the connector keeps its listing's ids and times alone, so it keeps nothing of
+what a meeting says between calls. A pass searches once, and one that resumes after a page that failed, afresh.
 
 A curator may ask it `meetings` and `meetings_by_domain`, as `QUESTIONS` says: one `search_meetings` over the days the
 question names, for the meetings you attended, once for each folder `select` names, and one row for each
@@ -231,6 +232,7 @@ class GranolaConnector(Connector):
         self.depth = replace(source.depth(), zone=zone)
         self.folders = [name for entry in source.select for name in entry.folders]
         self.notices: list[str] = []
+        self._held: tuple[str, dict[str, Meeting]] | None = None  # the pass's listing, by the cursor its last page gave
         config = json.dumps([source.extract, self.folders], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -398,7 +400,8 @@ class GranolaConnector(Connector):
         now = self.now()
         state, same = self._state(since)
         seen: dict[str, list[str]] = state["seen"]
-        listed = self._listing(now)
+        held, self._held = self._held, None  # a page that fails holds nothing, so the pass that resumes lists afresh
+        listed = held[1] if held is not None and held[0] == since else self._listing(now)
         removed = []
         absent = sorted(set(seen) - set(listed))  # deleted, or only out of the window: granola is asked which
         still = self._details(absent, strict=True) if absent else {}
@@ -450,7 +453,10 @@ class GranolaConnector(Connector):
         # A pass that goes on to another page carries what it read; one that ends is the last check.
         state = {"seen": seen, "pass": {**run, "done": sorted(done)}} if more else {"seen": seen,
                                                                                    "checked": run["started"]}
-        return Listing(records, self._cursor(state), removed, more, list(self.notices))
+        cursor = self._cursor(state)
+        if more:  # its ids and times alone, never a title or a name
+            self._held = (cursor, {id: Meeting(id, start=m.start, updated=m.updated) for id, m in listed.items()})
+        return Listing(records, cursor, removed, more, list(self.notices))
 
     # -- a curator's questions
     questions = QUESTIONS

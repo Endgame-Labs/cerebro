@@ -412,6 +412,7 @@ def test_a_pass_reads_each_meeting_once_ten_ids_a_call_however_many_pages_it_tak
         server.meetings[f"m{n:02d}"].updated = "2026-11-17T12:30:00Z"
     server.calls.clear()
     assert len(every_page(paged, cursor).records) == 12
+    assert server.tools().count("search_meetings") == 7  # one search of seven pages, however many pages listed
     read = [id for tool, args in server.calls if tool == "get_meetings" for id in args["meeting_ids"]]
     assert sorted(read) == sorted(set(server.meetings) - {"11111111-1111-4111-8111-111111111111",
                                                           "55555555-5555-4555-8555-555555555555"})
