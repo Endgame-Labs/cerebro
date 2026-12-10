@@ -563,8 +563,22 @@ def test_a_server_that_never_answers_is_given_up_on_and_a_quiet_connection_check
     with (socket.create_server(("127.0.0.1", 0)) as silent,  # takes the connection and never says a word
           pytest.raises(StoreError, match="^the PostgreSQL database does not open")):
         PostgresStore(make_conninfo(dsn, host="127.0.0.1", port=silent.getsockname()[1]), "wiki-1")
+    with PostgresStore(dsn, "wiki-1") as store:
+        wanted = {k: str(v) for k, v in module.LIVENESS.items()}.items()
+        assert wanted <= wires[0].info.get_parameters().items()
+        facts = store.facts_settings()  # Factoid's own connections too
+        assert all(wanted <= conninfo_to_dict(url).items() for url in (facts["store"].url, facts["search"].url))
+
+
+def test_what_a_connection_string_or_a_variable_libpq_reads_sets_wins_over_the_stores_own_settings(
+        dsn: str, wires: list[Wire], monkeypatch: pytest.MonkeyPatch) -> None:
+    with PostgresStore(make_conninfo(dsn, application_name="mine", connect_timeout=3), "wiki-1"):
+        said = wires[0].info.get_parameters()
+    assert (said["application_name"], said["connect_timeout"], said["keepalives_idle"]) == ("mine", "3", "30")
+    monkeypatch.setenv("PGCONNECT_TIMEOUT", "4")
+    opened = len(wires)
     with PostgresStore(dsn, "wiki-1"):
-        assert {k: str(v) for k, v in module.LIVENESS.items()}.items() <= wires[0].info.get_parameters().items()
+        assert wires[opened].info.get_parameters()["connect_timeout"] == "4"
 
 
 def test_a_write_a_dropped_connection_cut_off_is_never_carried_on_over_a_new_connection(

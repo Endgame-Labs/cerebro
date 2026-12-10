@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import selectors
@@ -23,7 +24,7 @@ from typing import Any
 
 import psycopg
 from psycopg import errors, pq, sql
-from psycopg.conninfo import conninfo_to_dict
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from cerebro.store import (
     OPEN_WAIT,
@@ -58,7 +59,7 @@ from .schema import APPLICATION, LAYOUT, SCHEMAS, TABLES, copied
 WAIT = 30.0  # seconds a write waits for another process's before it says the store is busy
 CONNECTIONS = 4  # the most a store holds at once: it bounds what a hosted database or a session pooler sees
 # A connection gives up on a server that does not answer, so one that died without a word fails in about a minute and
-# never hangs: in seconds, but tcp_user_timeout in milliseconds, as libpq reads them. A connection string's own win.
+# never hangs: in seconds, but tcp_user_timeout in milliseconds, as libpq reads them. `lively` adds them.
 LIVENESS = {"connect_timeout": 10, "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
             "keepalives_count": 3, "tcp_user_timeout": 60_000}
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
@@ -103,10 +104,20 @@ def ended(conn: psycopg.Connection[Any]) -> bool:
         return bool(waiting.select(0))
 
 
+def lively(dsn: str, **more: Any) -> str:
+    """`dsn` with each of `LIVENESS` and `more` that neither it nor a variable libpq reads sets, or as it is when it or
+    a variable names a service, whose file may set any of them: what the string, a variable or a service says wins."""
+    given = conninfo_to_dict(dsn)
+    unset = {o.keyword.decode() for o in pq.Conninfo.get_defaults() if o.envvar is None or
+             o.envvar.decode() not in os.environ}
+    if "service" in given or "service" not in unset:
+        return dsn
+    return make_conninfo(dsn, **{k: v for k, v in (LIVENESS | more).items() if k in unset and k not in given})
+
+
 def connected(dsn: str) -> psycopg.Connection[Any]:
     try:
-        return psycopg.connect(**(LIVENESS | conninfo_to_dict(dsn)), autocommit=True, application_name=APPLICATION,
-                               prepare_threshold=None)
+        return psycopg.connect(lively(dsn, application_name=APPLICATION), autocommit=True, prepare_threshold=None)
     except psycopg.Error as error:
         raise refused(error, dsn) from None
 
@@ -230,7 +241,8 @@ class PostgresStore(Store):
         from factoid.stores import Postgres
 
         self._vector()
-        return {"store": Postgres(url=self.dsn, schema="factoid"), "search": FactsIndex(self.dsn, schema="factoid")}
+        live = lively(self.dsn)  # Factoid connects with the string it is given
+        return {"store": Postgres(url=live, schema="factoid"), "search": FactsIndex(live, schema="factoid")}
 
     def _vector(self) -> None:
         """The `vector` type made in `public`, where Factoid's index looks: Factoid makes it on a path that starts with

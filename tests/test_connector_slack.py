@@ -332,6 +332,16 @@ def test_when_binding_is_known_only_bound_channels_are_read_and_a_get_elsewhere_
     assert slack.asked("conversations.history") | slack.asked("conversations.replies") == {ACME}
 
 
+def test_a_resumed_listing_works_out_its_channels_afresh_so_a_get_in_one_dropped_since_is_refused(slack) -> None:
+    bound = [ACME, NORTHWIND, GLOBEX]
+    connector = make(slack, bound=lambda: bound, page_size=1)
+    first = connector.list()
+    bound.remove(first.records[0].id.split(":")[0])
+    connector.list(first.cursor)  # as a pass that broke off after its first page resumes
+    with pytest.raises(RecordNotFound, match="its channel is not one the source reads"):
+        connector.get(first.records[0].id)
+
+
 def test_a_bots_post_goes_by_the_bots_name_and_bots_exclude_drops_it(slack: StandIn) -> None:
     app = slack.post(ACME, NOW - timedelta(hours=1), "Build 812 shipped.", user="", bot_id="B7", username="Ship It",
                      subtype="bot_message")

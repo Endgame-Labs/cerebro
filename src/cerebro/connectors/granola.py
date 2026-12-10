@@ -20,7 +20,8 @@ Granola says changed, or that changed less than three days before the last check
 with `get_meetings`, ten ids a call, and has its transcript asked for; a record is listed when its revision moved.
 A meeting the listing no longer holds, deleted, out of the login's sight or older than the window, is in `removed`.
 The cursor carries each meeting's change time and short hashes of its revisions, never a title, a name or a word
-said, so the connector keeps nothing of a meeting between calls.
+said, and between the pages of a pass the connector keeps its listing's ids and times alone, so it keeps nothing of
+what a meeting says between calls. A pass searches once, and one that resumes after a page that failed, afresh.
 
 A curator may ask it `meetings` and `meetings_by_domain`, as `QUESTIONS` says: one `search_meetings` over the days the
 question names, for the meetings you attended, once for each folder `select` names, and one row for each
@@ -72,7 +73,7 @@ _DENIED = ("transcript access", "not permitted", "does not permit", "permission 
 _OWN_LINES = re.compile(r"(Summary:|Your notes:)$")  # the headings a notes record writes itself
 # The questions a curator may ask the source with `ask`, each with the params it takes.
 QUESTIONS = {
-    "meetings": "one row for each outside domain of the meetings you captured or sat in over the last `days` (30 by "
+    "meetings": "one row for each outside domain of the meetings you attended over the last `days` (30 by "
                 "default, at most 90), the latest meeting first: how many and the first and last day; never a title, "
                 "a note or a transcript; params: days",
     "meetings_by_domain": "the same rows over the last `days` (90 by default, at most 90), the most meetings first, "
@@ -231,6 +232,7 @@ class GranolaConnector(Connector):
         self.depth = replace(source.depth(), zone=zone)
         self.folders = [name for entry in source.select for name in entry.folders]
         self.notices: list[str] = []
+        self._held: tuple[str, dict[str, Meeting]] | None = None  # the pass's listing, by the cursor its last page gave
         config = json.dumps([source.extract, self.folders], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -284,6 +286,7 @@ class GranolaConnector(Connector):
                 arguments["folder_id"] = folder
             if mine:
                 arguments |= MINE
+            seen: set[str] = set()
             while arguments:
                 reply = self._ask("search_meetings", arguments)
                 if reply.is_error:
@@ -293,6 +296,10 @@ class GranolaConnector(Connector):
                     if meeting.start is None or meeting.start >= floor:
                         found.setdefault(meeting.id, meeting)
                 after = next_page(reply.text)
+                if after in seen:
+                    raise ToolError(f"{self.name}: granola gave the same page cursor twice for search_meetings, which "
+                                    "would page forever: list again later, and report it if it repeats")
+                seen.add(after)
                 arguments = {"cursor": after} if after else {}  # a cursor keeps the range and filters it was given
         return found
 
@@ -393,7 +400,8 @@ class GranolaConnector(Connector):
         now = self.now()
         state, same = self._state(since)
         seen: dict[str, list[str]] = state["seen"]
-        listed = self._listing(now)
+        held, self._held = self._held, None  # a page that fails holds nothing, so the pass that resumes lists afresh
+        listed = held[1] if held is not None and held[0] == since else self._listing(now)
         removed = []
         absent = sorted(set(seen) - set(listed))  # deleted, or only out of the window: granola is asked which
         still = self._details(absent, strict=True) if absent else {}
@@ -445,7 +453,10 @@ class GranolaConnector(Connector):
         # A pass that goes on to another page carries what it read; one that ends is the last check.
         state = {"seen": seen, "pass": {**run, "done": sorted(done)}} if more else {"seen": seen,
                                                                                    "checked": run["started"]}
-        return Listing(records, self._cursor(state), removed, more, list(self.notices))
+        cursor = self._cursor(state)
+        if more:  # its ids and times alone, never a title or a name
+            self._held = (cursor, {id: Meeting(id, start=m.start, updated=m.updated) for id, m in listed.items()})
+        return Listing(records, cursor, removed, more, list(self.notices))
 
     # -- a curator's questions
     questions = QUESTIONS
@@ -453,7 +464,7 @@ class GranolaConnector(Connector):
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """A curator's question, as `QUESTIONS` lists them: the meetings `search_meetings` gives over the days the
         question names, through the same read `list` makes and nothing more, so no note or transcript is read.
-        Each meeting is one you attended, since only yours are asked for; Granola names no organizer and, without
+        Each meeting is one you attended, since only yours are asked for; no organizer is read and, without
         a transcript, no speaker, so a row tells no sides and no sender. A colleague's Granola gives no rows."""
         read = asked(f"granola source {self.name}", QUESTIONS, TAKES, question, params, limit)
         if self.source.owner not in ("", "me"):

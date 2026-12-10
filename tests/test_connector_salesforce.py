@@ -666,6 +666,15 @@ def test_records_land_in_order_users_accounts_contacts_deals_then_tasks_events_a
     assert [r.id for r in every_page(make(org)).records] == [r.id for r in expected()]
 
 
+def test_a_pass_resumed_after_it_broke_off_reads_an_id_admitted_in_between(org: FakeOrg) -> None:
+    ids = [ACME]
+    connector = make(org, admitted=ids, page_size=1)
+    cursor = connector.list(connector.cursor_for(None, full=False)).cursor  # the pass breaks off after a page
+    ids.append(INITECH)
+    resumed = every_page(connector, connector.cursor_for(cursor, full=False))
+    assert INITECH in {r.id for r in resumed.records}
+
+
 def test_a_pass_reads_what_is_logged_on_a_known_id_by_what_changed_and_on_a_new_one_whole(org: FakeOrg) -> None:
     admitted = [ACME]
     connector = SalesforceConnector(salesforce_source(), http=httpx.Client(transport=httpx.MockTransport(org)),

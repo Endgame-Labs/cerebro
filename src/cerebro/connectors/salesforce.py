@@ -1368,7 +1368,8 @@ class SalesforceConnector(Connector):
         """The cursor set so the next pass reads every account's window whole, when `full`, or only what the org
         stamped since the latest stamp it gave, less `OVERLAP`, when not. A pass under way goes on as it began. With
         no cursor, one for a first listing that remembers every record it finds, so the next listing in full lists
-        only what changed."""
+        only what changed. A pass, a resumed one too, calls it first, so it works out afresh what it reads."""
+        self._held = None
         state = self._state(cursor)
         if state.began is None:
             state.ask = "full" if full else "changes"
