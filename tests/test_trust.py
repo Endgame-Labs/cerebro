@@ -194,7 +194,7 @@ def test_status_and_serve_both_say_a_workspace_whose_model_calls_moved_was_trust
     assert status.startswith("trust     not trusted") and f"{never} is not a workspace you trust" in serve
 
 
-def test_the_store_the_trust_check_opened_is_closed_when_its_id_read_or_the_open_after_it_fails(
+def test_the_store_the_trust_check_opened_is_closed_when_its_id_read_or_the_load_after_it_fails(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro import Cerebro
     from cerebro.errors import CerebroError
@@ -213,3 +213,7 @@ def test_the_store_the_trust_check_opened_is_closed_when_its_id_read_or_the_open
     with pytest.raises(CerebroError):
         Cerebro(root)
     assert len(closed) == 2
+    (root / "extensions.py").write_text("raise ValueError('its own fault')\n")
+    with pytest.raises(Exception, match="its own fault"):
+        load(root)
+    assert len(closed) == 3
