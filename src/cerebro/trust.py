@@ -301,17 +301,25 @@ def recorded(root: Path) -> list[dict[str, Any]]:
     return [entry for entry in _read(trusted_path()) if entry["path"] == str(real) and entry["store"] == store]
 
 
-def trusted(root: Path, keep: bool = False) -> bool | Store:
+def trusted(root: Path) -> bool:
     """Whether the person trusts the workspace at `root`: a record holds the folder's real path, the store and model
     calls its settings named then, and the id of the workspace, which that store must hold still. A record made before
     its store could open, `pending`, trusts the folder while the store holds no id yet and the settings give the id
     they gave then. A workspace whose settings name another store is not trusted, decided before anything is opened. A
-    store that does not open for want of its login says so, unless a record waits for it. With `keep`, a trusted
-    workspace whose store exists gives that store, opened to read the id, for the caller to keep and close."""
+    store that does not open for want of its login says so, unless a record waits for it."""
+    yes, store = _trusted(root)
+    if store is not None:
+        store.close()
+    return yes
+
+
+def _trusted(root: Path) -> tuple[bool, Store | None]:
+    """`trusted`, and for a trusted workspace whose store exists, that store, opened to read the id, for the caller to
+    keep and close."""
     pinned, own = _calls(Path(root).resolve()), settings_id(root)
     found = [entry for entry in recorded(root) if entry.get("providers", "") == pinned]
     if not found:
-        return False
+        return False, None
     waiting = any(entry.get("pending") and entry.get("settings") == own for entry in found)
     store = None
     try:
@@ -325,13 +333,12 @@ def trusted(root: Path, keep: bool = False) -> bool | Store:
             store.close()
         if not (login_unset(error) and any(entry.get("pending") for entry in found)):
             raise
-        return waiting  # another workspace put where one waits for its login is not that one
-    yes = held in {entry["id"] for entry in found} or held is None and waiting
-    if store is not None and keep and yes:
-        return store
+        return waiting, None  # another workspace put where one waits for its login is not that one
+    if held in {entry["id"] for entry in found} or held is None and waiting:
+        return True, store
     if store is not None:
         store.close()
-    return yes
+    return False, None
 
 
 def adopt(root: Path, store: Any) -> None:
@@ -487,6 +494,7 @@ def check(root: Path, trusted_: bool | None = None) -> Store | None:
                              "put the file itself in the folder")
     if trusted_:
         return None
-    if found := trusted(root, keep=True):
-        return None if found is True else found
+    yes, store = _trusted(root)
+    if yes:
+        return store
     raise UntrustedWorkspace(refusal(root))

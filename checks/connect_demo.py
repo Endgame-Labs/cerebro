@@ -187,9 +187,9 @@ def stand_in_workspace() -> Path:
     # nothing outside the temp folder: its config, trust and secrets go under it, and no keychain is touched
     os.environ["XDG_CONFIG_HOME"] = str(folder / "config")
     os.environ["CEREBRO_SECRETS_STORE"] = "file"
-    real_trusted = cerebro.trust.trusted
-    cerebro.trust.trusted = lambda path, *args, **kwargs: (Path(path).resolve().is_relative_to(folder.resolve())
-                                                           or real_trusted(path, *args, **kwargs))
+    real_trusted = cerebro.trust._trusted
+    cerebro.trust._trusted = lambda path: ((True, None) if Path(path).resolve().is_relative_to(folder.resolve())
+                                           else real_trusted(path))
     made = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "1", "--compilation-daily-usd", "1", "--timezone", "UTC"])
     if made.exit_code != 0:
         raise SystemExit(made.output)

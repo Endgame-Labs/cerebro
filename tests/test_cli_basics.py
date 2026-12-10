@@ -451,7 +451,7 @@ cerebro.secrets._default_backend = _NoKeychain
 cerebro.clock.local_zone = lambda *a, **k: None
 cerebro.app.FactoidExtraction = lambda *a, **k: None
 base = Path(sys.argv[1]).resolve()
-cerebro.trust.trusted = lambda root, *a, **k: Path(root).resolve().is_relative_to(base)
+cerebro.trust._trusted = lambda root: (Path(root).resolve().is_relative_to(base), None)
 from cerebro import scaffold
 from cerebro.cli import main
 for n, line in enumerate(sys.argv[2:]):
