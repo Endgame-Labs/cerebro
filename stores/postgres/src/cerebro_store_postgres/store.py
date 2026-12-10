@@ -204,13 +204,9 @@ class PostgresStore(Store):
     def close(self) -> None:
         with self._lock:
             self._closed = True
-            self._let_go()
-
-    def _let_go(self) -> None:
-        """Close each idle connection, under `_lock`."""
-        for conn in self._idle:
-            conn.close()
-        self._idle.clear()
+            for conn in self._idle:
+                conn.close()
+            self._idle.clear()
 
     def search_index(self) -> DurableIndex:
         from .index import PostgresIndex
@@ -344,19 +340,18 @@ class PostgresStore(Store):
     @contextmanager
     def _connection(self) -> Iterator[psycopg.Connection[Any]]:
         """The connection this thread's call is on: inside another call, that one's, else an idle one, else a new one,
-        and one the server ended is replaced. A drop under way is said in one line and nothing is tried again, so a
-        write it cut off is never applied twice. A connection found lost is closed with every idle one, since a drop of
-        one is most often a drop of all, as a restart's or a hosted database's pause is."""
+        and one the server ended while it was idle, as a restart or a hosted database's pause does, is closed and
+        replaced before a call takes it. A drop under way is said in one line and nothing is tried again, so a write it
+        cut off is never applied twice."""
         conn = getattr(self._inside, "conn", None)
         taken = conn is None
         try:
             if taken:
                 with self._lock:
                     conn = self._idle.pop() if self._idle else None
-                    if conn is not None and ended(conn):
-                        conn.close()
-                        self._let_go()
-                        conn = None
+                if conn is not None and ended(conn):
+                    conn.close()
+                    conn = None
                 if conn is None:
                     conn = connected(self.dsn)
                     conn.execute("set search_path to cerebro")
@@ -375,9 +370,7 @@ class PostgresStore(Store):
             if taken and conn is not None:
                 self._inside.conn = None
                 with self._lock:
-                    if lost := conn.broken:
-                        self._let_go()
-                    if self._closed or lost:
+                    if self._closed or conn.broken:
                         conn.close()
                     else:
                         self._idle.append(conn)
