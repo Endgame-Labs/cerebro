@@ -318,6 +318,16 @@ def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_re
     assert "notes:55555555-5555-4555-8555-555555555555" in [r.id for r in whole.records]
 
 
+def test_a_meeting_still_to_come_in_the_search_itself_is_listed_only_once_it_starts(server: StandIn) -> None:
+    server.meetings["m-later"] = Meeting(id="m-later", title="Later today", start="2026-11-17T15:00:00Z")
+    clock = [NOW]
+    connector = GranolaConnector(granola_source(), server, now=lambda: clock[0])
+    first = every_page(connector)
+    assert "notes:m-later" not in [r.id for r in first.records]
+    clock[0] = datetime(2026, 11, 17, 16, tzinfo=UTC)
+    assert "notes:m-later" in [r.id for r in every_page(connector, first.cursor).records]
+
+
 def test_folders_are_found_by_title_or_id_and_one_granola_does_not_hold_is_refused(server: StandIn) -> None:
     every_page(GranolaConnector(granola_source("customers", "fold-internal"), server, now=lambda: NOW))
     assert [args.get("folder_id") for tool, args in server.calls if tool == "search_meetings"] == [
