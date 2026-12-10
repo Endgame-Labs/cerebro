@@ -15,19 +15,24 @@ from typing import Any, ClassVar
 import anyio
 import factoid.search
 import factoid.store
+import httpx
 import pytest
 from click.testing import CliRunner
 from mcp import Client
+from suites.connector import every_page
 from test_cli import EachHeading
 from test_cli_basics import _leaves
+from test_connector_salesforce import FakeOrg, seed, sf_id
+from test_connector_salesforce import _sf as sf_cli
 from test_facts import ScriptedModels
 from test_thin_path import WEEKLY
 
 from cerebro import Caller, Cerebro, cli, scaffold
 from cerebro.article import Compilation, Identity
 from cerebro.cli import main
+from cerebro.connector import Connector
 from cerebro.facts import FactoidExtraction
-from cerebro.fakes import FakeDecider, MemoryStore
+from cerebro.fakes import FakeDecider, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.lookup import OPERATIONS
 from cerebro.mcp import server
 from cerebro.records import Proposal, Record, propose
@@ -220,3 +225,33 @@ def test_each_command_and_mcp_tool_keeps_to_its_budget_of_store_calls(name: str,
     measured = (tally["open"], sum(tally.values()) - tally["open"] - factoid_calls, factoid_calls)
     assert all(m <= most for m, most in zip(measured, BUDGETS[name], strict=True)), (
         f"{name} made {measured} store calls, over its budget of {BUDGETS[name]}: {dict(tally)}")
+
+
+def _pass(connector: Connector) -> int:
+    """The calls on the store of one pass over `connector`: every page listed, then every record it listed got."""
+    tally.clear()
+    for record in every_page(connector).records:
+        connector.get(record.id)
+    return sum(tally.values())
+
+
+def test_a_pass_over_a_source_read_narrow_makes_no_more_store_calls_for_more_pages_records_or_articles(
+        tmp_path: Path) -> None:
+    org = FakeOrg(seed())
+    for folder in ("agents/things", "sources"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "sources" / "crm.yaml").write_text("kind: salesforce\norg: work\n")
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "things" / "article.md").write_text(
+        "---\nevidence:\n  - facts: { about: this }\n---\n\n# Output\n\n## Summary\n")
+    with Cerebro(tmp_path, store=_counted_store(), extraction=FakeExtraction(), secrets=FakeSecrets(),
+                 http=httpx.Client(transport=httpx.MockTransport(org)), clock=lambda: NOW) as ws:
+        ws.sf_run, crm = sf_cli, ws.connectors["crm"]
+        ws.store.create(Identity("things/acme", "things", "Acme", {"salesforce_id": [sf_id("001", 1)]}))
+        ws.store.create(Identity("things/short", "things", "Short", {"salesforce_id": [sf_id("001", 4)[:15]]}))
+        one = _pass(crm)
+        for n in range(20):
+            id = org.add("Account", {"Name": f"Thing {n}"})
+            ws.store.create(Identity(f"things/{n}", "things", f"Thing {n}", {"salesforce_id": [id]}))
+        crm.inner.page_size = 1
+        assert _pass(crm) == one

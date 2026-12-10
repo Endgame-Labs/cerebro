@@ -381,8 +381,9 @@ def named(store: Store, about: Any, own: Sequence[Article] = ()) -> Named:
     wrote = {follow(id, moved): True for id in written}
     for id in reached:
         wrote.setdefault(follow(id, moved), False)
-    found = [a for id, out in wrote.items()
-             if (a := store.article(id)) is not None and (out or in_working_set(a.identity))]
+    have = {a.identity.id: a for a in own}  # read already
+    found = [a for id, out in wrote.items() if (a := have[id] if id in have else store.article(id)) is not None
+             and (out or in_working_set(a.identity))]
     keys: dict[str, list[str]] = {}
     for article in found:
         for key, values in article.identity.keys.items():
