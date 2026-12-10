@@ -609,6 +609,16 @@ def test_a_nested_write_the_server_refuses_is_undone_alone_and_the_write_around_
     assert (store.state("a"), store.state("c"), store.drops()) == (1, 1, {})
 
 
+@pytest.mark.timeout(10)  # a statement left part sent waits forever
+def test_a_nested_write_larger_than_the_sockets_buffer_lands(wired: PostgresStore, wires: list[Wire]) -> None:
+    for wire in (wire for wire in wires if not wire.closed):  # as over a cold network link: a little at a time
+        with socket.socket(fileno=os.dup(wire.pgconn.socket)) as sent:
+            sent.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16_384)
+    with wired.exclusive():
+        wired.set_state("cursor:things", "x" * 1_000_000)
+    assert wired.state("cursor:things") == "x" * 1_000_000
+
+
 def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afresh_and_each_close_closes_them(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsn: str) -> None:
     from cerebro import Cerebro

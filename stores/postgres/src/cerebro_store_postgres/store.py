@@ -319,7 +319,7 @@ class PostgresStore(Store):
         db.execute(f"savepoint nested_{depth}")
         try:
             yield
-            self._inside.pipeline.sync()
+            self._sync()
         except BaseException:
             if not db.broken:
                 self._drain()
@@ -333,7 +333,17 @@ class PostgresStore(Store):
         follows goes through. What the sync says is moot, since the write is undone."""
         if self._inside.pipeline.status == pq.PipelineStatus.ABORTED:
             with suppress(psycopg.Error):
-                self._inside.pipeline.sync()
+                self._sync()
+
+    def _sync(self) -> None:
+        db = self._inside.conn
+        # psycopg's sync may wait to read before the write is sent whole, with the server waiting for the rest
+        with selectors.DefaultSelector() as waiting:
+            waiting.register(db, selectors.EVENT_READ | selectors.EVENT_WRITE)
+            while db.pgconn.flush():
+                if any(events & selectors.EVENT_READ for _, events in waiting.select()):
+                    db.pgconn.consume_input()
+        self._inside.pipeline.sync()
 
     def _take_lock(self, db: psycopg.Connection[Any]) -> None:
         """Wait for the write lock as long as this thread's wait, then say the store is busy. Its answer is read before
