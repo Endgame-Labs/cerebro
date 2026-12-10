@@ -284,7 +284,6 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     or the one named `only`. With `agents` false, as `distill` runs it, no agent runs. With `curators` false, as the
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
     compiled, and every other one due stays due."""
-    workspace.open_facts()  # a pass writes facts and runs agents: one that cannot open refuses before either
     result = PassResult(refused=list(workspace.refused), notices=list(workspace.notices), say=say, on=on)
     workspace.gateway.new_pass()  # a host's refusal, or a plan not ready, stops it for one pass: the next asks again
     if agents and workspace.store.state(FIRST_RUN_KEY) is None and left_first_run(workspace.store):
