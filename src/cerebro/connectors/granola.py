@@ -73,7 +73,7 @@ _DENIED = ("transcript access", "not permitted", "does not permit", "permission 
 _OWN_LINES = re.compile(r"(Summary:|Your notes:)$")  # the headings a notes record writes itself
 # The questions a curator may ask the source with `ask`, each with the params it takes.
 QUESTIONS = {
-    "meetings": "one row for each outside domain of the meetings you captured or sat in over the last `days` (30 by "
+    "meetings": "one row for each outside domain of the meetings you attended over the last `days` (30 by "
                 "default, at most 90), the latest meeting first: how many and the first and last day; never a title, "
                 "a note or a transcript; params: days",
     "meetings_by_domain": "the same rows over the last `days` (90 by default, at most 90), the most meetings first, "
@@ -464,7 +464,7 @@ class GranolaConnector(Connector):
     def ask(self, question: str, params: Mapping[str, Any] | None = None, *, limit: int = 25) -> Listing:
         """A curator's question, as `QUESTIONS` lists them: the meetings `search_meetings` gives over the days the
         question names, through the same read `list` makes and nothing more, so no note or transcript is read.
-        Each meeting is one you attended, since only yours are asked for; Granola names no organizer and, without
+        Each meeting is one you attended, since only yours are asked for; no organizer is read and, without
         a transcript, no speaker, so a row tells no sides and no sender. A colleague's Granola gives no rows."""
         read = asked(f"granola source {self.name}", QUESTIONS, TAKES, question, params, limit)
         if self.source.owner not in ("", "me"):
