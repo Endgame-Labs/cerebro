@@ -270,12 +270,12 @@ def trusted_temp_folders(request: pytest.FixtureRequest, monkeypatch: pytest.Mon
     import cerebro.trust
 
     base = tmp_path_factory.getbasetemp().resolve()
-    real = cerebro.trust.trusted
+    real = cerebro.trust.trusted_with_store
 
-    def trusted(root: Path, keep: bool = False) -> Any:
-        return Path(root).resolve().is_relative_to(base) or real(root, keep)
+    def trusted(root: Path) -> Any:
+        return (True, None) if Path(root).resolve().is_relative_to(base) else real(root)
 
-    monkeypatch.setattr(cerebro.trust, "trusted", trusted)
+    monkeypatch.setattr(cerebro.trust, "trusted_with_store", trusted)
 
 
 class _NoKeychain:

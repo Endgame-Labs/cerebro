@@ -24,7 +24,8 @@ import json
 import math
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, timedelta, tzinfo
 from pathlib import Path
@@ -1140,7 +1141,7 @@ def load(root: Path | None = None, *, trusted: bool | None = None) -> Project:
     for the caller to keep or close."""
     found = Path(root if root is not None else Path.cwd()).resolve()
     settings, store = _trusted_settings(found, trusted)
-    try:
+    with closed_if_it_fails(store):
         agents, refused = load_agents(found / "agents")
         functions, apps = _extensions(found)
         notices = agent_notices(agents)
@@ -1149,6 +1150,14 @@ def load(root: Path | None = None, *, trusted: bool | None = None) -> Project:
         return Project(root=found, settings=settings, agents=agents, refused=refused, notices=notices,
                        extensions=functions, apps=apps, models=read_models(settings), caps=read_caps(settings),
                        zone=zone_of(settings), kinds=load_kinds(found), store=store)
+
+
+@contextmanager
+def closed_if_it_fails(store: Any) -> Iterator[None]:
+    """A block that closes `store`, the one a trust check opened, when anything in it raises: a load that fails never
+    leaves it open."""
+    try:
+        yield
     except BaseException:
         if store is not None:
             store.close()

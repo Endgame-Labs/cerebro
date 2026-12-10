@@ -4191,7 +4191,7 @@ def serve(root: Path | None, once: bool, port: int | None, host: str | None, all
     _null_when_closed()
     if once:
         with open_workspace(root) as workspace, _masked_errors(workspace):
-            workspace.open_facts()  # its pass writes facts and runs agents: refused before its first line
+            workspace.open_facts()  # before the line it prints ahead of the pass, which opens it too
             if not under_init:  # init's run step goes on under the walk's summaries, which name the workspace
                 _echo(f"workspace {workspace.root}", cap=None)
             _serve_once(workspace, approve_suggested, plain, under_init)
@@ -4816,7 +4816,7 @@ def distill(source: str | None, root: Path | None) -> None:
     """Check the sources now, or the one --source names, whatever their refresh:, and extract facts from
     what they list. No agent runs."""
     with open_workspace(root) as workspace:
-        workspace.open_facts()  # its pass writes facts: refused before its first line
+        workspace.open_facts()  # before the line it prints ahead of the pass, which opens it too
         _echo(f"workspace {workspace.root}", cap=None)
         from .first_run import distill_line
 

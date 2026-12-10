@@ -145,6 +145,17 @@ def test_the_counts_stay_what_a_fresh_count_gives_and_count_again_only_what_move
         assert after("a collection's last article archived", {"parts"}) == ({}, 1)
 
 
+def test_a_count_where_the_stores_cursor_did_not_move_reads_no_change_feed(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with make_workspace(tmp_path / "desk", "memory") as workspace:
+        article(workspace, "things/alder")
+        counts = Counts(workspace)
+        counts.collections(), counts.waiting()
+        asked, read = [], workspace.store.changed_since
+        monkeypatch.setattr(workspace.store, "changed_since", lambda cursor: asked.append(cursor) or read(cursor))
+        assert (counts.collections(), counts.waiting()) == ({"things": 1}, 0) and asked == []
+
+
 def backup(source: Path, onto: Path) -> None:
     """Copy one SQLite file onto another in place, as a restore with SQLite's backup does."""
     with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(onto)) as dst:

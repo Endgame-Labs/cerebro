@@ -960,7 +960,9 @@ def test_a_tell_or_a_pass_whose_facts_layer_does_not_open_is_refused_before_anyt
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import functools
 
-    from cerebro import Caller, Cerebro
+    from click.testing import CliRunner
+
+    from cerebro import Caller, Cerebro, cli
     from cerebro.records import TOLD
 
     def refuse(*args: Any, **kwargs: Any) -> None:
@@ -971,9 +973,11 @@ def test_a_tell_or_a_pass_whose_facts_layer_does_not_open_is_refused_before_anyt
     (root / "settings.yaml").write_text("{}\n")
     monkeypatch.setattr("cerebro.app.FactoidExtraction", functools.partial(FactoidExtraction, client=ScriptedModels()))
     monkeypatch.setattr("factoid.Factoid", refuse)
-    with Cerebro(root, store=MemoryStore()) as workspace:
-        with pytest.raises(CerebroError, match="^not yours$"):
-            workspace.tell(Caller("you", "person"), "Alder needs a new part.", as_="fact")
-        with pytest.raises(CerebroError, match="^not yours$"):
-            workspace.run_once()
-        assert workspace.store.records(TOLD) == [] and workspace.store.cursor() == 0
+    store = MemoryStore()
+    with Cerebro(root, store=store) as workspace, pytest.raises(CerebroError, match="^not yours$"):
+        workspace.tell(Caller("you", "person"), "Alder needs a new part.", as_="fact")
+    monkeypatch.setattr(cli, "open_workspace", lambda at: Cerebro(at, store=store))
+    for args in (["distill"], ["serve", "--once"]):
+        result = CliRunner().invoke(cli.main, [*args, "--workspace", str(root)])
+        assert result.exit_code == 1 and result.output.strip().splitlines() == ["Error: not yours"], result.output
+    assert store.records(TOLD) == [] and store.cursor() == 0

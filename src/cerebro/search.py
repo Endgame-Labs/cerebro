@@ -156,8 +156,6 @@ def sync(index: Index, store: Store) -> int:
     def synced() -> int:
         return index.synced(ARTICLES) if isinstance(index, DurableIndex) else kept.cursor
 
-    if store.cursor() == (start := synced()):
-        return start
     with _syncing:
         while (start := synced()) != store.cursor():
             changed, later = store.changed_since(start)

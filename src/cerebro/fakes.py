@@ -615,7 +615,8 @@ class FakeExtraction(Extraction):
         held = [f for facts in self.by_record.values() for f in facts if source is None or f.source == source] \
             if self.searches_retracted else self.facts(source=source)
         index.upsert("facts", [{"id": f.id, "text": f.text} for f in held])
-        return index.search("facts", text, top_k)
+        found = {f.id: f for f in held}
+        return [Hit(hit.id, hit.score, {"fact": found[hit.id]}) for hit in index.search("facts", text, top_k)]
 
 
 class ScriptedRun(AgentRun):

@@ -81,7 +81,17 @@ from .lookup import (
 from .models import PROVIDERS, Decider, HttpDecider, ModelSpec, Question, TokenCount, YesNo, read_model
 from .models import Decision as Decided
 from .private import SIDE_FILES, held_from_upgrade, tighten
-from .project import Project, WorkspaceError, agent_notices, fiscal_now, load, min_grounding, read_fiscal, read_ours
+from .project import (
+    Project,
+    WorkspaceError,
+    agent_notices,
+    closed_if_it_fails,
+    fiscal_now,
+    load,
+    min_grounding,
+    read_fiscal,
+    read_ours,
+)
 from .reach import depth_of, reach_of, reads_of, unread_first
 from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
 from .reply import outside
@@ -435,7 +445,7 @@ class Cerebro:
                  secrets: Secrets | None = None, http: httpx.Client | None = None, decider: Decider | None = None,
                  trusted: bool | None = None):
         project = load(root, trusted=trusted)
-        try:  # a load that fails closes the store the trust check opened and lets the upgrade hold go
+        with closed_if_it_fails(project.store):
             self.clock = clock or system_clock
             pinned(self.clock())  # a CEREBRO_TODAY that is no date is refused as the workspace opens
             self.root = project.root
@@ -511,11 +521,6 @@ class Cerebro:
             self.lookup = self._lookup(kinds)
             self.handle = Workspace(self.lookup, self.store, kinds, self.clock, mask=self.mask_every)
             self._depths()
-        except BaseException:
-            if project.store is not None:
-                project.store.close()
-            self._let_upgrade_go()
-            raise
 
     def _depths(self) -> None:
         """Hand each connector how far back and ahead it lists, now that the agents are read, as `reach.depth_of`
@@ -608,14 +613,18 @@ class Cerebro:
                 self._upgrade_held = held_from_upgrade(self.root)
             except BlockingIOError as error:
                 raise WorkspaceError(str(error)) from None
-            self.notices += tighten(self._private_paths(), self.root)
-            store = checked or open_store(self.root, self.settings)
-            from . import __version__
+            try:
+                self.notices += tighten(self._private_paths(), self.root)
+                store = checked or open_store(self.root, self.settings)
+                from . import __version__
 
-            if line := behind_line(store, __version__):
-                store.close()
-                raise SchemaError(line)
-            adopt(self.root, store)
+                if line := behind_line(store, __version__):
+                    store.close()
+                    raise SchemaError(line)
+                adopt(self.root, store)
+            except BaseException:
+                self._let_upgrade_go()
+                raise
         store.scrub, store.masks = self.mask, self._store_masks
         return store
 

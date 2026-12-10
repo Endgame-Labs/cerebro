@@ -246,8 +246,9 @@ def test_a_search_across_everything_merges_by_rank_however_the_two_engines_score
 
         def search(self, text: str, top_k: int = 10, *, source: str | None = None) -> list[Any]:
             from cerebro.search import Hit
-            texts = {f.text.split()[1]: f.id for f in self.facts()}
-            return [Hit(texts[word], score) for word, score in zip(("lunch", "Vega", "Apollo"), self.scores)][:top_k]
+            facts = {f.text.split()[1]: f for f in self.facts()}
+            return [Hit(facts[word].id, score, {"fact": facts[word]})
+                    for word, score in zip(("lunch", "Vega", "Apollo"), self.scores)][:top_k]
 
     for scores in ((900.0, 800.0, 700.0), (0.003, 0.002, 0.001)):
         extraction = Written()
