@@ -64,9 +64,17 @@ class Meeting:
     folders: list[str] = field(default_factory=list)
 
 
+UPCOMING = "22222222-2222-4222-8222-222222222222"  # a meeting still to come, which a search gives apart
+
+
+def _iso(when: datetime) -> str:
+    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 class StandIn:
     """Granola's MCP server, as far as a check reaches it. `real` answers in the shape a real account's replies
-    have: escaped brackets, decorated names and a url on each meeting. `blocks` gives transcripts as tagged blocks."""
+    have: decorated names and a url on each meeting read. `blocks` gives transcripts as tagged blocks. A search
+    gives `per_page` meetings a page, and a later page is asked for by its cursor alone."""
 
     def __init__(self, now: Callable[[], datetime] = lambda: NOW, *, real: bool = False, blocks: bool = False):
         self.meetings = {m["id"]: Meeting(**m) for m in json.loads(json.dumps(WORLD["meetings"]))}
@@ -75,7 +83,8 @@ class StandIn:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.replies: dict[str, Reply] = {}
         self.no_detail: set[str] = set()  # meetings get_meetings leaves out
-        self.others: set[str] = set()  # meetings the login's person neither captured nor sat in
+        self.others: set[str] = set()  # meetings the login's person did not attend
+        self.per_page, self.pages = 2, {}
 
     def __call__(self, tool: str, arguments: dict[str, Any]) -> Reply:
         self.calls.append((tool, json.loads(json.dumps(arguments))))
@@ -93,42 +102,53 @@ class StandIn:
         return Reply("<folders>\n" + rows + "</folders>")
 
     def _people(self, m: Meeting) -> str:
-        if self.real:
-            parts = [html.escape(name) + (" (note creator) from Home" if i == 0 else "") +
-                     (f" &lt;{email}&gt;" if email else "") for i, (name, email) in enumerate(m.attendees)]
-            return ", ".join(parts)
-        return "".join(f"{html.escape(name)} &lt;{email}&gt;\n" if email else f"{html.escape(name)}\n"
-                       for name, email in m.attendees)
+        return ", ".join(html.escape(name) + (" (note creator) from Home" if self.real and i == 0 else "") +
+                         (f" ({email})" if email else "") for i, (name, email) in enumerate(m.attendees))
 
     def _open(self, m: Meeting, detail: bool) -> str:
         row = f'<meeting id="{m.id}" title="{html.escape(m.title)}"'
-        if m.start:
-            row += f' date="{m.start}"'
+        if m.start:  # made the day before it starts, so a start read from when it was made shows
+            start = datetime.fromisoformat(m.start)
+            row += f' meeting_at="{m.start}" created_at="{_iso(start - timedelta(days=1))}"'
+            row += f' ends_at="{_iso(start + timedelta(minutes=30))}" recording_minutes="30"' if detail else ""
         if m.updated:
             row += f' updated_at="{m.updated}"'
-        if detail and m.calendar_event_id:
-            row += f' calendar_event_id="{m.calendar_event_id}"'
-        if self.real:
+        if detail and self.real:
             row += f' url="https://notes.granola.example/d/{m.id}"'
-        return row + ">\n"
+        row += f' folder_ids="{",".join(m.folders)}"' if not detail else ""
+        organizer = next((email for _, email in m.attendees if email), "")
+        return row + f' organizer="{organizer}" calendar_event_id="{m.calendar_event_id}" recurring_event_id="">\n'
 
-    def list_meetings(self, arguments: dict[str, Any]) -> Reply:
-        start = datetime.fromisoformat(arguments["custom_start"])
-        start = start.replace(hour=0, minute=0, second=0)  # Granola reads a range by day
-        end = datetime.fromisoformat(arguments["custom_end"])
-        folder = arguments.get("folder_id", "")
-        rows = []
-        for m in self.meetings.values():
-            if m.start and not start <= datetime.fromisoformat(m.start) <= end:
-                continue
-            if folder and folder not in m.folders:
-                continue
-            if arguments.get("involvement") and m.id in self.others:
-                continue
-            rows.append(self._open(m, False) + f"<known_participants>\n{self._people(m)}</known_participants>\n"
-                        "</meeting>\n")
-        lead = "Meetings in the range, newest first.\n" if self.real else ""
-        return Reply(f'{lead}<meetings_data count="{len(rows)}">\n' + "".join(rows) + "</meetings_data>")
+    def search_meetings(self, arguments: dict[str, Any]) -> Reply:
+        if "cursor" in arguments:
+            assert list(arguments) == ["cursor"], "a later page is asked for by its cursor alone"
+            rows = self.pages.pop(arguments["cursor"])
+        else:
+            first, last = (datetime.fromisoformat(arguments[k]).date() for k in ("from_date", "to_date"))
+            folder = arguments.get("folder_id", "")
+            rows = [self._open(m, False) + f"<known_participants>{self._people(m)}</known_participants>\n"
+                    f"<note_headers>\n{html.escape(m.title)}\n</note_headers>\n</meeting>\n"
+                    for m in self.meetings.values()
+                    if (not m.start or first <= datetime.fromisoformat(m.start).date() <= last)
+                    and (not folder or folder in m.folders)
+                    and not (arguments.get("attended_only") and m.id in self.others)]
+        page, rest = rows[:self.per_page], rows[self.per_page:]
+        cursor = f"00000000-0000-4000-8000-{len(self.calls):012d}" if rest else ""
+        if rest:
+            self.pages[cursor] = rest
+        soon = self.now() + timedelta(hours=3)
+        folders = "".join(f'<folder id="{f["id"]}" title="{html.escape(f["title"])}" '
+                          f'url="https://notes.granola.example/f/{f["id"]}"/>' for f in self.folders)
+        return Reply(f'<pagination has_more="{"true" if rest else "false"}" total_count="{len(rows)}" '
+                     f'completion_status="complete" next_cursor="{cursor}" upcoming_shown="1">\n'
+                     f'<upcoming_meetings count="1" as_of="{_iso(self.now())}">\n'
+                     f'<upcoming_meeting id="{UPCOMING}" title="Acme kickoff" meeting_at="{_iso(soon)}" '
+                     f'ends_at="{_iso(soon + timedelta(hours=1))}" organizer="sam.rivera@quillmoor.example" '
+                     'calendar_event_id="cal-acme-2" recurring_event_id=""/>\n</upcoming_meetings>\n'
+                     '<meetings_data connected_user_email="sam.rivera@quillmoor.example" workspace_name="Quillmoor" '
+                     f'count="{len(page)}" omitted_meeting_defaults="" '
+                     'url_template="https://notes.granola.example/d/{id}">\n'
+                     f"<folders>{folders}</folders>\n" + "".join(page) + "</meetings_data>")
 
     def get_meetings(self, arguments: dict[str, Any]) -> Reply:
         ids = arguments["meeting_ids"]
@@ -137,12 +157,18 @@ class StandIn:
         for id in ids:
             if (m := self.meetings.get(id)) is None or id in self.no_detail:
                 continue
-            rows.append(self._open(m, True) + f"<known_participants>\n{self._people(m)}</known_participants>\n"
+            held = "true" if m.transcript and not m.withheld else "false"
+            rows.append(self._open(m, True) + f"<known_participants>{self._people(m)}</known_participants>\n"
+                        f"<folders>{''.join(f'<folder id={chr(34)}{f}{chr(34)}/>' for f in m.folders)}</folders>\n"
+                        f'<private_notes status="{"present" if m.notes else "empty"}">\n{html.escape(m.notes)}\n'
+                        "</private_notes>\n"
                         f"<summary>\n{html.escape(m.summary)}\n</summary>\n"
-                        f"<private_notes>\n{html.escape(m.notes)}\n</private_notes>\n"
+                        f'<transcript available="{held}"/>\n'
+                        f"<context_for_agents>\nPeople: {self._people(m)}\n</context_for_agents>\n"
                         '<attachments>\n<attachment type="screenshot" id="s1">A slide.</attachment>\n</attachments>\n'
                         "</meeting>\n")
-        return Reply(f'<meetings_data count="{len(rows)}">\n' + "".join(rows) + "</meetings_data>")
+        return Reply("<connected_user_email>sam.rivera@quillmoor.example</connected_user_email>\n"
+                     f'<meetings_data count="{len(rows)}">\n' + "".join(rows) + "</meetings_data>")
 
     def get_meeting_transcript(self, arguments: dict[str, Any]) -> Reply:
         m = self.meetings.get(arguments["meeting_id"])
@@ -264,7 +290,7 @@ def test_a_check_reads_only_what_changed_and_a_transcript_that_arrives_later_is_
     server.calls.clear()
     clock[0] = NOW + timedelta(hours=1)
     assert every_page(connector, cursor).records == []
-    assert server.tools() == ["list_meetings", "get_meetings", "get_meeting_transcript"]  # the withheld one, recent
+    assert server.tools() == ["search_meetings", "get_meetings", "get_meeting_transcript"]  # the withheld one, recent
     server.meetings["44444444-4444-4444-8444-444444444444"].withheld = False
     server.meetings["44444444-4444-4444-8444-444444444444"].transcript = [["Tomas Alvarez", 3, "We need a review."]]
     later = every_page(connector, cursor)
@@ -273,15 +299,15 @@ def test_a_check_reads_only_what_changed_and_a_transcript_that_arrives_later_is_
     quiet = every_page(connector, later.cursor)
     server.calls.clear()
     assert every_page(connector, quiet.cursor).records == []
-    assert server.tools() == ["list_meetings"]  # three days past the last check, an unchanged meeting is not read
+    assert server.tools() == ["search_meetings"]  # three days past the last check, an unchanged meeting is not read
 
 
 def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_removed(server: StandIn) -> None:
     clock = [NOW]
     connector = GranolaConnector(granola_source(depth="last_7_days"), server, now=lambda: clock[0])
     first = every_page(connector)
-    assert server.calls[0] == ("list_meetings", {"time_range": "custom", "custom_start": "2026-11-10T12:00:00Z",
-                                                  "custom_end": "2026-11-17T12:00:00Z"})
+    assert server.calls[0] == ("search_meetings", {"from_date": "2026-11-09", "to_date": "2026-11-18"})
+    assert UPCOMING not in [id for tool, args in server.calls if tool == "get_meetings" for id in args["meeting_ids"]]
     assert [r.id for r in first.records] == ["notes:11111111-1111-4111-8111-111111111111",
                                              "transcript:11111111-1111-4111-8111-111111111111",
                                              "notes:44444444-4444-4444-8444-444444444444"]  # oldest first
@@ -294,7 +320,7 @@ def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_re
 
 def test_folders_are_found_by_title_or_id_and_one_granola_does_not_hold_is_refused(server: StandIn) -> None:
     every_page(GranolaConnector(granola_source("customers", "fold-internal"), server, now=lambda: NOW))
-    assert [args.get("folder_id") for tool, args in server.calls if tool == "list_meetings"] == [
+    assert [args.get("folder_id") for tool, args in server.calls if tool == "search_meetings"] == [
         "fold-customers", "fold-internal"]
     with pytest.raises(FolderNotFound, match="names no folder Prospects in granola"):
         GranolaConnector(granola_source("Prospects"), server, now=lambda: NOW).list()
@@ -312,15 +338,19 @@ def test_a_real_accounts_replies_read_the_same(connector: GranolaConnector) -> N
 
 def test_a_login_that_is_gone_and_a_tool_error_stop_with_a_line_that_says_what_to_do(server: StandIn) -> None:
     connector = GranolaConnector(granola_source(), server, now=lambda: NOW)
-    server.replies["list_meetings"] = Reply("Access token expired", is_error=True)
+    server.replies["search_meetings"] = Reply("Access token expired", is_error=True)
     with pytest.raises(NotLoggedIn, match="run cerebro connect granola --replace, then list again"):
         connector.list()
-    server.replies["list_meetings"] = Reply("Internal error with Acme's notes", is_error=True)
-    with pytest.raises(ToolError, match="list_meetings answered with an error") as error:
+    server.replies["search_meetings"] = Reply("Internal error with Acme's notes", is_error=True)
+    with pytest.raises(ToolError, match="search_meetings answered with an error") as error:
         connector.list()
     assert "Acme" not in str(error.value)
-    server.replies["list_meetings"] = Reply("Something went sideways, try later.")
+    server.replies["search_meetings"] = Reply("Something went sideways, try later.")
     with pytest.raises(ReplyError):
+        connector.list()
+    server.replies["search_meetings"] = Reply('<pagination has_more="true" next_cursor="c-1"/>\n<meetings_data count="0">'
+                                              "\n</meetings_data>")
+    with pytest.raises(ToolError, match="granola gave the same page cursor twice for search_meetings"):
         connector.list()
 
 
@@ -382,6 +412,7 @@ def test_a_pass_reads_each_meeting_once_ten_ids_a_call_however_many_pages_it_tak
         server.meetings[f"m{n:02d}"].updated = "2026-11-17T12:30:00Z"
     server.calls.clear()
     assert len(every_page(paged, cursor).records) == 12
+    assert server.tools().count("search_meetings") == 7  # one search of seven pages, however many pages listed
     read = [id for tool, args in server.calls if tool == "get_meetings" for id in args["meeting_ids"]]
     assert sorted(read) == sorted(set(server.meetings) - {"11111111-1111-4111-8111-111111111111",
                                                           "55555555-5555-4555-8555-555555555555"})
@@ -450,7 +481,7 @@ def test_started_is_written_to_the_second() -> None:
 
 # -- a curator's questions
 ACME_RENEWAL, GLOBEX_REVIEW = "11111111-1111-4111-8111-111111111111", "44444444-4444-4444-8444-444444444444"
-ASKED = ("list_meeting_folders", "list_meetings")  # all a question calls
+ASKED = ("list_meeting_folders", "search_meetings")  # all a question calls
 
 
 def asking(server: StandIn, source: SourceFile | None = None) -> GranolaConnector:
@@ -482,7 +513,7 @@ def test_a_curator_asks_for_meetings_admits_a_domain_and_that_domains_notes_and_
     # the domain of its parties, a key it only carries, puts the meeting in scope with the account
     assert reached(store, notes) and reached(store, transcript)
     assert not reached(store, connector.get(f"notes:{GLOBEX_REVIEW}"))
-    assert [tool for tool, _ in server.calls[:1]] == ["list_meetings"]  # the question itself read no note
+    assert [tool for tool, _ in server.calls[:1]] == ["search_meetings"]  # the question itself read no note
 
 
 def test_a_question_lists_your_meetings_over_its_days_and_never_reads_a_note_or_a_transcript(server: StandIn) -> None:
@@ -490,10 +521,9 @@ def test_a_question_lists_your_meetings_over_its_days_and_never_reads_a_note_or_
     for question in connector.questions:
         server.calls.clear()
         connector.ask(question, {"days": 7})
-        assert server.tools() == ["list_meeting_folders", "list_meetings"]
-        assert server.calls[1][1] == {"time_range": "custom", "custom_start": "2026-11-10T12:00:00Z",
-                                      "custom_end": "2026-11-17T12:00:00Z", "folder_id": "fold-customers",
-                                      "involvement": {"captured_by_me": True, "listed_as_participant": True}}
+        assert server.tools() == ["list_meeting_folders", "search_meetings"]
+        assert server.calls[1][1] == {"from_date": "2026-11-09", "to_date": "2026-11-18",
+                                      "folder_id": "fold-customers", "attended_only": True}
     with pytest.raises(AssertionError, match="not one of the four that read"):
         server("update_private_notes", {"meeting_id": ACME_RENEWAL})  # the stand-in fails any write it is sent
 
@@ -573,7 +603,7 @@ def test_a_colleagues_granola_answers_no_question_and_is_not_asked(server: Stand
 
 
 def test_through_fetch_an_expired_login_is_one_line_back_to_the_curator(server: StandIn) -> None:
-    server.replies["list_meetings"] = Reply("401 Unauthorized: token expired", is_error=True)
+    server.replies["search_meetings"] = Reply("401 Unauthorized: token expired", is_error=True)
     reply = fetch_tool({"granola": asking(server)})(source="granola", question="meetings")
     assert reply["refused"] == ("granola: the granola login is gone or expired: run cerebro connect granola "
                                 "--replace, then list again")

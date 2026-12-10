@@ -196,11 +196,12 @@ class Lookup:
         raise NotImplementedError
 
     def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None,
-             linked: bool = True) -> ReadResult:
+             linked: bool = True, facts: bool = True) -> ReadResult:
         """Articles whole, and facts by id, for up to 20 ids. `matching` gives an article's facts, those the search
         finds for its words first, best first, and drops none. With `linked` off and no `matching`, as a caller
         outside the workspace reads, an article comes with the facts learned since it was last written, in
-        `since_written`, and not with its linked facts: a fact or record asked for by id still gives its facts."""
+        `since_written`, and not with its linked facts: a fact or record asked for by id still gives its facts. With
+        `facts` off, an article comes with none of its facts."""
         raise NotImplementedError
 
     def tell(self, caller: Caller, text: str, target: str | None = None, as_: str | None = None,
@@ -381,8 +382,9 @@ def named(store: Store, about: Any, own: Sequence[Article] = ()) -> Named:
     wrote = {follow(id, moved): True for id in written}
     for id in reached:
         wrote.setdefault(follow(id, moved), False)
-    found = [a for id, out in wrote.items()
-             if (a := store.article(id)) is not None and (out or in_working_set(a.identity))]
+    have = {a.identity.id: a for a in own}  # read already
+    found = [a for id, out in wrote.items() if (a := have[id] if id in have else store.article(id)) is not None
+             and (out or in_working_set(a.identity))]
     keys: dict[str, list[str]] = {}
     for article in found:
         for key, values in article.identity.keys.items():
@@ -1091,7 +1093,7 @@ class StoreLookup(Lookup):
     # -- read -----------------------------------------------------------------------------------------------------
 
     def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None,
-             linked: bool = True) -> ReadResult:
+             linked: bool = True, facts: bool = True) -> ReadResult:
         check_caller(caller)
         ids = _ids(ids)
         if not ids:
@@ -1122,6 +1124,8 @@ class StoreLookup(Lookup):
                 continue
             if article is not None:
                 result.articles.append(article)
+                if not facts:  # nor with its compiled_at or facts_since_compiled
+                    continue
                 mine = reads(self.store, self.extraction, article.identity.id) if self.extraction else []
                 if linked or place is not None:
                     result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
@@ -1134,13 +1138,13 @@ class StoreLookup(Lookup):
                         result.since_written[article.identity.id] = since
                 continue
             record = self.store.record(id.strip())
-            facts = self._facts_named(id.strip(), record)
+            found = self._facts_named(id.strip(), record)
             if record is not None and self._facts_only(caller, record.source):
                 result.warnings.append(_facts_of(record, self.store.scrubbing()))
             if retracted := record is not None and was_retracted(record, taken):
                 result.warnings.append(f"record {record.id} was retracted")
-            if facts:
-                _show_once(result, ranked(facts), shown)
+            if found:
+                _show_once(result, ranked(found), shown)
             elif not retracted:
                 result.missing.append(id)
         every = result.facts + [f for fs in result.since_written.values() for f in fs]

@@ -975,7 +975,7 @@ class SalesforceConnector(Connector):
         self._asked_org, self._asked_user = self.org, ""  # whose login the org was last asked with
         self._versions: dict[str, str] = {}
         self._me: dict[str, str] = {}
-        self._held: tuple[tuple[str, tuple[str, ...]], list[_Found]] | None = None  # this pass's read of the org
+        self._held: tuple[str, list[str], list[_Found], list[str]] | None = None  # this pass's ids, read and notices
         self._listed: list[tuple[str, str]] = []  # the time and id of each record the listing under way gave
         self._queue: dict[str, list[str]] = {}  # by object, the ids listed or waiting, as a pass gets them
         self._place: dict[str, int] = {}  # each of those no get has read yet, by its place in its object's queue
@@ -1368,7 +1368,8 @@ class SalesforceConnector(Connector):
         """The cursor set so the next pass reads every account's window whole, when `full`, or only what the org
         stamped since the latest stamp it gave, less `OVERLAP`, when not. A pass under way goes on as it began. With
         no cursor, one for a first listing that remembers every record it finds, so the next listing in full lists
-        only what changed."""
+        only what changed. A pass, a resumed one too, calls it first, so it works out afresh what it reads."""
+        self._held = None
         state = self._state(cursor)
         if state.began is None:
             state.ask = "full" if full else "changes"
@@ -1382,14 +1383,19 @@ class SalesforceConnector(Connector):
             self._kept = None
             self.one_currency, self.currency = False, self.set_currency or "USD"
         session = self._session()
-        handed = {str(a).strip() for a in self.admitted()}
-        scope = sorted(_unique(id18(a) for a in handed))
         state.began = state.began or _stamp(self.now())
-        held = self._held is not None and self._held[0] == (state.began, tuple(scope))
-        if not held:  # a pass reads the org once, and its later pages list from what it read
-            self._held = ((state.began, tuple(scope)), self._scan(session, state, scope))
+        held = self._held is not None and self._held[0] == state.began
+        if not held:  # a pass reads what is admitted and the org once, and its later pages list from what it read
+            handed = {str(a).strip() for a in self.admitted()}
+            scope = sorted(_unique(id18(a) for a in handed))
+            found = self._scan(session, state, scope)
+            # A key matches in any letter case, and two 15-character ids may differ in case alone, so records carry
+            # the 18-character form alone, and an article's key in the short form reaches none.
+            short = [f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in its place"
+                     for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
+            self._held = (state.began, scope, found, short)
             self._listed, self._queue, self._place = [], {}, {}
-        found = self._held[1]
+        _, scope, found, short = self._held
         removed, wide = [], self.wide()
         deleted = _deleted_since(state)
         if state.mark is not None and not held and deleted and (wide or scope):  # read wide, what no article keys too
@@ -1425,10 +1431,6 @@ class SalesforceConnector(Connector):
             record = copy.deepcopy(f.record)  # the pass keeps its read, so a caller's change never reaches it
             record.body = None  # a listing carries no body, and the text is not kept
             records.append(record)
-        # A key matches in any letter case, and two 15-character ids may differ in case alone, so records carry the
-        # 18-character form alone, and an article's key in the short form reaches none.
-        short = [f"{who} holds salesforce_id {a}, a 15-character id no record carries: write {id18(a)} in its place"
-                 for a in sorted(handed) if len(a) == 15 and id18(a) for who in self.holders(a)]
         return Listing(records, self._cursor(state), sorted(removed), more, [*self._handed(), *short])
 
     # -- a curator's questions

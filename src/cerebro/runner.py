@@ -2684,10 +2684,12 @@ def _copies(workspace: Cerebro, result: PassResult) -> None:
     for article in workspace.store.state(UNMIRRORED) or []:  # a copy that did not write before, due or not, with no model
         _copy(workspace, article, result)
     folder = workspace.root / "articles"
-    for path in sorted(folder.rglob("*.md")) if folder.is_dir() else []:  # the copy of one archived or merged since goes
-        found = workspace.store.article(path.relative_to(folder).with_suffix("").as_posix())
-        if found is not None and not in_working_set(found.identity):
-            mirror(found, workspace.root)
+    ids = [path.relative_to(folder).with_suffix("").as_posix() for path in sorted(folder.rglob("*.md"))] \
+        if folder.is_dir() else []
+    held = {a.identity.id: a for c in {_collection(id) for id in ids} for a in workspace.store.query(c)}
+    for id in ids:  # the copy of one archived or merged since goes
+        if id in held and not in_working_set(held[id].identity):
+            mirror(held[id], workspace.root)
 
 
 def _copy(workspace: Cerebro, article_id: str, result: PassResult) -> None:

@@ -54,7 +54,7 @@ from .held import (
     passed_first_run,
     pinned_waiting,
 )
-from .identity import follow, redirects, working
+from .identity import follow, in_working_set, redirects
 from .lookup import LINKED, Lookup, reads
 from .models import Decider, ModelSpec
 from .records import (
@@ -112,10 +112,10 @@ class Curated:
 # -- the working set, and the order curators run in --------------------------------------------------------------------
 
 def working_set(store: Store) -> list[Identity]:
-    """Every article in the working set, in any collection: those `identity.working` holds, whose keys bound what a
+    """Every article in the working set, in any collection: those `in_working_set` holds, whose keys bound what a
     source read narrow lists."""
     return [article.identity for collection in store.collections() for article in store.query(collection)
-            if working(store, article.identity.id)]
+            if in_working_set(article.identity)]
 
 
 def _reads(agent: Agent) -> set[str]:

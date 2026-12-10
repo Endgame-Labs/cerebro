@@ -95,6 +95,8 @@ def test_a_source_that_fails_its_listing_takes_the_warning_mark_with_why_and_one
     screen(Progress("read", "start"))
     screen(Progress("check", "end", "east", mark="done", total=1))
     screen(Progress("check", "end", "west", mark="failed", why="ConnectError: refused"))
+    assert screen_of(out.getvalue()) == ("⠋ Listing sources  0.0s\n    east: 1 record\n    local: 0 records\n"
+                                         "    north: 0 records\n    west: ConnectError: refused")
     clock[0] = 12.4
     screen(Progress("read", "end", total=1))
     assert screen_of(out.getvalue()) == "! Listed 1 record from 1 source; west: ConnectError: refused  12s"

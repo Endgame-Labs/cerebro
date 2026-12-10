@@ -1167,7 +1167,7 @@ class _Gatherer:
         return self.this
 
     def article(self, id: str) -> Article | None:
-        result = self.lookup.read(self.caller, [id])
+        result = self.lookup.read(self.caller, [id], facts=False)
         return result.articles[0] if result.articles else None
 
     def this_article(self, n: int, line: EvidenceLine) -> Article | None:
@@ -1286,7 +1286,7 @@ class _Gatherer:
         ids = list(dict.fromkeys(ids))
         articles: list[Article] = []
         for start in range(0, len(ids), READ_AT_ONCE):
-            result = self.lookup.read(self.caller, ids[start:start + READ_AT_ONCE])
+            result = self.lookup.read(self.caller, ids[start:start + READ_AT_ONCE], facts=False)
             found = {article.identity.id: article for article in result.articles}
             for id in ids[start:start + READ_AT_ONCE]:
                 if id not in found:
@@ -1416,7 +1416,7 @@ class _Gatherer:
                                "first write that lands keeps one")
         found: dict[str, Article] = {}
         for start in range(0, len(last), READ_AT_ONCE):
-            batch = self.lookup.read(self.caller, last[start:start + READ_AT_ONCE])
+            batch = self.lookup.read(self.caller, last[start:start + READ_AT_ONCE], facts=False)
             found |= {a.identity.id: a for a in batch.articles}
         for id in last:
             article = found.get(id)

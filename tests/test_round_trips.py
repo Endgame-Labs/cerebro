@@ -8,28 +8,38 @@ import collections
 import functools
 import threading
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
 import anyio
 import factoid.search
 import factoid.store
+import httpx
 import pytest
 from click.testing import CliRunner
 from mcp import Client
+from suites.connector import every_page
 from test_cli import EachHeading
 from test_cli_basics import _leaves
+from test_connector_salesforce import FakeOrg, seed, sf_id
+from test_connector_salesforce import _sf as sf_cli
+from test_connector_slack import ACME as CHANNEL
+from test_connector_slack import NOW as SLACK_NOW
+from test_connector_slack import StandIn
+from test_connector_slack import make as slack
 from test_facts import ScriptedModels
 from test_thin_path import WEEKLY
 
 from cerebro import Caller, Cerebro, cli, scaffold
 from cerebro.article import Compilation, Identity
 from cerebro.cli import main
+from cerebro.connector import Connector
 from cerebro.facts import FactoidExtraction
-from cerebro.fakes import FakeDecider, MemoryStore
+from cerebro.fakes import FakeDecider, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.lookup import OPERATIONS
 from cerebro.mcp import server
+from cerebro.reach import keyed
 from cerebro.records import Proposal, Record, propose
 from cerebro.search import DurableIndex, Index
 from cerebro.store import SQLiteIndex, Store
@@ -38,12 +48,12 @@ from cerebro.trust import trust
 # Each command's and each MCP tool's budget, as (opens of the workspace's store, calls on it, calls on Factoid's store,
 # its opens included). A tool's calls are counted once its server is up. Lower a budget when a change saves calls.
 BUDGETS = {
-    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 69),
-    "archive": (1, 14, 0), "compile": (1, 96, 69), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
-    "completion zsh": (0, 0, 0), "connect": (3, 12, 0), "distill": (1, 47, 2), "eval": (1, 4, 0),
+    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 39),
+    "archive": (1, 14, 0), "compile": (1, 96, 39), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
+    "completion zsh": (0, 0, 0), "connect": (3, 12, 0), "distill": (1, 46, 2), "eval": (1, 4, 0),
     "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (1, 11, 1), "prompts eject": (1, 2, 0),
     "prompts list": (1, 2, 0), "review": (1, 23, 0), "secrets list": (1, 4, 0), "secrets set": (1, 2, 0),
-    "secrets unset": (1, 4, 0), "serve": (1, 164, 80), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
+    "secrets unset": (1, 4, 0), "serve": (1, 164, 44), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
     "status": (1, 46, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
     "tools": (1, 12, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
     "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 12, 0), "mcp tell": (0, 28, 26),
@@ -220,3 +230,70 @@ def test_each_command_and_mcp_tool_keeps_to_its_budget_of_store_calls(name: str,
     measured = (tally["open"], sum(tally.values()) - tally["open"] - factoid_calls, factoid_calls)
     assert all(m <= most for m, most in zip(measured, BUDGETS[name], strict=True)), (
         f"{name} made {measured} store calls, over its budget of {BUDGETS[name]}: {dict(tally)}")
+
+
+def _pass(connector: Connector) -> int:
+    """The calls on the store of one pass over `connector`: every page listed, then every record it listed got."""
+    tally.clear()
+    for record in every_page(connector).records:
+        connector.get(record.id)
+    return sum(tally.values())
+
+
+def test_a_pass_over_a_source_read_narrow_makes_no_more_store_calls_for_more_pages_records_or_articles(
+        tmp_path: Path) -> None:
+    org, api = FakeOrg(seed()), StandIn()
+    for folder in ("agents/things", "sources"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "sources" / "crm.yaml").write_text("kind: salesforce\norg: work\n")
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    (tmp_path / "agents" / "things" / "article.md").write_text(
+        "---\nevidence:\n  - facts: { about: this }\n---\n\n# Output\n\n## Summary\n")
+    chat = slack(api)
+    with Cerebro(tmp_path, store=_counted_store(), extraction=FakeExtraction(), secrets=FakeSecrets(),
+                 connectors=[chat], http=httpx.Client(transport=httpx.MockTransport(org)), clock=lambda: NOW) as ws:
+        ws.sf_run, crm = sf_cli, ws.connectors["crm"]
+        chat.bound = lambda: keyed(ws, "slack", "slack_channel")  # as its build reads it, for a source read narrow
+        ws.store.create(Identity("things/acme", "things", "Acme", {"salesforce_id": [sf_id("001", 1)],
+                                                                    "slack_channel": [CHANNEL]}))
+        ws.store.create(Identity("things/short", "things", "Short", {"salesforce_id": [sf_id("001", 4)[:15]]}))
+        one = [_pass(crm), _pass(chat)]
+        for n in range(20):
+            id = org.add("Account", {"Name": f"Thing {n}"})
+            ws.store.create(Identity(f"things/{n}", "things", f"Thing {n}", {"salesforce_id": [id]}))
+            api.post(CHANNEL, SLACK_NOW - timedelta(minutes=n + 1), f"Note {n}.", seq=n)
+        crm.inner.page_size = chat.page_size = 1
+        assert [_pass(crm), _pass(chat)] == one
+
+
+THING = "---\nevidence:\n  - facts: { about: this }\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n"
+INDEX = "---\nevidence:\n  - articles: [things]\nheartbeat: [change]\n---\n\n# Output\n\n## Summary\n"
+
+
+def test_a_pass_that_finds_nothing_new_makes_no_more_store_calls_for_more_facts_and_keeps_to_a_budget_an_article(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):
+        monkeypatch.setenv(name, "stand-in")
+    scaffold.init(tmp_path, extraction_usd=20, compilation_usd=20)
+    for rel, text in (("things/article.md", THING), ("digests/index.md", INDEX)):
+        (tmp_path / "agents" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "agents" / rel).write_text(text)
+    with Cerebro(tmp_path, store=_counted_store(), agent_run=EachHeading(), decider=FakeDecider(),
+                 clock=lambda: NOW) as ws:
+
+        def settled(things: range, facts: range) -> int:
+            """The calls of a pass that finds nothing new, once each of `things` holds a record of `facts` more."""
+            for n in things:
+                if ws.store.article(f"things/t{n}") is None:
+                    ws.store.create(Identity(f"things/t{n}", "things", f"T{n}", {"code": [f"C{n}"]}))
+                ws.extraction.extract(Record(id=f"r{n}-{facts.start}", source="notes", revision="1", keys={
+                    "code": [f"C{n}"]}, at="2026-11-01T09:00:00Z", body="\n\n".join(
+                        f"Vega moved part {p} of T{n}." for p in facts)))
+            ws.run_once()
+            tally.clear()
+            ws.run_once()
+            return sum(tally.values())
+
+        two = settled(range(2), range(2))
+        assert two <= 202 and settled(range(2), range(2, 8)) <= two  # 2 facts an article, then 8: no more calls
+        assert settled(range(2, 6), range(8)) <= two + 4 * 41  # at most 41 calls for each article more

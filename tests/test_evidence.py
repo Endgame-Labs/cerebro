@@ -97,7 +97,7 @@ class StandIn(Lookup):
                 for k, v in filters.items())]
         return QueryResult(source, items[:limit], len(items))
 
-    def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None) -> ReadResult:
+    def read(self, caller: Caller, ids: list[str] | str, matching: str | None = None, **_: Any) -> ReadResult:
         ids = [ids] if isinstance(ids, str) else list(ids)
         self.calls.append(("read", caller, ids))
         return ReadResult([self.articles[i] for i in ids if i in self.articles],

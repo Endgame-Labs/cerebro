@@ -36,6 +36,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "cerebro"
 SPELLED_ALONE = {
     "run.py": {"write_article", "return_content", "nothing_to_write"},  # the model's own tool list
     "connectors/gmail_text.py": {"section"},  # an HTML tag
+    "facts.py": {"section"},  # a column of Factoid's quotes, read as Factoid reads it
     "checklist.py": {"section"},  # the terminal's style of a heading, which names no part of an article
     "output.py": {"section"},
 }
