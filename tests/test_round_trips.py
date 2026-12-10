@@ -8,7 +8,7 @@ import collections
 import functools
 import threading
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -24,6 +24,10 @@ from test_cli import EachHeading
 from test_cli_basics import _leaves
 from test_connector_salesforce import FakeOrg, seed, sf_id
 from test_connector_salesforce import _sf as sf_cli
+from test_connector_slack import ACME as CHANNEL
+from test_connector_slack import NOW as SLACK_NOW
+from test_connector_slack import StandIn
+from test_connector_slack import make as slack
 from test_facts import ScriptedModels
 from test_thin_path import WEEKLY
 
@@ -35,6 +39,7 @@ from cerebro.facts import FactoidExtraction
 from cerebro.fakes import FakeDecider, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.lookup import OPERATIONS
 from cerebro.mcp import server
+from cerebro.reach import keyed
 from cerebro.records import Proposal, Record, propose
 from cerebro.search import DurableIndex, Index
 from cerebro.store import SQLiteIndex, Store
@@ -237,21 +242,25 @@ def _pass(connector: Connector) -> int:
 
 def test_a_pass_over_a_source_read_narrow_makes_no_more_store_calls_for_more_pages_records_or_articles(
         tmp_path: Path) -> None:
-    org = FakeOrg(seed())
+    org, api = FakeOrg(seed()), StandIn()
     for folder in ("agents/things", "sources"):
         (tmp_path / folder).mkdir(parents=True)
     (tmp_path / "sources" / "crm.yaml").write_text("kind: salesforce\norg: work\n")
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things" / "article.md").write_text(
         "---\nevidence:\n  - facts: { about: this }\n---\n\n# Output\n\n## Summary\n")
+    chat = slack(api)
     with Cerebro(tmp_path, store=_counted_store(), extraction=FakeExtraction(), secrets=FakeSecrets(),
-                 http=httpx.Client(transport=httpx.MockTransport(org)), clock=lambda: NOW) as ws:
+                 connectors=[chat], http=httpx.Client(transport=httpx.MockTransport(org)), clock=lambda: NOW) as ws:
         ws.sf_run, crm = sf_cli, ws.connectors["crm"]
-        ws.store.create(Identity("things/acme", "things", "Acme", {"salesforce_id": [sf_id("001", 1)]}))
+        chat.bound = lambda: keyed(ws, "slack", "slack_channel")  # as its build reads it, for a source read narrow
+        ws.store.create(Identity("things/acme", "things", "Acme", {"salesforce_id": [sf_id("001", 1)],
+                                                                    "slack_channel": [CHANNEL]}))
         ws.store.create(Identity("things/short", "things", "Short", {"salesforce_id": [sf_id("001", 4)[:15]]}))
-        one = _pass(crm)
+        one = [_pass(crm), _pass(chat)]
         for n in range(20):
             id = org.add("Account", {"Name": f"Thing {n}"})
             ws.store.create(Identity(f"things/{n}", "things", f"Thing {n}", {"salesforce_id": [id]}))
-        crm.inner.page_size = 1
-        assert _pass(crm) == one
+            api.post(CHANNEL, SLACK_NOW - timedelta(minutes=n + 1), f"Note {n}.", seq=n)
+        crm.inner.page_size = chat.page_size = 1
+        assert [_pass(crm), _pass(chat)] == one
