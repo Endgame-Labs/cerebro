@@ -1556,6 +1556,7 @@ def test_a_tell_that_takes_back_a_told_record_withdraws_it_with_the_store_free_a
     extraction = Holding()
     cerebro = kept_items(tmp_path, extraction)
     told = cerebro.tell(you, "The south gate opens at six.", as_="fact").record
+    told_landed(cerebro.store)
     with pytest.raises(Crash):
         cerebro.tell(you, "not so", target=told, as_="proposal", kind="record.retract")
     assert held["landed"] and extraction.facts(record=told)

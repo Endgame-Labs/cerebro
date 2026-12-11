@@ -283,6 +283,35 @@ def test_taking_back_a_tell_brings_back_the_fact_it_corrected(tmp_path: Path) ->
     handler.close()
 
 
+@pytest.mark.parametrize("other", ["tell", "source"])
+@pytest.mark.parametrize("taker", ["tell", "decide"])
+def test_taking_back_a_told_record_leaves_a_fact_another_record_also_states_standing(tmp_path: Path, other: str,
+                                                                                     taker: str) -> None:
+    from cerebro.caller import Caller
+    from cerebro.records import decide, tell, told_landed
+
+    you, app = Caller("you", "person"), Caller("items", "app")
+    handler, models = on_factoid(tmp_path)
+    store = MemoryStore()
+    first = tell(store, handler, you if taker == "tell" else app, "Orla leads the review.", as_="fact").record
+    told_landed(store)
+    models.pairs = "duplicate"
+    if other == "tell":
+        tell(store, handler, you, "Orla leads the review.", as_="fact")
+        told_landed(store)
+    else:
+        handler.extract(Record(id="memo-9", source="notes", revision="1", at="2026-11-02T09:00:00Z",
+                               body="Orla leads the review."))
+    [shared] = handler.facts(record=first)
+    if taker == "tell":
+        tell(store, handler, you, "not so", target=first, as_="proposal", kind="record.retract")
+    else:
+        asked = tell(store, handler, app, "not so", target=first, as_="proposal", kind="record.retract").proposals
+        decide(store, you, accept=asked, extraction=handler)
+    assert handler.facts(ids=[shared.id])[0].status == "current"
+    handler.close()
+
+
 def test_taking_back_a_record_takes_back_the_fact_its_later_save_retired_so_none_stands_again(tmp_path: Path) -> None:
     from cerebro.caller import Caller
     from cerebro.records import retract

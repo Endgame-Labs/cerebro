@@ -232,8 +232,7 @@ class GranolaConnector(Connector):
         self.depth = replace(source.depth(), zone=zone)
         self.folders = [name for entry in source.select for name in entry.folders]
         self.notices: list[str] = []
-        # the pass's listing and what the cursor its last page gave holds, by that cursor
-        self._held: tuple[str, dict[str, Meeting], dict[str, Any]] | None = None
+        self._held: tuple[str, dict[str, Meeting]] | None = None  # the pass's listing, by the cursor its last page gave
         config = json.dumps([source.extract, self.folders], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -402,14 +401,10 @@ class GranolaConnector(Connector):
     def list(self, since: str | None = None) -> Listing:
         self.notices = []
         now = self.now()
-        held, self._held = self._held, None  # a page that fails holds nothing, so the pass that resumes lists afresh
-        if held is not None and held[0] == since:
-            _, listed, state = held
-            same = True
-        else:
-            state, same = self._state(since)
-            listed = self._listing(now)
+        state, same = self._state(since)
         seen: dict[str, list[str]] = state["seen"]
+        held, self._held = self._held, None  # a page that fails holds nothing, so the pass that resumes lists afresh
+        listed = held[1] if held is not None and held[0] == since else self._listing(now)
         removed = []
         absent = sorted(set(seen) - set(listed))  # deleted, or only out of the window: granola is asked which
         still = self._details(absent, strict=True) if absent else {}
@@ -463,7 +458,7 @@ class GranolaConnector(Connector):
                                                                                    "checked": run["started"]}
         cursor = self._cursor(state)
         if more:  # its ids and times alone, never a title or a name
-            self._held = (cursor, {id: Meeting(id, start=m.start, updated=m.updated) for id, m in listed.items()}, state)
+            self._held = (cursor, {id: Meeting(id, start=m.start, updated=m.updated) for id, m in listed.items()})
         return Listing(records, cursor, removed, more, list(self.notices))
 
     # -- a curator's questions

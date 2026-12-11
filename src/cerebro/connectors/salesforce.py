@@ -981,7 +981,6 @@ class SalesforceConnector(Connector):
         self._place: dict[str, int] = {}  # each of those no get has read yet, by its place in its object's queue
         self._read: dict[str, dict[str, Any]] = {}  # rows read ahead of their get, one chunk of each object at most
         self._kept: Any = None  # this pass's login, asked of the CLI again only once the org refuses it
-        self._gave: tuple[str, _State] | None = None  # the cursor last given, and what it holds, not changed since
         config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
 
@@ -1344,16 +1343,11 @@ class SalesforceConnector(Connector):
     # -- the cursor
     def _cursor(self, state: _State) -> str:
         text = json.dumps(vars(state), sort_keys=True, separators=(",", ":"))
-        cursor = _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
-        self._gave = (cursor, state)
-        return cursor
+        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
 
     def _state(self, cursor: str | None) -> _State:
-        gave, self._gave = self._gave, None  # given once, as the one who reads it changes it
         if cursor is None:
             return _State(self._config)
-        if gave is not None and gave[0] == cursor:
-            return gave[1]
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError

@@ -473,7 +473,6 @@ class GithubConnector(Connector):
         self._api = _Api(source.name, client, token, base, sleep, self.now)
         config = json.dumps([source.extract, "", self.bots], sort_keys=True)  # "": into, never set
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
-        self._gave: tuple[str, Any] | None = None  # the cursor last given, and what it holds, not changed since
 
     # -- what is read
     def _read_set(self, repos: Iterable[str] | None, notices: list[str]) -> list[str]:
@@ -555,14 +554,9 @@ class GithubConnector(Connector):
     # -- the cursor
     def _encode(self, state: dict[str, Any]) -> str:
         text = json.dumps(state, sort_keys=True, separators=(",", ":"))
-        cursor = _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
-        self._gave = (cursor, state)
-        return cursor
+        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
 
     def _decode(self, cursor: str) -> dict[str, Any]:
-        gave, self._gave = self._gave, None  # given once, as the one who reads it changes it
-        if gave is not None and gave[0] == cursor:
-            return gave[1]
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError
