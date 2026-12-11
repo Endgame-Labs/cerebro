@@ -434,6 +434,14 @@ def test_a_listing_follows_every_page_the_org_hands_back(org: FakeOrg) -> None:
     assert any("/query/01gMOCK" in str(r.url) for r in org.requests)
 
 
+def test_a_listing_reads_back_no_cursor_it_gave(org: FakeOrg, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, read = zlib.decompress, []
+    monkeypatch.setattr(zlib, "decompress", lambda data, *rest: read.append(data) or real(data, *rest))
+    connector = make(org, page_size=3)
+    first = connector.list(connector.cursor_for(None, full=True))
+    assert first.more and every_page(connector, first.cursor).records and read == []
+
+
 def test_the_cursor_keeps_no_text_of_a_record(org: FakeOrg) -> None:
     connector = make(org, page_size=4)
     listing = connector.list()

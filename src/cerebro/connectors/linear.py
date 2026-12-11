@@ -43,6 +43,7 @@ from ..connector import (
     Choice,
     Connector,
     CursorError,
+    GivenCursor,
     Listing,
     Offer,
     Ours,
@@ -560,6 +561,7 @@ class LinearConnector(Connector):
         self._held_run: tuple[str, _Pass] | None = None
         config = json.dumps([source.extract, "", sorted(t.upper() for t in self.teams)])  # "": into
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
+        self._given = GivenCursor()  # what the cursor last given holds
 
     # -- talking to the server
     def _call(self, tool: str, arguments: dict[str, Any]) -> Any:
@@ -846,29 +848,29 @@ class LinearConnector(Connector):
     def _cursor(self, seen: dict[str, str], current: dict[str, Any] | None = None, ask: str = "") -> str:
         state = json.dumps({"config": self._config, "seen": seen, "pass": current,
                             **({"ask": ask} if ask else {})}, sort_keys=True, separators=(",", ":"))
-        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(state.encode())).decode()
+        return self._given.keep(_CURSOR + base64.urlsafe_b64encode(zlib.compress(state.encode())).decode(),
+                                (seen, True, current, ask))
 
-    def _pass(self, cursor: str) -> dict[str, Any] | None:
-        state = json.loads(zlib.decompress(base64.urlsafe_b64decode(cursor[len(_CURSOR):])))
-        current = state.get("pass")
-        if current is not None and not (isinstance(current, dict) and isinstance(current.get("queue"), list)
-                                        and isinstance(current.get("found"), list)):
-            raise CursorError(f"{self.name}: the cursor {cursor[:24]!r} is not one this source gave: list with no "
-                              f"cursor to start over")
-        return current
-
-    def _seen(self, cursor: str) -> tuple[dict[str, str], bool]:
+    def _state(self, cursor: str) -> tuple[dict[str, str], bool, dict[str, Any] | None, str]:
+        """What a cursor saw, whether the source file read the same then, the pass under way, and how `cursor_for`
+        set it: "changes", "full", or "" for neither."""
+        if (given := self._given.take(cursor)) is not None:
+            return given
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError
             state = json.loads(zlib.decompress(base64.urlsafe_b64decode(cursor[len(_CURSOR):])))
-            seen = state["seen"]
+            seen, current = state["seen"], state.get("pass")
             if not isinstance(seen, dict) or not all(isinstance(v, str) for v in seen.values()):
+                raise ValueError
+            if current is not None and not (isinstance(current, dict) and isinstance(current.get("queue"), list)
+                                            and isinstance(current.get("found"), list)):
                 raise ValueError
         except (ValueError, KeyError, TypeError, zlib.error, binascii.Error):
             raise CursorError(f"{self.name}: the cursor {cursor[:24]!r} is not one this source gave: list with no "
                               f"cursor to start over") from None
-        return seen, state.get("config") == self._config
+        ask = state.get("ask", "")
+        return seen, state.get("config") == self._config, current, ask if ask in ("changes", "full") else ""
 
     lists_changes = True
 
@@ -879,18 +881,10 @@ class LinearConnector(Connector):
         window anyway."""
         if cursor is None:
             return None
-        seen, _ = self._seen(cursor)
-        current = self._pass(cursor)
+        seen, _, current, _ = self._state(cursor)
         if current is not None:
             return cursor
         return self._cursor(seen, None, "full" if full else "changes")
-
-    def _ask_of(self, cursor: str | None) -> str:
-        """How `cursor_for` set a cursor: "changes", "full", or "" for neither."""
-        if cursor is None:
-            return ""
-        ask = json.loads(zlib.decompress(base64.urlsafe_b64decode(cursor[len(_CURSOR):]))).get("ask", "")
-        return ask if ask in ("changes", "full") else ""
 
     # -- the contract
     def list(self, since: str | None = None) -> Listing:
@@ -898,8 +892,8 @@ class LinearConnector(Connector):
         a tool at a time, and the cursor carries the tool's own cursor, so a later page never reads an earlier one
         again. What the pass found is kept until it ends, when what it no longer found is asked about."""
         notices: list[str] = []
-        seen, same = self._seen(since) if since is not None else ({}, True)
-        current = self._pass(since) if since is not None and same else None
+        seen, same, current, ask = self._state(since) if since is not None else ({}, True, None, "")
+        current, ask = (current, ask) if same else (None, "")
         if not same:
             seen = {}  # the source file changed, so every record is listed anew
         if not self.teams:
@@ -908,7 +902,6 @@ class LinearConnector(Connector):
         floor = self._floor()
         if current is None:
             token = uuid.uuid4().hex[:12]  # names this pass, so its reads are kept for it alone
-            ask = self._ask_of(since) if same else ""
             if ask == "changes" and seen:  # what Linear changed since the latest time it gave, less the overlap
                 latest = max((when for when in map(_when, seen.values()) if when is not None), default=None)
                 if latest is not None:

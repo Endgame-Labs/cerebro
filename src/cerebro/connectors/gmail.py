@@ -48,6 +48,7 @@ from ..connector import (
     NOBODY,
     Connector,
     CursorError,
+    GivenCursor,
     Listing,
     Ours,
     Record,
@@ -245,6 +246,7 @@ class GmailConnector(Connector):
         self._session: Session | None = None
         config = json.dumps([self.extract], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
+        self._given = GivenCursor()  # what the cursor last given holds
 
     # -- the connection
     def _connect(self) -> Session:
@@ -326,11 +328,15 @@ class GmailConnector(Connector):
         state = json.dumps({"v": validity, "c": self._config, "u": steps, "m": [seen[u] for u in uids],
                             **({"n": next_uid} if next_uid else {}), **({"a": ask} if ask else {})},
                            separators=(",", ":"))
-        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(state.encode())).decode()
+        return self._given.keep(_CURSOR + base64.urlsafe_b64encode(zlib.compress(state.encode())).decode(),
+                                (validity, seen, True, next_uid, ask))
 
-    def _seen(self, cursor: str) -> tuple[int, dict[int, int], bool]:
-        """The UIDVALIDITY a cursor saw, the message id of each UID it saw, 0 for one that is no record, and whether
-        the source file read the same then."""
+    def _seen(self, cursor: str) -> tuple[int, dict[int, int], bool, int, str]:
+        """The UIDVALIDITY a cursor saw, the message id of each UID it saw, 0 for one that is no record, whether
+        the source file read the same then, the UID gmail said its next message would get when it was made, 0 for
+        none, and how `cursor_for` set it: "changes", "full", or "" for neither."""
+        if (given := self._given.take(cursor)) is not None:
+            return given
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError
@@ -342,17 +348,12 @@ class GmailConnector(Connector):
             ids = [int(m) for m in state["m"]]
             if len(ids) != len(uids):
                 raise ValueError
-            return int(state["v"]), dict(zip(uids, ids, strict=True)), state.get("c") == self._config
+            ask = state.get("a", "")
+            return (int(state["v"]), dict(zip(uids, ids, strict=True)), state.get("c") == self._config,
+                    int(state.get("n") or 0), ask if ask in ("changes", "full") else "")
         except (ValueError, KeyError, TypeError, zlib.error, binascii.Error):
             raise GmailCursorError(f"{self.name}: the cursor {cursor[:24]!r} is not one this source gave: list with "
                                    f"no cursor to start over") from None
-
-    def _set(self, cursor: str) -> tuple[int, str]:
-        """The UID gmail said its next message would get when a cursor was made, 0 for none, and how `cursor_for`
-        set it: "changes", "full", or "" for neither."""
-        state = json.loads(zlib.decompress(base64.urlsafe_b64decode(cursor[len(_CURSOR):])))
-        ask = state.get("a", "")
-        return int(state.get("n") or 0), ask if ask in ("changes", "full") else ""
 
     lists_changes = True
 
@@ -362,8 +363,8 @@ class GmailConnector(Connector):
         nothing removed, when not. A first listing searches the window anyway."""
         if cursor is None:
             return None
-        validity, seen, _ = self._seen(cursor)
-        return self._cursor(validity, seen, self._set(cursor)[0], "full" if full else "changes")
+        validity, seen, _, next_uid, _ = self._seen(cursor)
+        return self._cursor(validity, seen, next_uid, "full" if full else "changes")
 
     def _criteria(self) -> str:
         floor = self.depth.reach(self.now())[0]
@@ -380,8 +381,7 @@ class GmailConnector(Connector):
 
     # -- the contract
     def list(self, since: str | None = None) -> Listing:
-        before, seen, same = self._seen(since) if since is not None else (0, {}, True)
-        start, ask = self._set(since) if since is not None else (0, "")
+        before, seen, same, start, ask = self._seen(since) if since is not None else (0, {}, True, 0, "")
         if ask == "changes" and same and seen:
             return self._changes(before, seen, start or max(seen) + 1)
         validity, current, next_uid = self._ask(

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import zlib
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -1104,3 +1105,10 @@ def test_a_refusals_message_is_cut_on_bytes_while_the_mask_is_held() -> None:
             with pytest.raises(AnswerError) as refused:
                 bare(client, [])._api.graphql("query { ok }", {})
             assert str(refused.value) == f"github: github answered 403 to a query: {clipped}: list again later"
+
+
+def test_a_listing_reads_back_no_cursor_it_gave(connector: GithubConnector, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, read = zlib.decompress, []
+    monkeypatch.setattr(zlib, "decompress", lambda data, *rest: read.append(data) or real(data, *rest))
+    first = connector.list()
+    assert first.more and every_page(connector, first.cursor).records and read == []

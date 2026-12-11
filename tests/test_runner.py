@@ -1535,6 +1535,35 @@ def test_a_retract_that_lands_mid_read_is_taken_back_with_the_store_free_and_a_c
     assert extraction.facts(record=kept.id) == []
 
 
+def test_a_tell_that_takes_back_a_told_record_withdraws_it_with_the_store_free_and_a_crash_leaves_it_for_the_next_pass(
+        tmp_path: Path) -> None:
+    you, held, wrote = Caller("you", "person"), {}, threading.Event()
+
+    class Crash(BaseException):
+        """The process ends."""
+
+    class Holding(FakeExtraction):
+        def withdraw(self, source: str, record: str) -> list[str]:
+            if not held.get("crashed"):
+                held["crashed"] = True
+                writer = threading.Thread(target=lambda: (cerebro.store.set_state("beside", 1), wrote.set()))
+                writer.start()
+                writer.join(10)
+                held["landed"] = wrote.is_set()  # another writer landed while the record was withdrawn
+                raise Crash
+            return super().withdraw(source, record)
+
+    extraction = Holding()
+    cerebro = kept_items(tmp_path, extraction)
+    told = cerebro.tell(you, "The south gate opens at six.", as_="fact").record
+    told_landed(cerebro.store)
+    with pytest.raises(Crash):
+        cerebro.tell(you, "not so", target=told, as_="proposal", kind="record.retract")
+    assert held["landed"] and extraction.facts(record=told)
+    cerebro.run_once()
+    assert extraction.facts(record=told) == []
+
+
 def test_a_pass_withdraws_what_an_earlier_pass_saved_of_a_retracted_record_and_stopped_before_it_checked(
         tmp_path: Path) -> None:
     from cerebro.caller import Caller

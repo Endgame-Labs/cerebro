@@ -372,6 +372,13 @@ def test_a_workspace_whose_every_list_comes_in_small_pages_is_read_whole(slack: 
                                                              "conversations.history", "conversations.replies"}
 
 
+def test_a_listing_reads_back_no_cursor_it_gave(connector: SlackConnector, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, read = zlib.decompress, []
+    monkeypatch.setattr(zlib, "decompress", lambda data, *rest: read.append(data) or real(data, *rest))
+    first = connector.list()
+    assert first.more and every_page(connector, first.cursor).records and read == []
+
+
 def test_the_window_reads_back_from_now_and_a_message_that_ages_out_is_forgotten_not_removed(
         slack: StandIn) -> None:
     clock = [NOW]

@@ -998,7 +998,8 @@ def _revoke(extraction: Extraction, id: str) -> list[str]:
     it stated, as a caller took it back, which a take-back cut partway left replaced and not yet retracted. Gives
     their ids."""
     extraction.withdraw(TOLD, id)
-    taken = [f.id for f in extraction.facts(source=TOLD, record=id, latest=False) if f.status != "retracted"]
+    taken = [f.id for f in extraction.facts(source=TOLD, record=id, latest=False) if f.status != "retracted"
+             and {f.record, *(q.record for q in f.quotes if q.record)} == {id}]  # read before a held withdraw lands
     for fact_id in taken:
         extraction.retract(fact_id)
     return taken
@@ -1435,13 +1436,15 @@ class _NotApplied(CerebroError):
 
 class _HeldFacts:
     """The facts layer as a decide or a tell sees it while its write lands: reads go to `inner`, and a fact it
-    withdraws reads as withdrawn and is held in `withdrawn`, to be withdrawn once the store has kept the whole write,
-    since the store's undo does not reach the facts layer. `rows` holds each retract the write filed, as it is filed
-    once its facts are withdrawn."""
+    withdraws reads as withdrawn and is held in `withdrawn`, and a record it withdraws in `records`, as (source, id),
+    to be withdrawn once the store has kept the whole write, the records first, since the store's undo does not reach
+    the facts layer and no other writer waits on the facts layer's writes. `rows` holds each retract the write filed,
+    as it is filed once its facts are withdrawn."""
 
     def __init__(self, inner: Any):
         self.inner = inner
         self.withdrawn: list[str] = []
+        self.records: list[tuple[str, str]] = []
         self.rows: list[Proposal] = []
 
     def __getattr__(self, name: str) -> Any:
@@ -1455,6 +1458,10 @@ class _HeldFacts:
 
     def retract(self, fact_id: str) -> None:
         self.withdrawn.append(fact_id)
+
+    def withdraw(self, source: str, record: str) -> list[str]:
+        self.records.append((source, record))
+        return []
 
 
 def _landing(extraction: Any, row: Proposal) -> Proposal:
@@ -1470,13 +1477,18 @@ def _release(store: Store, held: _HeldFacts) -> dict[str, Exception]:
     """Withdraw the facts `held` holds, now the store has kept the write, and file as applied each retract whose facts
     all went. Gives each fact the facts layer kept, with its error: its retract waits for a pass to finish."""
     kept: dict[str, Exception] = {}
+    for source, record in held.records:
+        try:
+            held.inner.withdraw(source, record)
+        except Exception as error:  # noqa: BLE001 - the store kept the write: the rest go on
+            kept[record] = error
     for fact in held.withdrawn:
         try:
             held.inner.retract(fact)
         except Exception as error:  # noqa: BLE001 - the store kept the write: the rest go on
             kept[fact] = error
     for row in held.rows:
-        if not kept.keys() & set(row.applied.get("withdrew", [])):
+        if not kept.keys() & {row.target, *row.applied.get("withdrew", [])}:
             propose(store, row)
     return kept
 
@@ -1485,7 +1497,7 @@ def _released(store: Store, held: _HeldFacts | None) -> None:
     """`_release` for a tell, which says so when a fact stayed, as `retract` does."""
     kept = _release(store, held) if held is not None else {}
     for fact, error in kept.items():
-        row = next(r for r in held.rows if fact in r.applied.get("withdrew", []))  # type: ignore[union-attr]
+        row = next(r for r in held.rows if fact in {r.target, *r.applied.get("withdrew", [])})  # type: ignore[union-attr]
         raise CerebroError(_partway(row.target, row.kind, error)) from error
 
 
@@ -1581,14 +1593,15 @@ def _decided(store: Store, extraction: Extraction | None, caller: Caller, entrie
         if fault := _fault(store, caller, id, row, root, yes):
             result.answers[id], result.notes[id] = fault
             continue
-        held = (len(extraction.withdrawn), len(extraction.rows)) if isinstance(extraction, _HeldFacts) else None
+        held = (len(extraction.withdrawn), len(extraction.rows), len(extraction.records)) \
+            if isinstance(extraction, _HeldFacts) else None
         try:
             with store.exclusive():
                 note = _accept(store, extraction, caller, decision, row, at) if yes else \
                     _reject(store, extraction, caller, decision, row, at)  # type: ignore[arg-type]
         except _NotApplied as error:
             if held is not None:  # what it would have withdrawn from the facts layer goes with it
-                del extraction.withdrawn[held[0]:], extraction.rows[held[1]:]  # type: ignore[union-attr]
+                del extraction.withdrawn[held[0]:], extraction.rows[held[1]:], extraction.records[held[2]:]  # type: ignore[union-attr]
             now = store.article(follow(row.target, redirects(store)))  # type: ignore[union-attr]
             result.answers[id], result.notes[id] = (  # an admit of an article in the working set fails on that alone
                 ("already decided", f"{id} admits {now.identity.id}, which is in the working set already")

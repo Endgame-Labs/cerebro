@@ -8,6 +8,7 @@ import imaplib
 import json
 import re
 import time
+import zlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -696,3 +697,10 @@ def test_a_mailbox_refusal_is_kept_whole_on_one_line() -> None:
                 with masking(mask):
                     Session(None)._check("NO", [said.encode()], "list")
         assert f"gmail answered no to list: {' '.join(said.split())}: list again later" in str(refused.value)
+
+
+def test_a_listing_reads_back_no_cursor_it_gave(connector: GmailConnector, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, read = zlib.decompress, []
+    monkeypatch.setattr(zlib, "decompress", lambda data, *rest: read.append(data) or real(data, *rest))
+    first = connector.list()
+    assert first.more and every_page(connector, first.cursor).records and read == []

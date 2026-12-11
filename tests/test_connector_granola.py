@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import json
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -452,6 +453,16 @@ def test_a_pass_reads_each_meeting_once_ten_ids_a_call_however_many_pages_it_tak
     read = [id for tool, args in server.calls if tool == "get_meetings" for id in args["meeting_ids"]]
     assert sorted(read) == sorted(set(server.meetings) - {"11111111-1111-4111-8111-111111111111",
                                                           "55555555-5555-4555-8555-555555555555"})
+
+
+def test_a_listing_reads_back_no_cursor_it_gave(server: StandIn, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, read = zlib.decompress, []
+    monkeypatch.setattr(zlib, "decompress", lambda data, *rest: read.append(data) or real(data, *rest))
+    for n in range(6):
+        server.meetings[f"m{n:02d}"] = Meeting(id=f"m{n:02d}", title=f"Sync {n}", start=f"2026-11-16T{n:02d}:00:00Z")
+    connector = GranolaConnector(granola_source(), server, now=lambda: NOW, page_size=3)
+    first = connector.list()
+    assert first.more and every_page(connector, first.cursor).records and read == []
 
 
 def test_a_transcript_granola_no_longer_gives_is_removed(server: StandIn) -> None:

@@ -759,10 +759,11 @@ class PostgresStore(Store):
         return int(self._all("select coalesce(max(seq), 0) from changes")[0][0])
 
     def changed_since(self, cursor: int) -> tuple[list[tuple[str, str]], int]:
-        rows, later = self._all(  # one statement: the cursor it gives is the last change it read, never a later one
+        found = self._all(  # one statement: the cursor it gives is the last change it read, never a later one
             "select coalesce(json_agg(json_build_array(kind, id) order by last), '[]'), (select coalesce(max(seq), 0) "
             "from changes) from (select kind, id, max(seq) as last from changes where seq > %s group by kind, id) c",
-            (cursor,))[0]
+            (cursor,))
+        rows, later = found[0] if found else ([], 0)  # no row only as `ahead` learns the query
         return [(kind, id) for kind, id in rows], int(later)
 
     # -- backing up, for cerebro upgrade: a copy of each schema in the same database, named for the label

@@ -44,7 +44,19 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from ..clock import system_clock
-from ..connector import NOBODY, Connector, Listing, Ours, Record, RecordNotFound, address_keys, event_key, gone, guard
+from ..connector import (
+    NOBODY,
+    Connector,
+    GivenCursor,
+    Listing,
+    Ours,
+    Record,
+    RecordNotFound,
+    address_keys,
+    event_key,
+    gone,
+    guard,
+)
 from ..connector import CursorError as SharedCursorError
 from ..errors import CerebroError
 from ..source import SourceError, SourceFile
@@ -235,6 +247,7 @@ class GranolaConnector(Connector):
         self._held: tuple[str, dict[str, Meeting]] | None = None  # the pass's listing, by the cursor its last page gave
         config = json.dumps([source.extract, self.folders], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
+        self._given = GivenCursor()  # what the cursor last given holds
 
     # -- talking to Granola
     def _ask(self, tool: str, arguments: dict[str, Any]) -> Reply:
@@ -371,10 +384,12 @@ class GranolaConnector(Connector):
     # -- the cursor
     def _cursor(self, state: dict[str, Any]) -> str:
         text = json.dumps({"config": self._config, **state}, sort_keys=True, separators=(",", ":"))
-        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
+        return self._given.keep(_CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode(), (state, True))
 
     def _state(self, cursor: str | None) -> tuple[dict[str, Any], bool]:
         """What a cursor saw, and whether the source file read the same then."""
+        if (given := self._given.take(cursor)) is not None:
+            return given
         if cursor is None:
             return {"seen": {}}, True
         try:
