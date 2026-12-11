@@ -208,6 +208,7 @@ try:
     workspace.close()
 except KeyboardInterrupt:
     said("interrupted")
+    raise SystemExit(130)
 """
 
 
@@ -216,7 +217,8 @@ def test_a_ctrl_c_while_close_waits_for_a_tells_facts_starts_no_model_call_and_k
         tmp_path: Path, signals: list[int]) -> None:
     """Factoid's model calls for one tell, fanned out on threads close waits for: past a Ctrl-C, or the SIGTERM an MCP
     client sends as it ends a session, none starts, each that ran keeps its row in the ledger and gives back its
-    claim, the process ends with no traceback, a second Ctrl-C too, and the record waits for the next pass."""
+    claim, the process ends with no traceback, a second Ctrl-C too, a SIGTERM with status 0 and no line, and the
+    record waits for the next pass."""
     (tmp_path / "settings.yaml").write_text("{}\n")
     teller = subprocess.Popen([sys.executable, "-c", CUT, str(tmp_path), str(HERE)], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True,
@@ -235,7 +237,8 @@ def test_a_ctrl_c_while_close_waits_for_a_tells_facts_starts_no_model_call_and_k
     finally:
         teller.kill()
     late = [line for line in seen if line[0] == "start" and float(line[1]) > at + 0.15]  # one under way at the signal
-    assert late == [] and ["interrupted"] in seen and "Traceback" not in err, (seen, err)
+    assert late == [] and "Traceback" not in err, (seen, err)
+    assert ["interrupted"] in seen if signals[0] == signal.SIGINT else (teller.returncode, err) == (0, ""), (seen, err)
     with make_workspace(tmp_path) as workspace:
         [id] = [line[1] for line in seen if line[0] == "told"]
         spent = [row for row in workspace.store.rows("spend") if row.data["run"] == id and row.data["usd"]]

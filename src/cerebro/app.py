@@ -439,16 +439,17 @@ def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, v
 
 
 @contextlib.contextmanager
-def _terminate_as_interrupt() -> Iterator[None]:
-    """Raise KeyboardInterrupt in the block on SIGTERM, as on a Ctrl-C, where this thread may set a signal's handler."""
+def _ended_quietly_on_terminate() -> Iterator[None]:
+    """End the process with status 0 and no line on a SIGTERM in the block, as serve's stop does, where this thread
+    may set a signal's handler."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
 
-    def interrupt(number: int, frame: Any) -> None:
-        raise KeyboardInterrupt
+    def end(number: int, frame: Any) -> None:
+        raise SystemExit(0)
 
-    previous = signal.signal(signal.SIGTERM, interrupt)
+    previous = signal.signal(signal.SIGTERM, end)
     try:
         yield
     finally:
@@ -665,10 +666,10 @@ class Cerebro:
     def close(self) -> None:
         """Close the store, the Factoid app the workspace built, if it built one, every MCP session a source opened, and
         the HTTP client if one was opened here, once the facts of the tells it answered have come out."""
-        with _terminate_as_interrupt():  # as an MCP client ends a session: 2 s after it closes the input
+        with _ended_quietly_on_terminate():  # as an MCP client ends a session: 2 s after it closes the input
             try:
                 told_landed(self.store)
-            except BaseException:  # no model call starts after the signal, and each tell left waits for the next pass
+            except BaseException:  # a Ctrl-C or SIGTERM: no model call starts after it, and the tell waits for a pass
                 stop_calls(self.store)
                 told_landed(self.store)  # each call under way keeps its spend, and its claim is given back
                 raise
