@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="write on this model in place of the default, such as anthropic:claude-opus-5-5")
     provider, _, model = parser.parse_args(argv).compilation.partition(":")
     needs = ["FIREWORKS_API_KEY", "TYPESAFE_API_KEY", *([PROVIDERS[provider].variable] if provider else [])]
-    if missing := [name for name in needs if not os.environ.get(name)]:
+    if missing := [name for name in needs if name and not os.environ.get(name)]:  # a plan's provider takes no key
         print(f"skip: set {' and '.join(missing)}")
         return 0
     reasons: list[str] = []

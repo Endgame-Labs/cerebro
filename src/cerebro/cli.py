@@ -4949,7 +4949,8 @@ def version_command() -> None:
 
     build = _build()
     _echo(f"cerebro {__version__}" + (f" ({build})" if build else ""), cap=None)
-    if not latest.off() and (kept := latest.known()).get("checked") and kept.get("version"):
+    if not latest.off() and (kept := latest.known()).get("checked") and kept.get("version") and \
+            not latest.newer(latest.__version__, kept["version"]):  # one kept before this release was installed is not the latest
         _echo(f"latest  {kept['version']}, checked {datetime.fromtimestamp(kept['checked']):%Y-%m-%d %H:%M}", cap=None)
 
 

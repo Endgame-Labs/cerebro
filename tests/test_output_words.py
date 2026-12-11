@@ -1513,7 +1513,7 @@ def test_the_lines_a_failed_read_says_in_a_pass_and_in_status_say_no_section_bra
     assert not [line for line in seen if re.search(r"\b(sections?|brains?|pages?)\b", line, re.IGNORECASE)]
 
 
-def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice_say_no_section_brain_or_page(
+def test_the_lines_said_when_extraction_lacks_a_key_or_its_headers_and_the_decision_notice_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.facts import FACTOID_DECISION
     from cerebro.models import DEFAULTS
@@ -1530,6 +1530,16 @@ def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice
         both = workspace.keys_lacking()
         monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test-key")
         seen = [both, workspace.keys_lacking(), *(n for n in workspace.notices if n.startswith("models.decision is "))]
+    from factoid.models import ModelError
+
+    from cerebro.facts import factoid_models
+
+    model = factoid_models(DEFAULTS["extraction"], key=lambda provider: "k")["generate"]
+    for wrong in ("{not json", "[]"):  # a provider's headers that are no JSON object
+        monkeypatch.setenv("FIREWORKS_HEADERS", wrong)
+        with pytest.raises(ModelError) as refused:
+            model.provider.headers()
+        seen.append(str(refused.value))
     assert all(seen) and not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 

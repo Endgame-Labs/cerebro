@@ -98,13 +98,13 @@ def refresh() -> Callable[[], None]:
 def notice() -> str:
     """The line that says a newer release is out, or "" when none is known to be."""
     found = known().get("version")
-    if off() or not _newer(found, __version__):
+    if off() or not newer(found, __version__):
         return ""
     return (f"cerebro {found} is out, you have {__version__}: install it with uv tool upgrade cerebro-core, "
             "then run cerebro upgrade")
 
 
-def _newer(found: Any, have: str) -> bool:
+def newer(found: Any, have: str) -> bool:
     """Whether release `found` comes after `have`, each a version. A `dev` tree is never behind."""
     if not all(isinstance(v, str) and VERSION.fullmatch(v) for v in (found, have)):
         return False
