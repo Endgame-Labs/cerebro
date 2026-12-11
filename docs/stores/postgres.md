@@ -70,7 +70,7 @@ On Debian or another Ubuntu release, add the [PostgreSQL APT repository](https:/
 
 ### Neon
 
-In your Neon project, click **Connect**. Turn off **Connection pooling**, so the host has no `-pooler` in it, and turn on **Show password**, since the string shows `********` in place of the password until you do. Copy that string.
+In your Neon project, click **Connect**. Turn on **Show password**, since the string shows `********` in place of the password until you do. Copy that string. Its host has `-pooler` in it while **Connection pooling** is on, and Cerebro works with or without it.
 
 Then add the extension as the database's owner, `neondb_owner`, the role the string connects as. Run this in Neon's **SQL Editor**, or with `psql` and the string:
 
@@ -82,10 +82,8 @@ create extension vector schema public;
 
 In your Supabase project, click **Connect**. Copy one of these strings:
 
-- **Session pooler**, on port 5432, with a host that ends in `pooler.supabase.com`. It works over IPv4 too, as [Supabase's IPv4 page](https://supabase.com/docs/guides/platform/ipv4-address) says.
+- **Transaction pooler**, on port 6543, or **Session pooler**, on port 5432, each with a host that ends in `pooler.supabase.com`. They work over IPv4 too, as [Supabase's IPv4 page](https://supabase.com/docs/guides/platform/ipv4-address) says.
 - **Direct connection**, with the host `db.<project>.supabase.co`. It works only from a network with IPv6, unless you buy the IPv4 add-on, as [Supabase's IPv4 page](https://supabase.com/docs/guides/platform/ipv4-address) says.
-
-Don't use the **Transaction pooler** on port 6543: see [Connection poolers](#connection-poolers).
 
 Then add the extension as the database's owner, `postgres`. Run this in Supabase's **SQL Editor**, or with `psql` and the string:
 
@@ -141,7 +139,7 @@ Each way on your machine gives this connection string:
 postgresql://cerebro:a-long-password@localhost:5432/team_wiki
 ```
 
-Use the database's direct address, or a pooler in session mode, as [Connection poolers](#connection-poolers) says. Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`. `secrets set` asks for the value at a hidden prompt:
+Use the database's direct address or a pooler's, as [Connection poolers](#connection-poolers) says. Use a password of 6 characters or more, so Cerebro can mask it. Save the string in the workspace's secrets as `postgres`. `secrets set` asks for the value at a hidden prompt:
 
 ```text
 $ cerebro secrets set postgres --workspace ~/wikis/team-wiki
@@ -155,15 +153,10 @@ Off a terminal, it reads the value from standard input instead.
 
 A connection pooler sits between Cerebro and Postgres, and shares a few connections to the database among many clients. PgBouncer is one, and Neon and Supabase each run one.
 
-A pooler in session mode keeps one connection to the database for Cerebro while Cerebro stays connected. Cerebro works through it, such as PgBouncer in session mode or Supabase's session pooler on port 5432.
+Cerebro works through a pooler in either mode:
 
-A pooler in transaction mode can swap the connection between one step and the next. Cerebro loses what it set on the connection, and stops with this line:
-
-```text
-Error: the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in transaction mode: use the database's direct address, see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers
-```
-
-Neon's pooled address, whose host has `-pooler` in it, and Supabase's transaction pooler on port 6543 are both in transaction mode. Save the direct address, or a pooler in session mode, with `cerebro secrets set postgres`. Support for poolers in transaction mode is planned.
+- **Session mode** keeps one connection to the database for Cerebro while Cerebro stays connected, such as PgBouncer in session mode or Supabase's session pooler on port 5432.
+- **Transaction mode** can hand Cerebro another connection for each step, such as Neon's pooled address, whose host has `-pooler` in it, or Supabase's transaction pooler on port 6543. Cerebro sets what each step needs inside that step.
 
 ## Move a workspace you already have
 
@@ -248,24 +241,13 @@ Save the right string with one command, and the next command uses it:
 $ cerebro secrets set postgres --workspace ~/wikis/team-wiki
 ```
 
-### The store can't find its tables
-
-```text
-Error: the PostgreSQL store can't find its tables, likely because the connection string goes through a pooler in transaction mode: use the database's direct address, see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#connection-poolers
-```
-
-Save the database's direct address, or a pooler in session mode, as [Connection poolers](#connection-poolers) says.
-
 ### A table is missing
 
 ```text
 Error: the PostgreSQL store is missing one of its tables (relation "state" does not exist): see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
 ```
 
-Check these before you restore anything:
-
-- The connection string goes to the database's direct address, or to a pooler in session mode, as [Connection poolers](#connection-poolers) says.
-- The table is there: run `psql team_wiki -c "\dt cerebro.*"` and look for the name in the line.
+Check that the table is there before you restore anything: run `psql team_wiki -c "\dt cerebro.*"` and look for the name in the line.
 
 If the table is gone, something other than Cerebro dropped it. Restore the database from a backup.
 
