@@ -40,7 +40,7 @@ requires-python = ">=3.13"
 Install the folder beside Cerebro, or Cerebro can't import the class. With `--with-editable`, an edit to `custom_store.py` takes effect at the next command.
 
 ```text
-$ uv tool install 'cerebro-core>=0.1.12' --with-editable ~/wikis/custom-store
+$ uv tool install 'cerebro-core>=0.1.13' --with-editable ~/wikis/custom-store
 ```
 
 Pass the same `--with-editable` each time you run `uv tool install` for Cerebro, or the store stops importing.
@@ -80,7 +80,7 @@ Set the Cerebro releases it runs on in its requirement on `cerebro-core`, from t
 
 ```toml
 [project]
-dependencies = ["cerebro-core>=0.1.12,<0.2"]
+dependencies = ["cerebro-core>=0.1.13,<0.2"]
 ```
 
 Set the store contract it implements, `cerebro.store.CONTRACT`, on the class:
@@ -189,7 +189,7 @@ def reopen(tmp_path: Path) -> Callable[[], Store]:
 Run it from your store's folder:
 
 ```text
-$ PYTHONPATH=. uv run --with 'cerebro-core>=0.1.12' --with pytest pytest tests/test_custom_store.py
+$ PYTHONPATH=. uv run --with 'cerebro-core>=0.1.13' --with pytest pytest tests/test_custom_store.py
 ```
 
 - If your store loses its data when it closes, such as a store in memory, `reopen` can return the same `store`.

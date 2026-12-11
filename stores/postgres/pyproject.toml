@@ -1,13 +1,13 @@
 [project]
 name = "cerebro-store-postgres"
-version = "0.1.12"
+version = "0.1.13"
 description = "Stores a Cerebro workspace in Postgres, with Factoid's facts included."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
 authors = [{ name = "Endgame Labs, Inc." }]
 dependencies = [
-    "cerebro-core>=0.1.12,<0.2",  # the releases it runs on, which Cerebro checks as it loads the store
+    "cerebro-core>=0.1.13,<0.2",  # the releases it runs on, which Cerebro checks as it loads the store
     "psycopg[binary]>=3.2,<4",
 ]
 
