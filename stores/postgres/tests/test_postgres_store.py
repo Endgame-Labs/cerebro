@@ -827,8 +827,9 @@ def test_a_read_a_query_of_facts_and_an_admit_over_mcp_each_wait_on_the_server_n
                     spent[tool] = waits() - before
             return spent
 
-        # read and query send their reads ahead together, and admit's nested writes take no savepoint
-        assert anyio.run(each) == {"read": 3, "query": 8, "admit": 16}
+        # read and query send their reads ahead together, as the count after each call does, and admit's nested writes
+        # take no savepoint
+        assert anyio.run(each) == {"read": 2, "query": 7, "admit": 15}
 
 
 def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_call_connects_again(
