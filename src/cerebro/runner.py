@@ -153,7 +153,7 @@ from .records import (
 )
 from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
-from .store import OPEN_WAIT, Store, StoreBusy, StoreUnwritable, own_key, update_state
+from .store import OPEN_WAIT, Store, StoreBusy, StoreError, StoreUnwritable, own_key, update_state
 from .window import Span, inside, utc_text
 
 if TYPE_CHECKING:
@@ -837,7 +837,8 @@ def failing(workspace: Cerebro, id: str) -> bool:
 LEASE = 1800  # seconds an agent's lease holds, after which a pass that died lets go of it
 RENEW = 300.0  # seconds between two renewals of the leases a run holds, while it runs
 WAKE = 0.25  # seconds a pass waits on a run before it looks again, so a Ctrl-C another thread took still stops it
-_TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given back
+_TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given up
+_LEFT: dict[tuple[str, str], None] = {}  # likewise, each given up whose release did not land: `let_go` gives it back
 # the stores of workspaces this process is stopping: no lease is taken
 _STOPPING: weakref.WeakSet[Any] = weakref.WeakSet()
 _SAID: set[tuple[str, int]] = set()  # (pass token, process id) of each takeover said once
@@ -856,7 +857,10 @@ def _lease(workspace: Cerebro, agent: Agent, token: str, result: PassResult | No
             return stamp(now)
         held = workspace.store.state(key)
         gone = bool(held) and held["by"] != token and _gone(workspace, held)
-        if held and held["by"] != token and datetime.fromisoformat(held["until"]) > now and not gone:
+        # one this process took and gave up, whose release failed, as when the store was busy, holds no run
+        left = bool(held) and (key, held["by"]) not in _TAKEN and held.get("holder") == _HOLDERS.get(
+            str(workspace.root), ("", None))[0] != ""
+        if held and held["by"] != token and datetime.fromisoformat(held["until"]) > now and not gone and not left:
             return held["until"]
         workspace.store.set_state(key, _held_by(workspace, token, now + timedelta(seconds=LEASE)))
         _TAKEN[(key, token)] = None
@@ -939,11 +943,14 @@ def _free(file: os.PathLike[str]) -> bool:
 
 
 def _release(workspace: Cerebro, agents: list[Agent], token: str) -> None:
+    for agent in agents:  # each given up first, so those a failed release leaves are taken back
+        _TAKEN.pop((f"lease:{agent.id}", token), None)
+        _LEFT[(f"lease:{agent.id}", token)] = None
     for agent in agents:
         with workspace.store.exclusive():
             if (workspace.store.state(f"lease:{agent.id}") or {}).get("by") == token:
                 workspace.store.set_state(f"lease:{agent.id}", None)
-        _TAKEN.pop((f"lease:{agent.id}", token), None)
+        _LEFT.pop((f"lease:{agent.id}", token), None)
 
 
 def let_go(workspace: Cerebro) -> int:
@@ -952,11 +959,12 @@ def let_go(workspace: Cerebro) -> int:
     given = 0
     with workspace.store.exclusive():
         _STOPPING.add(workspace.store)
-        for key, token in list(_TAKEN):
+        for key, token in [*_TAKEN, *_LEFT]:
             if (workspace.store.state(key) or {}).get("by") == token:
                 workspace.store.set_state(key, None)
                 given += key != f"lease:{SERVING.id}"  # serve's own lease is no lease of a pass
                 _TAKEN.pop((key, token), None)
+                _LEFT.pop((key, token), None)
     return given
 
 
@@ -1762,7 +1770,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
             failures = len(result.failed)
             if reads := reach.reads(record):
-                heard.turn(name, record.id)
+                if "extraction" not in result.stopped:  # one that waits for the cap takes no turn
+                    heard.turn(name, record.id)
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
                                 text=f"{_n(count[4], 'fact')} • {count[2]:,} with text")
@@ -1804,6 +1813,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
         if counts[name][0] < counts[name][1]:
             row_ends(name, left.get(name, 0))
+        result.unread[name] += left.get(name, 0)  # each waits for the next pass, as one the cap holds does
     return landed
 
 
@@ -1968,13 +1978,13 @@ def _extract_kept(workspace: Cerebro, result: PassResult) -> list[tuple[Fact, Re
     with workspace.store.exclusive():  # waits for a tell's or a decide's write, so a retract filed in it is read here
         late = retracted_records(workspace.store) if landed else {}
         overtaken = {r.id: r for _, r in landed if was_retracted(r, late)}  # a retract landed while it was read
-        for record in overtaken.values():
-            if not _withdraw_retracted(workspace, record, result):
-                waiting.append(record.id)
-        # only what this pass handled leaves the lists, and the cursor only moves on
+        # only what this pass handled leaves the lists, and the cursor only moves on; one overtaken waits on the list
+        # until its facts are taken back below
         update_state(workspace.store, KEPT_CURSOR, lambda now: max(now or 0, later))
         update_state(workspace.store, KEPT_FAILED, lambda now: list(dict.fromkeys(
-            [*(id for id in now or [] if id not in handled), *waiting])))
+            [*(id for id in now or [] if id not in handled), *waiting, *overtaken])))
+    if taken_back := [id for id, record in overtaken.items() if _withdraw_retracted(workspace, record, result)]:
+        update_state(workspace.store, KEPT_FAILED, lambda now: [id for id in now or [] if id not in taken_back])
     result.read -= len(overtaken)
     result.extracted -= sum(r.id in overtaken for _, r in landed)
     return [(f, r) for f, r in landed if r.id not in overtaken]
@@ -2571,6 +2581,15 @@ def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[
             try:
                 yield future.result(), None
             except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
+                if isinstance(error, StoreError) and not isinstance(error, StoreBusy):  # busy: that article alone
+                    try:
+                        workspace.store.cursor()
+                    except StoreError:  # a store that doesn't open ends them all, in its own one line
+                        for other in futures:  # with no stop, which would hold every later pass of this process:
+                            other.cancel()  # those not started never start, and those under way end first
+                        while wait(futures, WAKE).not_done:  # a Ctrl-C another thread took is raised here
+                            pass
+                        raise
                 yield None, error
     finally:
         running = [future for future in futures if not future.cancel() and not future.done()]

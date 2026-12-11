@@ -1010,3 +1010,45 @@ def test_a_tell_or_a_pass_whose_facts_layer_does_not_open_is_refused_before_anyt
         result = CliRunner().invoke(cli.main, [*args, "--workspace", str(root)])
         assert result.exit_code == 1 and result.output.strip().splitlines() == ["Error: not yours"], result.output
     assert store.records(TOLD) == [] and store.cursor() == 0
+
+
+def test_a_facts_layer_opening_its_store_first_or_afresh_holds_no_call_of_another_workspace(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    import factoid
+
+    def made(name: str) -> FactoidExtraction:
+        return FactoidExtraction(tmp_path / name, ModelSpec("fireworks", "glm-5p3-flash", "low"), store=MemoryStore(),
+                                 client=ScriptedModels())
+
+    a, b, c = made("a"), made("b"), made("c")
+    inside, done, waited = threading.Event(), threading.Event(), []
+
+    def slow(opens: Any) -> Any:  # as a database that is down, or whose write lock is held, waits out its connect
+        def waits(*args: Any, **kwargs: Any) -> Any:
+            inside.set()
+            waited.append(done.wait(10))
+            return opens(*args, **kwargs)
+        return waits
+
+    def beside(opening: Any) -> None:  # b reads while another workspace opens
+        inside.clear(), done.clear()
+        thread = threading.Thread(target=opening)
+        thread.start()
+        inside.wait(10)
+        b.counts()
+        done.set()
+        thread.join()
+
+    try:
+        a.counts(), b.counts()
+        a.store.facts_settings = slow(a.store.facts_settings)  # type: ignore[method-assign]
+        with pytest.raises(FactNotFound):
+            a.retract("fact_none")  # its next call opens Factoid's store afresh
+        beside(a.counts)
+        monkeypatch.setattr(factoid, "Factoid", slow(factoid.Factoid))
+        beside(c.counts)  # c's first open
+    finally:
+        a.close(), b.close(), c.close()
+    assert waited == [True, True]

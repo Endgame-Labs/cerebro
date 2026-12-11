@@ -719,6 +719,42 @@ def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afres
     assert held() == 0
 
 
+def test_a_failed_facts_call_leaves_each_call_under_way_its_store_until_it_ends_and_then_closes_it(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsn: str) -> None:
+    import threading
+
+    from cerebro import Cerebro
+    from cerebro.facts import FactNotFound
+
+    def held() -> int:
+        with psycopg.connect(dsn, autocommit=True) as db:
+            return db.execute("select count(*) from pg_stat_activity where datname = current_database() and "
+                              "application_name = 'factoid'").fetchone()[0]
+
+    workspace(tmp_path / "wiki", monkeypatch, dsn)
+    with Cerebro(tmp_path / "wiki", trusted=True) as cerebro:
+        facts = cerebro.extraction
+        facts.counts()
+        before, old, inside, go, read = held(), facts.app.store, threading.Event(), threading.Event(), []
+        query = old.query
+
+        def waits(*args: Any) -> Any:  # a read under way on the store, sent once the next call has begun
+            inside.set()
+            go.wait(10)
+            return query(*args)
+
+        monkeypatch.setattr(old, "query", waits)
+        reader = threading.Thread(target=lambda: read.append(facts.counts()))
+        reader.start()
+        inside.wait(10)
+        with pytest.raises(FactNotFound):
+            facts.retract("fact_none")  # a caller's bad id fails its call
+        facts.counts()  # the next call, on a store opened afresh
+        go.set()
+        reader.join()
+        assert read and held() == before  # the read under way ended on its store, which then closed
+
+
 def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_call_connects_again(
         tmp_path: Path, dsn: str) -> None:
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")} | {

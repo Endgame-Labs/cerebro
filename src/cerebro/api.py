@@ -33,7 +33,7 @@ ROOT = API + "/v1"
 CODES = {  # every code a refusal on the JSON API's routes carries, gate and routes alike, and its status
     "bad_request": 400, "token_in_url": 400, "refused": 400, "unauthorized": 401, "origin_refused": 403,
     "forbidden": 403, "not_found": 404, "method_not_allowed": 405, "too_slow": 408, "too_large": 413,
-    "host_refused": 421, "internal": 500}
+    "host_refused": 421, "internal": 500, "unavailable": 503}
 INTERNAL = "Cerebro could not answer this request: try it again, and if it fails again, read the serve output"
 JSON = b"application/json"
 

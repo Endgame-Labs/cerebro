@@ -462,6 +462,7 @@ class Cerebro:
             self._logins: dict[str, Callable[[str], list[str]]] = {}  # each source's login name, and how its kind reads it
             every = functools.partial(login_secrets, self._logins)
             self.every = EveryValue(self.secrets, every) if self.secrets is not None else None
+            self._masking: tuple[Any, Callable[[str], str]] = (None, self.mask)  # `mask_every`'s, and what it masks of
             try:
                 self.ours: Ours = read_ours(self.root)
             except WorkspaceError as error:  # reads go on: `status`, a pass and a compile name the fault
@@ -684,7 +685,9 @@ class Cerebro:
         if self.every is None:
             return self.mask
         every = self.every()
-        return lambda text: self.mask(every(text))
+        if self._masking[0] is not every:  # the same function while the values are, so a landing it masked is known
+            self._masking = (every, lambda text: self.mask(every(text)))
+        return self._masking[1]
 
     def mask_quoted(self, text: str) -> str:
         """A provider's reply that a failed model call quotes, masked of the values `mask_every` masks, whole and in

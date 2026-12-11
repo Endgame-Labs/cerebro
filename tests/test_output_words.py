@@ -1020,14 +1020,15 @@ def test_what_a_tell_whose_claim_was_taken_over_says_has_no_section_brain_or_pag
     assert len(said) == 2 and not [n for n in said if re.search(r"\b(sections?|brains?|pages?)\b", n, re.IGNORECASE)]
 
 
-def test_a_busy_stores_line_and_the_search_behind_note_say_no_section_brain_or_page() -> None:
+def test_a_busy_or_closed_stores_line_and_the_search_behind_note_say_no_section_brain_or_page() -> None:
     from pathlib import Path
 
     from cerebro.lookup import SEARCH_BEHIND
     from cerebro.store import busy_line
+    from cerebro.tokens import CLOSED
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    lines = [busy_line(Path(".cerebro/cerebro.sqlite")), busy_line(None), SEARCH_BEHIND]
+    lines = [busy_line(Path(".cerebro/cerebro.sqlite")), busy_line(None), SEARCH_BEHIND, CLOSED.decode()]
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 

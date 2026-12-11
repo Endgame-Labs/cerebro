@@ -1517,7 +1517,8 @@ def http_app(workspace: Cerebro, host: str = LOOPBACK, allowed: Sequence[str] | 
     mcp = server(workspace, calls=calls, reads_settings=False)
     app = framed(mcp.streamable_http_app(host=host, transport_security=checks, json_response=True))
     return Gate(beside(app, Api(ToolCalls(mcp))), tokens,
-                hosts=names, origins=listed, body_timeout=limits(workspace.settings)["body_timeout"])
+                hosts=names, origins=listed, body_timeout=limits(workspace.settings)["body_timeout"],
+                masks=workspace.mask_every)
 
 
 KEEP_ALIVE = 15.0  # seconds a reply may be under way before the client hears something

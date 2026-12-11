@@ -23,9 +23,10 @@ and Factoid's decision model reads it to give each fact its kind; an optional `g
 A kind's name is its class name in snake case, and is what an agent file filters on. A fact keeps the kind it was
 given: a record takes the kinds defined now when it is extracted again, and `kind_notices` says so.
 
-Calling Factoid: every call into it runs inside `_active`, under one lock, since Factoid keeps one active app for
-the whole process. Each model call reads its key as Cerebro reads keys, goes to the host the gateway names, and is
-held to a few tries and a time. What the calls spent comes back with the facts, for the ledger.
+Calling Factoid: every call into it runs inside `_active`, its workspace's app made active on its own thread, so two
+workspaces in one process never mix and a read never waits for a record's intake. Each model call reads its key as
+Cerebro reads keys, goes to the host the gateway names, and is held to a few tries and a time. What the calls spent
+comes back with the facts, for the ledger.
 
 Factoid keeps its data under the workspace's `.cerebro/factoid/`, and that holds each record's text: in its store,
 its chunk index and its log of model calls. A workspace's store may keep Factoid's store and index beside its own, as
@@ -1043,20 +1044,23 @@ def _factoids_own(error: Exception) -> bool:
 #: Where Factoid keeps its store, its index and its log of model calls, under the workspace folder.
 STATE = Path(".cerebro") / "factoid"
 
-# Factoid has one active app per process, and its worker threads read the last one made. Every call into Factoid
-# holds this lock, with its workspace's app made active first, so two workspaces in one process never mix.
+# Factoid falls back to the last app made on a thread that has none active. This lock holds while its list of apps
+# changes.
 _lock = threading.RLock()
+_making = threading.Lock()
 
 
 @contextmanager
 def _active(app: Any) -> Iterator[Any]:
-    """Make `app` Factoid's active app, and hold the lock while the caller works in it. The app moves to the end of
-    Factoid's list of apps rather than being added again, so the list does not grow with each call."""
+    """Make `app` Factoid's active app on this thread, and on the threads of Factoid's pool it starts, while the
+    caller works in it. The app moves to the end of Factoid's list of apps rather than being added again, so the list
+    does not grow with each call."""
     from factoid import runtime
 
     with _lock:
         runtime._global[:] = [other for other in runtime._global if other is not app]
-        runtime.use(app)
+        runtime._global.append(app)
+    with runtime.active(app):
         yield app
 
 
@@ -1092,6 +1096,9 @@ class FactoidExtraction(Extraction):
         self._client, self._mask, self._app, self._opening = client, mask, None, threading.Lock()
         self._in_database = False  # whether Factoid keeps its data in the store's database, as `_made` finds
         self._lock_ahead, self._failed = threading.RLock(), False
+        # each opening of Factoid's store and index, the calls that began on it and are under way, and the store and
+        # index of each earlier one, closed once no call that began on it or before it is under way
+        self._opened, self._calls, self._retired = 0, Counter[int](), {}
         self._flying: dict[str, threading.Event] = {}  # each request under way, by its key in Factoid's call log
 
     @property
@@ -1119,7 +1126,9 @@ class FactoidExtraction(Extraction):
         settings = type("WorkspaceSettings", (Settings,), {"models": self._models, "concurrency": at_once,
                                                            "data_dir": str(self.data), **given})
         make_folder(self.data)
-        with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its files or tables
+        # one app made at a time, since its files are made under the process's creation mask, and apart from `_lock`,
+        # since making it may wait on the network: `_active` lists it, should Factoid's own listing of it be lost
+        with _making, owner_only():
             try:
                 app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root)
             except PermissionError as error:
@@ -1148,21 +1157,27 @@ class FactoidExtraction(Extraction):
     @contextmanager
     def _in(self) -> Iterator[Any]:
         """Factoid's app made active, its store and index opened afresh first when a call in it failed, whatever
-        failed, so a database that dropped its connections is reached again by the next call. A failure the
+        failed, so a database that dropped its connections is reached again by the next call, and those it replaced
+        closed once the last call that began on them ends. A failure the
         workspace's store can name, as a lost connection, is said in the store's line, any other in one of its own. An
         app that does not open says its own line, and marks no call failed."""
         self.open()
-        if self._failed:
+        asked, new = self._failed, {}
+        if asked:  # opened outside `_lock`, which every workspace's calls take, since it may wait on the network
             fresh = self.store.facts_settings()
-            with _lock:
-                if "store" in fresh:
-                    self.app.store, held = fresh["store"].open(self.root), self.app.store
-                    held.close()
-                if "search" in fresh:
-                    self.app.index, held = fresh["search"], self.app.index
-                    held.close()
-            self._failed = False
-        try:
+            new = ({"store": fresh["store"].open(self.root)} if "store" in fresh else {}) | (
+                {"index": fresh["search"]} if "search" in fresh else {})
+        with _lock:
+            if asked and self._failed:
+                self._retired[self._opened] = [getattr(self.app, name) for name in new]
+                for name, opened in new.items():
+                    setattr(self.app, name, opened)
+                self._opened, self._failed, new = self._opened + 1, False, {}
+            mine = self._opened
+            self._calls[mine] += 1
+        try:  # counted from here, so the count falls whatever follows
+            for spare in new.values():  # another call opened them afresh first
+                spare.close()
             with _active(self.app) as app:
                 yield app
         except CerebroError:
@@ -1172,6 +1187,15 @@ class FactoidExtraction(Extraction):
             self._failed = True
             self.store.cursor()  # a store whose database dropped its connection raises its own line here
             raise Dropped(f"a facts call failed ({' '.join(str(error).split())})", self.store.docs_url) from error
+        finally:
+            with _lock:
+                self._calls[mine] -= 1
+                if not self._calls[mine]:
+                    del self._calls[mine]
+                # a call reads whichever store is open as it goes, so one that began earlier may hold a later one
+                for opened in [n for n in self._retired if not any(m <= n for m in self._calls)]:
+                    for held in self._retired.pop(opened):
+                        held.close()
 
     def _checked(self, post: Callable[..., Any]) -> Callable[..., Any]:
         """Factoid's client's `_post`, through which every model call goes, made to run the hooks of a call asked

@@ -124,10 +124,11 @@ def clean(text: str, *, images: tuple[str, ...] | frozenset[str] | set[str] | li
     allowed = frozenset(_key(url) for url in images)
     known = None if links is None else frozenset(_key(url) for url in links)
     top = min(max(top, 1), 5)
-    out = Cleaned(text)
+    out, cited = Cleaned(text), frozenset(cited)
+    labels = frozenset(label(id) for id in cited)  # each citation's, read at every marker
     for _ in range(ROUNDS):
         before = out.text
-        _Pass(out, allowed, known, top, frozenset(cited)).run()
+        _Pass(out, allowed, known, top, cited, labels).run()
         if out.text == before:
             break
     out.removed = list(dict.fromkeys(out.removed))
@@ -282,11 +283,11 @@ def label(id: str) -> str:
                    "".join(f"%{b:02X}" for b in c.encode()) for c in id)
 
 
-def _marker(inner: str, cited: frozenset[str]) -> str:
+def _marker(inner: str, cited: frozenset[str], labels: frozenset[str]) -> str:
     """What a citation's marker holding `inner` is written as: a label already written as it stands, the label of the
     citation it names, or, when it names no citation, the label `inner` would have. A label comes first, so landing
     what landed gives the same bytes; an id written as another cited id's label reads as that label."""
-    if inner in {label(id) for id in cited}:
+    if inner in labels:
         return inner
     if inner in cited:
         return label(inner)
@@ -448,8 +449,8 @@ def _language(info: str) -> str:
 
 class _Pass:
     def __init__(self, out: Cleaned, images: frozenset[str], links: frozenset[str] | None, top: int,
-                 cited: frozenset[str] = frozenset()):
-        self.out, self.images, self.links, self.top, self.cited = out, images, links, top, cited
+                 cited: frozenset[str], labels: frozenset[str]):
+        self.out, self.images, self.links, self.top, self.cited, self.labels = out, images, links, top, cited, labels
         self.refs: dict[str, dict[str, str]] = {}
 
     def remove(self, line: str) -> None:
@@ -1057,7 +1058,7 @@ class _Inline:
         inner = s[i + 1:close]
         after = close + 1
         if not image and MARKER.fullmatch(inner) and not s.startswith("(", after):
-            out.append(f"[^{_marker(inner[1:], self.p.cited)}]")  # a citation's marker, as its footnote is labelled
+            out.append(f"[^{_marker(inner[1:], self.p.cited, self.p.labels)}]")  # a citation's marker, as its footnote is labelled
             return after
         target = title = None
         tail_end = after

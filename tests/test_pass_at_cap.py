@@ -178,6 +178,29 @@ def test_a_model_with_no_price_is_no_cap_reached_and_still_fails(
     assert all("UnpricedModel" in why for key, why in result.failed.items() if key.startswith("sources/"))
 
 
+def test_records_that_wait_for_the_extraction_cap_take_no_turn_of_the_read(tmp_path: Path) -> None:
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
+    (space.root / "agents" / "reports" / "weekly.md").unlink()
+    space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
+    turns: list[str] = []
+    space.open().run_once(on=lambda event: turns.append(event.key) if (event.stage, event.kind) == ("distill", "heard")
+                          else None)
+    assert turns == ["things"]  # the first record met the cap, and the two after it wait with no turn
+
+
+def test_the_stop_line_counts_the_records_a_read_left_as_it_gave_way_to_compile(tmp_path: Path) -> None:
+    space = Workspace(tmp_path, "budget: { extraction_daily_usd: 50 }\n")
+    space.spent("2026-11-19T00:05:00Z", "extraction", 60.0)
+
+    def on(event: Any) -> None:  # the read runs past schedule.sources at its first record
+        if (event.stage, event.kind) == ("distill", "count"):
+            space.clock.at += timedelta(hours=1)
+
+    stopped = space.open().run_once(on=on)
+    assert any("paused for article compilation" in line for line in stopped.notices), stopped.notices
+    assert stopped.stops == ["Daily extraction budget: $60.00 of $50.00 spent at 00:05 UTC. 3 records wait."]
+
+
 def test_a_later_pass_that_took_the_waiting_records_drops_their_count(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     space = Workspace(tmp_path, "budget: { extraction_daily_usd: 5, compilation_daily_usd: 15 }\n")

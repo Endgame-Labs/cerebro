@@ -734,8 +734,7 @@ class Metered(Extraction):
     def __init__(self, handler: Extraction, ledger: Ledger, model: ModelSpec, clock: Callable[[], datetime], *,
                  lacking: Callable[[], str] = lambda: ""):
         self.handler, self.ledger, self.model, self.clock, self.lacking = handler, ledger, model, clock, lacking
-        # one call at a time, as the facts layer runs them anyway, so a call is checked when it starts, not before
-        # it waits behind another
+        # one extraction at a time, so it is checked when it starts, not before it waits behind another
         self._one = threading.Lock()
 
     def extract(self, record: Record) -> Extracted:
@@ -773,15 +772,15 @@ class Metered(Extraction):
         if len(text) > SEARCH_CHARS:
             raise BudgetError(f"a facts search takes at most {SEARCH_CHARS} characters, and this one has "
                               f"{len(text)}: search by a few words")
-        with self._one:
-            self.ledger.check("extraction", self.clock(), self.model)
-            spent = Extracted([])
-            try:
+        self.ledger.check("extraction", self.clock(), self.model)
+        spent = Extracted([])
+        try:
+            with self.ledger.held(self.model, self.clock, "search"):  # counted apart from an extraction beside it
                 hits, spent = self.handler.search_spent(text, top_k, **options)
-                return hits
-            except ExtractionFailed as error:  # a search that failed after its calls still spent them
-                spent = error.spent
-                raise
-            finally:
-                if spent.input_tokens or spent.output_tokens:
-                    self.ledger.record_extracted(self.clock(), self.model, spent, "search")
+            return hits
+        except ExtractionFailed as error:  # a search that failed after its calls still spent them
+            spent = error.spent
+            raise
+        finally:
+            if spent.input_tokens or spent.output_tokens:
+                self.ledger.record_extracted(self.clock(), self.model, spent, "search")
