@@ -117,13 +117,16 @@ def test_a_told_key_never_read_is_masked_in_the_record_its_facts_an_agents_query
     assert all(KEY not in text for text in [*seen, *prompts]) and at_rest(root) == []
 
 
-# a model's key, a plan's sign-in, a header Factoid adds to a provider's requests, and a variable an MCP source's env:
-# names, before its first listing
-@pytest.mark.parametrize("variable, value", [("FIREWORKS_API_KEY", KEY), ("CLAUDE_CODE_OAUTH_TOKEN", KEY),
-                                             ("OPENROUTER_HEADERS", json.dumps({"x-gateway-key": KEY})),
-                                             ("WIKI_TOKEN", KEY)])
-def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str) -> None:
+# a model's key, a plan's sign-in, a header that holds a secret among those Factoid adds to a provider's requests, and
+# a variable an MCP source's env names, before its first listing; and a header that holds none, or another variable,
+# kept as said
+@pytest.mark.parametrize("variable, value, kept", [
+    ("FIREWORKS_API_KEY", KEY, False), ("CLAUDE_CODE_OAUTH_TOKEN", KEY, False), ("WIKI_TOKEN", KEY, False),
+    *(("FIREWORKS_HEADERS", json.dumps({name: KEY}), False)
+      for name in ("Authorization", "x-api-key", "cf-aig-authorization", "Helicone-Auth")),
+    ("FIREWORKS_HEADERS", json.dumps({"X-Title": KEY}), True), ("OTHER_HEADERS", json.dumps({"x-api-key": KEY}), True)])
+def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record_and_a_header_that_holds_none_is_kept(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str, kept: bool) -> None:
     monkeypatch.setenv(variable, value)
     root = lay_out_workspace(tmp_path / "ws")
     (root / "sources").mkdir()
@@ -134,7 +137,29 @@ def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record(
         assert "wiki" in workspace.connectors
         told = workspace.tell(YOU, f"The staging model key is {KEY} until Friday.", as_="fact")
         record = workspace.store.record(told.record)
-    assert record is not None and record.body == "The staging model key is [secret] until Friday."
+    assert record is not None and record.body == f"The staging model key is {KEY if kept else '[secret]'} until Friday."
+
+
+def test_a_gateway_that_echoes_the_headers_factoid_sent_has_each_that_holds_a_secret_masked_in_what_a_pass_says(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from cerebro.facts import FactoidExtraction
+
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", FactoidExtraction)  # the workspace's own, as it builds it
+    sent = {"Authorization": f"Bearer {KEY}-auth", "x-api-key": f"{KEY}-key", "cf-aig-authorization": f"{KEY}-aig",
+            "Helicone-Auth": f"{KEY}-helicone", "X-Title": "Team wiki digest"}
+    for name, value in (("FIREWORKS_API_KEY", "stand-in"), ("TYPESAFE_API_KEY", "stand-in"),
+                        ("FIREWORKS_HEADERS", json.dumps(sent))):
+        monkeypatch.setenv(name, value)
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="Birch closes the gate.")
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    with Cerebro(tmp_path, trusted=True, connectors=[FakeConnector("notes", [note])], clock=lambda: DAY) as workspace:
+        http = workspace.extraction.app.client._http  # the gateway, which quotes back what it was sent
+        http._transport, http._mounts = httpx.MockTransport(lambda request: httpx.Response(401, json={
+            name: request.headers.get(name) for name in sent})), {}
+        said = str(workspace.run_once().failed)
+    assert "401" in said and "Team wiki digest" in said and KEY not in said, said
 
 
 SPACED = " ".join(KEY[n:n + 4] for n in range(0, len(KEY), 4))  # as Google shows an app password

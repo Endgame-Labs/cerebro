@@ -411,17 +411,21 @@ def _decisions(name: str, entries: Any) -> list[str | Decision] | None:
             for e in entries if isinstance(e, (str, dict))]
 
 
+SECRET_HEADER = re.compile("auth|key|token|secret|password|cookie", re.IGNORECASE)  # in the name of a header that holds a secret
+
+
 def environment_mask() -> Mask:
     """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, of each
-    value of the headers Factoid adds to a provider's requests from its `<PROVIDER>_HEADERS`, and of every token by
-    its shape: what masks a line even when no workspace opens. Every such variable is read, whatever provider it
-    names, so Factoid's own list is not loaded for a command that reads no facts."""
+    value of a header that holds a secret, by its name, among those Factoid adds to the requests of a provider Cerebro
+    uses from its `<PROVIDER>_HEADERS`, and of every token by its shape: what masks a line even when no workspace
+    opens. Any other header's value, such as a title, stays readable."""
     mask = Mask()
     mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
-    for name, given in os.environ.items():
+    for name in PROVIDERS:
         with contextlib.suppress(ValueError):  # not JSON: Factoid refuses it in a line that never quotes it
-            if name.endswith("_HEADERS") and isinstance(headers := json.loads(given or "{}"), dict):
-                mask.add(*(str(value) for value in headers.values()))
+            headers = json.loads(os.environ.get(f"{name.upper().replace('-', '_')}_HEADERS") or "{}")
+            if isinstance(headers, dict):
+                mask.add(*(str(value) for header, value in headers.items() if SECRET_HEADER.search(str(header))))
     return mask
 
 
