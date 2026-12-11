@@ -64,10 +64,11 @@ CONNECTIONS = 4  # the most a store holds at once: it bounds what a hosted datab
 # never hangs: in seconds, but tcp_user_timeout in milliseconds, as libpq reads them. `lively` adds them.
 LIVENESS = {"connect_timeout": 10, "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
             "keepalives_count": 3, "tcp_user_timeout": 60_000}
-# Each session's setup, in its first statement: probes from the server, so one whose client went quiet mid-write, as a
-# laptop asleep does, ends in about two minutes and lets go of the write lock.
-SESSION = "set tcp_keepalives_idle = 60; set tcp_keepalives_interval = 10; set tcp_keepalives_count = 6"
 PATH = "select set_config('search_path', 'cerebro', true)"  # the store's schema, for the transaction it runs in
+# A write's setup: its path, and probes from the server, so one whose client went quiet mid-write, as a laptop asleep
+# does, ends in about two minutes and lets go of the write lock. Each lasts the transaction alone.
+WRITING = (PATH + ", set_config('tcp_keepalives_idle', '60', true), set_config('tcp_keepalives_interval', '10', true), "
+           "set_config('tcp_keepalives_count', '6', true)")
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
 
 
@@ -205,13 +206,11 @@ class PostgresStore(Store):
                                   f"{self.workspace}: give each workspace a database of its own")
 
     def _stamped(self) -> dict[str, str] | None:
-        """The stamp, read as the session is set up, in one round trip: None where no table holds one."""
+        """The stamp, in one round trip: None where no table holds one."""
         with self._connection() as db:
             try:
-                return db.execute(f"select coalesce(json_object_agg(key, value), '{{}}') from cerebro.meta; {SESSION}"
-                                  ).fetchone()[0]
-            except errors.UndefinedTable:  # one batch: the setup it ran was undone with it
-                db.execute(SESSION)
+                return db.execute("select coalesce(json_object_agg(key, value), '{}') from cerebro.meta").fetchone()[0]
+            except errors.UndefinedTable:
                 return None
 
     def _meta(self) -> dict[str, str] | None:
@@ -292,7 +291,7 @@ class PostgresStore(Store):
         try:
             with db.pipeline() as self._inside.pipeline:
                 db.execute("begin")
-                db.execute(PATH)
+                db.execute(WRITING)
                 try:
                     self._take_lock(db)
                     yield
@@ -435,7 +434,6 @@ class PostgresStore(Store):
                     conn = None
                 if conn is None:
                     conn = connected(self.dsn)
-                    conn.execute(SESSION)
                 self._inside.conn, self._inside.depth = conn, 0
             yield conn
         except errors.UndefinedTable as error:

@@ -229,9 +229,14 @@ def test_a_database_with_no_vector_extension_is_refused_before_any_table_is_made
 
 def test_a_store_finds_its_tables_on_any_session_a_pooler_hands_it_and_names_a_table_that_is_gone(
         dsn: str, wires: list[Wire]) -> None:
+    import threading
+
     def handed_over() -> None:  # as a pooler in transaction mode runs the next transaction on another connection
-        for wire in wires:
+        for wire in wires:  # which would carry what this session set on to another client
             if not wire.closed:
+                kept = wire.conn.pgconn.exec_(b"select string_agg(name, ' ') from pg_settings where source = 'session' "
+                                              b"and (name, setting) <> ('search_path', 'public')").get_value(0, 0)
+                assert kept is None, kept
                 wire.conn.pgconn.exec_(b"set search_path to public")
 
     store = PostgresStore(dsn, "wiki-1")
@@ -243,6 +248,13 @@ def test_a_store_finds_its_tables_on_any_session_a_pooler_hands_it_and_names_a_t
     handed_over()
     with store.ahead(lambda: store.article("things/a")):
         assert store.article("things/a") is not None
+    handed_over()
+    with store.exclusive():  # the write holds its connection, so a read on another thread opens a new one
+        reader = threading.Thread(target=store.state, args=("n",))
+        reader.start()
+        reader.join(10)
+    handed_over()
+    assert len(wires) == 2
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute("drop table cerebro.state")
     with pytest.raises(SchemaError) as refused, store.exclusive():  # its last statement fails: all of it is undone
