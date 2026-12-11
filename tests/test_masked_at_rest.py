@@ -117,11 +117,14 @@ def test_a_told_key_never_read_is_masked_in_the_record_its_facts_an_agents_query
     assert all(KEY not in text for text in [*seen, *prompts]) and at_rest(root) == []
 
 
-# a model's key, a plan's sign-in, and a variable an MCP source's env: names, before its first listing
-@pytest.mark.parametrize("variable", ["FIREWORKS_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "WIKI_TOKEN"])
+# a model's key, a plan's sign-in, a header Factoid adds to a provider's requests, and a variable an MCP source's env:
+# names, before its first listing
+@pytest.mark.parametrize("variable, value", [("FIREWORKS_API_KEY", KEY), ("CLAUDE_CODE_OAUTH_TOKEN", KEY),
+                                             ("FIREWORKS_HEADERS", json.dumps({"x-gateway-key": KEY})),
+                                             ("WIKI_TOKEN", KEY)])
 def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str) -> None:
-    monkeypatch.setenv(variable, KEY)
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str) -> None:
+    monkeypatch.setenv(variable, value)
     root = lay_out_workspace(tmp_path / "ws")
     (root / "sources").mkdir()
     (root / "sources" / "wiki.yaml").write_text(

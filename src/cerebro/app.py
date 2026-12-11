@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import html
+import json
 import os
 import re
 import sys
@@ -411,10 +412,17 @@ def _decisions(name: str, entries: Any) -> list[str | Decision] | None:
 
 
 def environment_mask() -> Mask:
-    """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, and of
-    every token by its shape: what masks a line even when no workspace opens."""
+    """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, of each
+    value of the headers Factoid adds to a provider's requests from its `<PROVIDER>_HEADERS`, and of every token by
+    its shape: what masks a line even when no workspace opens."""
+    from factoid.models import PROVIDERS as FACTS_PROVIDERS
+
     mask = Mask()
     mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
+    for provider in FACTS_PROVIDERS.values():
+        with contextlib.suppress(ValueError):  # not JSON: Factoid refuses it in a line that never quotes it
+            if isinstance(headers := json.loads(os.environ.get(provider.headers_env) or "{}"), dict):
+                mask.add(*(str(value) for value in headers.values()))
     return mask
 
 
