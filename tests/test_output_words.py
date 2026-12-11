@@ -1594,7 +1594,7 @@ def test_the_lines_init_says_of_a_store_and_its_login_say_no_section_brain_or_pa
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     lines = [line.format("PostgreSQL", "postgres", "/home/you/wikis/team-wiki") for line in (STORE_LOGIN, FIRST_WAITS)]
-    lines += [STORE_KEPT.format("PostgreSQL"), DAYS_NOT_KEPT.format(7, "PostgreSQL", "/home/you/wikis/team-wiki"),
+    lines += [STORE_KEPT.format("PostgreSQL"), DAYS_NOT_KEPT.format(7, "PostgreSQL"),
               *(str(refused(psycopg.OperationalError(driver), "")) for driver in (
         "password authentication failed", "Connection refused", 'database "wiki" does not exist', "SSL required")),
               str(refused(psycopg.ProgrammingError('missing "=" after "x"'), ""))]

@@ -112,13 +112,12 @@ def test_init_with_a_store_and_preview_days_begins_the_first_run_once_its_login_
 
     root = shelf(tmp_path, monkeypatch)
     done = run("init", str(root), "--store", "shelf", "--template", "gtm", "--preview-days", "7", input=LOGIN + "\n")
-    assert done.exit_code == 0, done.output
+    assert done.exit_code == 0 and DAYS_NOT_KEPT.format(7, "Shelf DB") not in done.output, done.output
     assert ShelfStore.held[root.resolve()].state(KEY)["days"] == 7
     other = tmp_path / "other-wiki"
     refused = run("init", str(other), "--store", "shelf", "--template", "gtm", "--preview-days", "7",
                   input="shelf://other\n")
-    assert refused.exit_code == 1 and refused.output.splitlines()[1] == DAYS_NOT_KEPT.format(
-        7, "Shelf DB", shell_path(other.resolve())), refused.output
+    assert refused.exit_code == 1 and refused.output.splitlines()[1] == DAYS_NOT_KEPT.format(7, "Shelf DB"), refused.output
 
 
 @pytest.mark.parametrize(("store", "piped"), [([], LOGIN), (["--store", "shelf"], None)],
