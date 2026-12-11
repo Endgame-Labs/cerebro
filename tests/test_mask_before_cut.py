@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 
 import pytest
-from conftest import DESK, desk
+from conftest import DESK, desk, requests_logged
 from pydantic import BaseModel
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
@@ -1794,7 +1794,7 @@ def test_the_store_keeps_no_part_of_a_record_a_files_header_or_an_argument_key_w
         with serving(workspace) as client:
             client.post("/api/v1/query", json={"from": "facts", f"y {values['api_key']}": "1"},
                         headers={"Authorization": f"Bearer {token}"})
-        logged = [r.data for r in workspace.store.rows("mcp-requests")]
+        logged = [r.data for r in requests_logged(workspace.store)]
     kept = "\n".join(p.read_bytes().decode("utf-8", "replace") for p in (root / ".cerebro").rglob("*") if p.is_file())
     assert len(logged) == 2 and not [p for p in places if values[p] in kept]
 
