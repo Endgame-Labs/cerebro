@@ -806,7 +806,7 @@ def test_a_first_run_begun_with_its_days_keeps_them_with_its_session(tmp_path: P
         assert workspace.store.state(KEY)["days"] == 7 and {f.record for f in workspace.extraction.facts()} == set()
 
 
-def test_a_first_run_the_cap_cut_with_nothing_proposed_begins_again_at_the_next_run_with_its_days(
+def test_a_first_run_the_cap_cut_with_nothing_proposed_begins_again_with_its_days_or_the_days_a_person_gives(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.first_run import begin
 
@@ -824,6 +824,8 @@ def test_a_first_run_the_cap_cut_with_nothing_proposed_begins_again_at_the_next_
         run(workspace, choose=Choices.starter)
         assert len(script.ran) > 1  # a new first run asks its curators again
         assert workspace.store.state(KEY)["days"] == 30
+        begin(workspace, 7)  # as the walk run again begins it, with the days it asked
+        assert workspace.store.state(KEY)["days"] == 7
 
 
 def test_a_list_the_cap_cut_and_a_person_rejected_whole_ends_the_first_run(tmp_path: Path) -> None:

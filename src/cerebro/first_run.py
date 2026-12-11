@@ -636,7 +636,7 @@ def _curated(article: Any, curators: set[str]) -> bool:
     return by.kind != "person" and not (by.kind == "agent" and by.name not in curators)
 
 
-def begin(workspace: Cerebro, days: int = PREVIEW_DAYS) -> dict[str, Any] | None:
+def begin(workspace: Cerebro, days: int | None = None) -> dict[str, Any] | None:
     """The first run's session, begun when the workspace is in its first run and has none yet, to preview `days`, or
     None."""
     session = _state(workspace)
@@ -644,7 +644,7 @@ def begin(workspace: Cerebro, days: int = PREVIEW_DAYS) -> dict[str, Any] | None
         return session if session.get("status") != "done" else None
     if session is None and not in_first_run(workspace):
         return None
-    days = int((session or {}).get("days") or days)  # a first run begun again keeps the days the person chose
+    days = days or int((session or {}).get("days") or PREVIEW_DAYS)  # none given: the days the person chose before
     session = {"status": "discovering", "at": stamp(workspace.clock()), "days": days, "read": False, "todo": None,
                "runs": [], "lists": {}, "unfinished": [], "raised": 0.0, "stopped": "", "cut": []}
     _save(workspace, session)
