@@ -224,13 +224,21 @@ def _kind(kind: str) -> str:
     return f"article.{plain}" if f"article.{plain}" in KINDS else plain
 
 
+def _kind_of(data: dict[str, Any]) -> str:
+    return _kind(str(data.get("kind", "")))
+
+
+def _status_of(data: dict[str, Any]) -> str:
+    return str(data.get("status") or WAITING)
+
+
 def proposal_from(data: dict[str, Any]) -> Proposal:
     """A proposal from its latest row, which may hold fewer fields."""
     by = _who(data.get("by")) or Caller("", "agent")
-    return Proposal(id=str(data["id"]), kind=_kind(str(data.get("kind", ""))), target=str(data.get("target", "")),
+    return Proposal(id=str(data["id"]), kind=_kind_of(data), target=str(data.get("target", "")),
                     by=by, at=str(data.get("at", "")), payload=dict(data.get("payload") or {}),
                     cites=[str(c) for c in data.get("cites") or []],
-                    reason=str(data.get("reason", "")), status=str(data.get("status") or WAITING),
+                    reason=str(data.get("reason", "")), status=_status_of(data),
                     decided_by=_who(data.get("decided_by")), decided_at=str(data.get("decided_at", "")),
                     decision_reason=str(data.get("decision_reason", "")),
                     applied=dict(data.get("applied") or {}))
@@ -240,8 +248,7 @@ def proposals(store: Store, status: str | None = None, kind: str | None = None) 
     """Every proposal at its latest row, oldest first, or those of one status, or of one kind: a row is read as a
     proposal only once it is kept."""
     return [proposal_from(row.data) for row in store.latest("proposals")
-            if (status is None or str(row.data.get("status") or WAITING) == status)
-            and (kind is None or _kind(str(row.data.get("kind", ""))) == kind)]
+            if (status is None or _status_of(row.data) == status) and (kind is None or _kind_of(row.data) == kind)]
 
 
 def propose(store: Store, proposal: Proposal) -> Proposal:
