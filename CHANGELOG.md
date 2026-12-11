@@ -22,7 +22,7 @@ What changed in each release, newest first.
 - `changed_since(cursor)` now must return your store's own cursor with what changed, even when it is below the one passed, as after a restore. Cerebro calls it after every MCP call that succeeds.
 - A tell's reply no longer lists `facts`, in Python (`TellResult.facts` is gone), over MCP, or from `POST /api/v1/tell`. Read the record by its id to get them once they're in. In Python, they're in once `with Cerebro(...)` ends or `close()` returns.
 - A tell's reply says its facts did not come out yet only when that is known before it answers, as with a spent cap or a missing key. When they fail after it answers, `cerebro status` lists the tell, and the next pass turns it into facts.
-- A store class with its own `ahead(*reads)` is now handed `changed_since` and `state` together after every MCP call, so its `changed_since` must work inside that block. The Postgres store's `ahead` runs each read once with no rows to learn its queries, and its `changed_since` now copes with that.
+- A store class with its own `ahead(*reads)` is now handed `changed_since` and `state` together after every MCP call. If your `ahead` runs each read once to learn its queries before it has rows, your `changed_since` must cope with no rows then. If it raises, the note of proposals waiting drops out of every reply, and the server's log warns.
 
 ## 0.1.12
 
