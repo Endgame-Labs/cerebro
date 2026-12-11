@@ -17,7 +17,7 @@ import secrets
 import selectors
 import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -305,7 +305,8 @@ class PostgresStore(Store):
             depth = self._inside.depth
             self._inside.depth += 1
             try:
-                with self._savepoint(db, depth) if depth else self._locked(db):
+                with self._locked(db) if not depth else nullcontext() if getattr(self._inside, "whole", False) \
+                        else self._savepoint(db, depth):
                     yield db
             finally:
                 self._inside.depth -= 1
@@ -414,6 +415,18 @@ class PostgresStore(Store):
             yield
         finally:
             self._inside.answers = None
+
+    @contextmanager
+    def whole_write(self) -> Iterator[None]:
+        """A nested write in the block takes no savepoint, so nothing waits for the server between the lock and the
+        commit but a read."""
+        before = getattr(self._inside, "whole", False)
+        self._inside.whole = True
+        try:
+            with self._tx():
+                yield
+        finally:
+            self._inside.whole = before
 
     def _all(self, sql: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:
         if (planned := getattr(self._inside, "planned", None)) is not None:

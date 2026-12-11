@@ -849,7 +849,7 @@ class _Curation:
         may answer that asks for the same act, checked before anything is filed: each row the act files cites them,
         and they are accepted with it or wait with it. The act reads the store as it lands, in one write. Its reply
         gives the ids it took."""
-        with self.store.exclusive():
+        with self.store.whole_write():
             rows = {p.id: p for p in proposals(self.store)} if ids else {}
             named = cited(rows.values()) | for_a_person(self.store, rows.values()) if ids else set()
             if wrong := [id for id in ids or [] if id not in rows or not self.may_answer(rows[id], named)]:

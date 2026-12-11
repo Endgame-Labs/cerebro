@@ -608,6 +608,11 @@ class Store:
         nest. `decide` reads a proposal's state and applies it inside one, so a proposal is applied once."""
         raise NotImplementedError
 
+    def whole_write(self) -> AbstractContextManager[None]:
+        """`exclusive`, but a nested write in the block that fails undoes the whole block, so a store may send the
+        block's writes together and read what they say at its end. The default is `exclusive`."""
+        return self.exclusive()
+
     # -- what the facts layer dropped
     def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
         """Keep what the facts layer's checks dropped from one document at its last extraction, in place of what was

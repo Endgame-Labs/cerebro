@@ -144,6 +144,7 @@ Each of these has a default that works. Override one when your store can do bett
 | `brief_wait(seconds)` | Writes wait as long as they always do | Cap how long this thread's writes wait, then raise `StoreBusy`, so a read never waits behind a run |
 | `states(keys)` | Reads each key with `state` | Read them all at once, such as in one query, since `cerebro status` reads many |
 | `ahead(*reads)` | Each read asks the store itself | Send the queries the reads make together, such as in one pipeline, and answer each read in the block from them once, since `read` makes several |
+| `whole_write()` | Runs `exclusive()` | Skip each nested write's own undo point, so the block's writes go out together and only a read waits. A nested write that fails then undoes the whole block |
 | `writer()` | Returns this store | Return a second connection, for the thread that logs requests after it answers them |
 | `search_index()` | An index in memory, built again at each start | Return a `DurableIndex` your store keeps |
 | `facts_settings()` | Factoid keeps its own files under `.cerebro/factoid/` | Return Factoid's `store` and `search` settings, so Factoid keeps its data beside yours |

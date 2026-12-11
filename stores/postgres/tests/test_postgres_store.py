@@ -331,6 +331,14 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
             store.append("proposals", {"id": "p_1"})
 
     assert cost(nested) == 6  # the lock, each nested write's end, the read, the row's seq, the commit
+
+    def whole() -> None:
+        with store.whole_write():
+            store.set_state("a", 2)
+            store.state("a")
+            store.append("proposals", {"id": "p_2"})
+
+    assert cost(whole) == 4  # the lock, the read, the row's seq, the commit
     assert len(opened) == 1
     out.close()
 
@@ -668,6 +676,18 @@ def test_a_nested_write_the_server_refuses_is_undone_alone_and_the_write_around_
             store.keep_drops("doc", {"dropped": 1})
         store.set_state("c", 1)
     assert (store.state("a"), store.state("c"), store.drops()) == (1, 1, {})
+
+
+def test_a_nested_write_the_server_refuses_in_a_whole_write_undoes_all_of_it(store: PostgresStore, dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("create function cerebro.refuse() returns trigger language plpgsql as $$ begin raise exception "
+                   "'refused'; end $$; create trigger refuse before insert on cerebro.drops for each row execute "
+                   "function cerebro.refuse()")
+    with pytest.raises(StoreError, match="^refused$"), store.whole_write():
+        store.set_state("a", 1)
+        store.keep_drops("doc", {"dropped": 1})
+        store.set_state("c", 1)
+    assert (store.state("a"), store.state("c"), store.drops()) == (None, None, {})
 
 
 def test_a_write_that_stops_with_a_refused_statement_unread_hands_the_next_call_a_sound_connection(
