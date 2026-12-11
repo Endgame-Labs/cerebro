@@ -40,7 +40,7 @@ from cerebro.fakes import FakeDecider, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.lookup import OPERATIONS
 from cerebro.mcp import server
 from cerebro.reach import keyed
-from cerebro.records import Proposal, Record, propose
+from cerebro.records import Proposal, Record, propose, told_landed
 from cerebro.search import DurableIndex, Index
 from cerebro.store import SQLiteIndex, Store
 from cerebro.trust import trust
@@ -56,7 +56,7 @@ BUDGETS = {
     "secrets unset": (1, 4, 0), "serve": (1, 164, 44), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
     "status": (1, 44, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
     "tools": (1, 9, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
-    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 9, 0), "mcp tell": (0, 28, 37),
+    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 9, 0), "mcp tell": (0, 30, 37),
     "mcp query matching": (0, 20, 0), "mcp decide": (0, 22, 1), "mcp retract": (0, 17, 32), "mcp admit": (0, 19, 0),
     "mcp edit": (0, 17, 0), "mcp archive": (0, 18, 0), "mcp merge": (0, 22, 0), "mcp split": (0, 24, 0),
 }
@@ -207,13 +207,17 @@ def _tool(case: str, root: Path) -> tuple[bool, str]:
     name = case.split()[0]
 
     async def run() -> Any:
-        async with Client(server(cli.open_workspace(root), clock=lambda: NOW)) as client:
+        workspace = cli.open_workspace(root)
+        async with Client(server(workspace, clock=lambda: NOW)) as client:
             args = TOOL_ARGS.get(case, {})
             if name == "retract":
                 told = await client.call_tool("tell", TOOL_ARGS["tell"])
+                told_landed(workspace.store)
                 args = {"id": told.structured_content["record"]}
             tally.clear()
-            return await client.call_tool(name, args)
+            reply = await client.call_tool(name, args)
+            told_landed(workspace.store)  # a tell's facts, which come out after it answers, count as its calls
+            return reply
 
     reply = anyio.run(run)
     return not reply.is_error, reply.content[0].text

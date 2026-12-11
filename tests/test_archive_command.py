@@ -21,7 +21,7 @@ from cerebro.cli import main
 from cerebro.curate import run_curator, yes_left
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
 from cerebro.lookup import reads
-from cerebro.records import Proposal, proposals, propose
+from cerebro.records import Proposal, proposals, propose, told_landed
 
 
 def cited(prompt: str) -> dict[str, str]:
@@ -184,8 +184,10 @@ def test_its_parts_facts_claims_keys_and_runs_stay_and_its_copy_goes(
                           as_="fact")
         workspace.store.set_field("things/blue-widget", "colour", Property("blue", Caller("you", "person"), AT))
         workspace.store.append("agent-runs", {"agent": "things/article", "target": "things/blue-widget", "status": "done"})
+        told_landed(workspace.store)
+        gave = [f.id for f in workspace.extraction.facts(record=told.record)]
         facts = workspace.lookup.read(Caller("compile", "agent"), ["things/blue-widget"]).facts
-        assert told.facts and facts
+        assert gave and facts
         mirror(workspace.store.article("things/blue-widget"), w.root, facts=facts, zone=workspace.zone)
     w.archive("things/blue-widget")
     copy = w.root / "articles" / "things" / "blue-widget.md"
@@ -195,7 +197,7 @@ def test_its_parts_facts_claims_keys_and_runs_stay_and_its_copy_goes(
     with w.open() as workspace:
         article = workspace.store.article("things/blue-widget")
         assert article.identity.status == "archived" and [s.by for s in article.compilations] == ["things/article"]
-        assert set(told.facts) <= {f.id for f in reads(workspace.store, workspace.extraction, "things/blue-widget")}
+        assert set(gave) <= {f.id for f in reads(workspace.store, workspace.extraction, "things/blue-widget")}
         assert article.properties["colour"].value == "blue"
         assert article.identity.keys["code"] == ["bw-1"]
         assert workspace.store.rows("agent-runs")[0].data["agent"] == "things/article"
@@ -214,7 +216,8 @@ def test_new_facts_and_a_pass_leave_it_out_and_an_admit_brings_it_back(
                  agent_run=ScriptedRun(cited)) as workspace:
         for id, said in (("things/blue-widget", "Blue Widget shipped a new run."),
                          ("things/red-widget", "Red Widget shipped a new run.")):
-            assert workspace.tell(Caller("you", "person"), said, target=id, as_="fact").facts
+            assert workspace.tell(Caller("you", "person"), said, target=id, as_="fact").record
+        told_landed(workspace.store)
         passed = workspace.run_once(scheduled=True)
     assert "things/red-widget" in passed.compiled, passed  # the pass ran the collection's writer
     assert "things/blue-widget" not in passed.compiled

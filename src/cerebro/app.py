@@ -39,6 +39,7 @@ from .apps import App, Exposed, bind, check_apps, collect
 from .article import Identity, made_by_its_agent, pending
 from .bridge import Bridge, Refused
 from .budget import LAYERS, Held, Ledger, Metered, Spend
+from .budget import stop as stop_calls
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
@@ -93,7 +94,7 @@ from .project import (
     read_ours,
 )
 from .reach import depth_of, reach_of, reads_of, unread_first
-from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
+from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_landed, told_waiting
 from .reply import outside
 from .rerank import RERANK_CALL_SECONDS, DecisionReranker, read_rerank
 from .run import (
@@ -645,7 +646,12 @@ class Cerebro:
 
     def close(self) -> None:
         """Close the store, the Factoid app the workspace built, if it built one, every MCP session a source opened, and
-        the HTTP client if one was opened here."""
+        the HTTP client if one was opened here, once the facts of the tells it answered have come out."""
+        try:
+            told_landed(self.store)
+        except BaseException:  # a Ctrl-C: no model call starts after it, and each tell left waits for the next pass
+            stop_calls(self.store)
+            raise
         if self._own_extraction and self.extraction is not None:
             self.extraction.close()  # type: ignore[attr-defined]
         landed(self.store)  # the request log rows still being written land before the store closes

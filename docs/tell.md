@@ -9,14 +9,11 @@ From the command line, `cerebro tools tell` tells the wiki as you, the workspace
 ```text
 $ cerebro tools tell --json '{"text": "The Atlas launch moved again, to 16 December.", "target": "projects/atlas", "as": "fact"}'
 {
-  "record": "r_f80dbd52d80e",
-  "facts": [
-    "fact_hz1htqj82h33thwx0e"
-  ]
+  "record": "r_f80dbd52d80e"
 }
 ```
 
-The words are kept whole as the record `r_f80dbd52d80e`, and the fact links to Atlas. Atlas's agent sees the fact on its next run and rewrites the article, as `cerebro serve --once` shows:
+The words are kept whole as the record `r_f80dbd52d80e`. Cerebro draws its facts right after it answers, and they link to Atlas. To see them, `read` the record's id. Atlas's agent sees the fact on its next run and rewrites the article, as `cerebro serve --once` shows:
 
 ```text
 due       projects/atlas: change
@@ -76,9 +73,6 @@ $ cerebro tools tell --json '{"text": "Lead with the launch date.", "target": "p
 $ cerebro tools tell --json '{"text": "The security review finished on 3 December. Say who owns each step.", "target": "projects/atlas"}'
 {
   "record": "r_9b8922533a25",
-  "facts": [
-    "fact_k35jb6fak7gn3x2etn"
-  ],
   "proposals": [
     "p_3dcac100c835"
   ],
@@ -176,4 +170,5 @@ A request into a collection with no curator is refused, since nothing would carr
 - **Give a `target` when you can.** A fact with no target still goes on the record, but it carries no article's keys, so no `about: this` line reads it.
 - **An unknown target is refused,** as `tell: target projects/borealis is no article: find it first, or leave target out`. Find the article first with `find`.
 - **One request waits once.** Asking again for a change that already waits is refused, and names the waiting proposal.
+- **Facts come out right after the reply.** If an MCP client that runs `cerebro mcp` ends its session within about 2 seconds of a tell, they come out at the next pass instead, and `cerebro status` lists the tell until then.
 - **Long documents belong in a source,** such as a file under `local/`, not in a tell.

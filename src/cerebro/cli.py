@@ -4510,6 +4510,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     from . import latest
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
+    from .records import told_landed
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback
 
     given, at = _where_served(workspace.settings, host, port)
@@ -4653,8 +4654,8 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
         loop.join(left())
         if loop.is_alive():
             ending(1 if failed else 130, why)  # the pass outlasted its grace: the process ends now
-        if server and server[0].calls.running():
-            ending(1 if failed else 0, why)  # a tool call the stop could not cancel, its caller cut off already
+        if server and server[0].calls.running() or not told_landed(workspace.store, left()):
+            ending(1 if failed else 0, why)  # a tool call or a tell's facts the stop could not cancel
         for number, handler in previous.items():  # after a stop, a further signal ends the process by itself
             ending_by = not failed and handler in (signal.SIG_DFL, signal.default_int_handler)
             signal.signal(number, signal.SIG_DFL if ending_by else handler)

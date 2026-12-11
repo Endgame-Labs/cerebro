@@ -20,7 +20,7 @@ from cerebro.article import Identity
 from cerebro.facts import Extracted, ExtractionFailed
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import reads
-from cerebro.records import CLAIMED, RETRY, TOLD
+from cerebro.records import CLAIMED, RETRY, TOLD, told_landed
 
 YOU = Caller("you", "person")
 HERE = Path(__file__).resolve().parent
@@ -169,6 +169,77 @@ def test_a_pass_leaves_a_tell_a_live_process_extracts_and_takes_it_once_that_pro
         teller.kill()
 
 
+CUT = """
+import os, signal, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+from cerebro.run import block_model_requests
+block_model_requests()
+from dataclasses import replace
+import slow_models
+from cerebro import Caller, Cerebro
+from cerebro.article import Identity
+from cerebro.models import PROVIDERS
+PROVIDERS["fireworks"] = replace(PROVIDERS["fireworks"], at_once=4)  # so Factoid's calls queue behind its threads
+
+def said(*words):
+    os.write(1, (" ".join(map(str, words)) + "\\n").encode())
+
+def cut(number, frame):
+    said("cut", time.monotonic())
+    raise KeyboardInterrupt
+
+workspace = Cerebro(Path(sys.argv[1]), connectors=[], trusted=True)
+workspace.store.create(Identity("things/harbor", "things", "Harbor"))
+slow_models.install(workspace, 0.6)
+found = workspace.extraction
+while hasattr(found, "handler"):
+    found = found.handler
+transport = found.app.client._http._transport
+answer = transport.handler
+
+def logged(request):
+    said("start", time.monotonic())
+    try:
+        return answer(request)
+    finally:
+        said("end", time.monotonic())
+
+transport.handler = logged
+signal.signal(signal.SIGINT, cut)
+text = "\\n\\n".join(f"Harbor shipped part {chr(65 + i)} on day {i + 1}." for i in range(24))
+said("told", workspace.tell(Caller("you", "person"), text, "things/harbor", "fact").record)
+workspace.close()
+"""
+
+
+def test_a_ctrl_c_while_close_waits_for_a_tells_facts_starts_no_model_call_and_keeps_each_calls_spend(
+        tmp_path: Path) -> None:
+    """Factoid's model calls for one tell, fanned out on threads close waits for: past a Ctrl-C none starts, each that
+    ran keeps its row in the ledger, the process ends, and the record waits for the next pass."""
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    teller = subprocess.Popen([sys.executable, "-c", CUT, str(tmp_path), str(HERE)], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True,
+                              env={**os.environ, "FIREWORKS_API_KEY": "fw_dummy", "TYPESAFE_API_KEY": "ts_dummy"})
+    try:
+        assert teller.stdout is not None
+        seen = []
+        while sum(line[0] == "start" for line in seen) < 5 and (line := teller.stdout.readline()):  # some queued
+            seen.append(line.split())
+        teller.send_signal(signal.SIGINT)
+        seen += [line.split() for line in teller.communicate(timeout=60)[0].splitlines()]
+    finally:
+        teller.kill()
+    [[at]] = [line[1:] for line in seen if line[0] == "cut"]
+    late = [line for line in seen if line[0] == "start" and float(line[1]) > float(at) + 0.05]
+    assert late == [], seen
+    with make_workspace(tmp_path) as workspace:
+        [id] = [line[1] for line in seen if line[0] == "told"]
+        spent = [row for row in workspace.store.rows("spend") if row.data["run"] == id and row.data["usd"]]
+        assert len(spent) == sum(line[0] == "end" for line in seen)
+        assert workspace.store.state(RETRY) == [id]
+
+
 class Held(FakeExtraction):
     """The fake facts layer, whose extraction of a told record waits for `go`, after it sets `started`."""
 
@@ -190,32 +261,19 @@ def in_memory(tmp_path: Path, extraction: Any) -> Cerebro:
     return workspace
 
 
-def telling(workspace: Cerebro) -> tuple[threading.Thread, list[Any]]:
-    out: list[Any] = []
-
-    def tell() -> None:
-        try:
-            out.append(workspace.tell(YOU, SAID, "projects/harbor", "fact"))
-        except BaseException as cut:  # noqa: BLE001 - a cut tell is what some tests make, and they read it here
-            out.append(cut)
-
-    thread = threading.Thread(target=tell)
-    thread.start()
-    return thread, out
-
-
 def test_a_pass_under_way_beside_a_tell_does_not_extract_its_record_a_second_time(tmp_path: Path) -> None:
     layer = Held()
     workspace = in_memory(tmp_path, layer)
-    thread, out = telling(workspace)
+    workspace.tell(YOU, SAID, "projects/harbor", "fact")
     assert layer.started.wait(10)
     id = told(workspace)
     assert workspace.store.state(RETRY) == [id]
     workspace.run_once(agents=False)
     assert layer.calls == [id]
     layer.go.set()
-    thread.join(10)
-    assert len(out[0].facts) == 1 and workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
+    told_landed(workspace.store)
+    assert len(layer.facts(record=id)) == 1 and workspace.store.state(RETRY) == []
+    assert not workspace.store.state(CLAIMED)
     workspace.run_once(agents=False)
     assert layer.calls == [id] and len(layer.facts(record=id)) == 1
 
@@ -234,13 +292,13 @@ class Superseded(Held):
 def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact_whatever_its_status(tmp_path: Path) -> None:
     layer = Superseded()
     workspace = in_memory(tmp_path, layer)
-    thread, out = telling(workspace)
+    workspace.tell(YOU, SAID, "projects/harbor", "fact")
     assert layer.started.wait(10)
     id = told(workspace)
     workspace.retract(YOU, id, "said in error")
     layer.go.set()
-    thread.join(10)
-    assert out[0].facts == [] and reads(workspace.store, layer, "projects/harbor") == []
+    told_landed(workspace.store)
+    assert reads(workspace.store, layer, "projects/harbor") == []
     assert [f.status for f in layer.by_record[id]] == ["retracted"]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
 
@@ -260,35 +318,21 @@ class Failing(FakeExtraction):
         return super().extract(record)
 
 
-def test_a_model_error_mid_extraction_keeps_the_tell_waiting_and_says_so(tmp_path: Path) -> None:
+def test_a_model_error_mid_extraction_keeps_the_tell_waiting(tmp_path: Path) -> None:
     layer = Failing(ExtractionFailed("record r of tell: factoid failed: the model answered 529"))
     workspace = in_memory(tmp_path, layer)
     said = workspace.tell(YOU, SAID, "projects/harbor", "fact")
-    assert said.facts == [] and said.record is not None
-    assert any(note.startswith(f"Kept {said.record}; its facts did not come out yet") and
-               note.endswith("a later pass extracts them.") for note in said.notes)
-    assert workspace.status()["tells_waiting"] == 1 and not workspace.store.state(CLAIMED)
+    told_landed(workspace.store)
+    assert said.record is not None and workspace.status()["tells_waiting"] == 1 and not workspace.store.state(CLAIMED)
     workspace.run_once(agents=False)
     assert len(layer.facts(record=said.record)) == 1 and workspace.status()["tells_waiting"] == 0
     assert layer.calls == [said.record, said.record]
 
 
-def test_a_tell_cut_by_an_interrupt_mid_extraction_waits_for_the_next_pass(tmp_path: Path) -> None:
-    layer = Failing(KeyboardInterrupt())
-    workspace = in_memory(tmp_path, layer)
-    with pytest.raises(KeyboardInterrupt):
-        workspace.tell(YOU, SAID, "projects/harbor", "fact")
-    id = told(workspace)
-    assert workspace.store.state(RETRY) == [id] and not workspace.store.state(CLAIMED)
-    workspace.run_once(agents=False)
-    assert len(layer.facts(record=id)) == 1 and workspace.store.state(RETRY) == []
-
-
-def test_a_tell_with_no_facts_layer_says_its_facts_wait(tmp_path: Path) -> None:
+def test_a_tell_with_no_facts_layer_leaves_its_facts_waiting(tmp_path: Path) -> None:
     workspace = in_memory(tmp_path, None)
     said = workspace.tell(YOU, SAID, "projects/harbor", "fact")
-    assert said.facts == [] and workspace.store.state(RETRY) == [said.record]
-    assert any(note.startswith(f"Kept {said.record}; its facts did not come out yet") for note in said.notes)
+    assert workspace.store.state(RETRY) == [said.record]
     assert workspace.status()["tells_waiting"] == 1 and not workspace.store.state(CLAIMED)
 
 
@@ -324,7 +368,7 @@ def test_an_apps_record_a_pass_was_cut_while_extracting_is_extracted_by_the_next
     assert layer.calls == [kept.id, kept.id] and [f.text for f in layer.facts(record=kept.id)] == [SAID]
 
 
-def landing_in_the_gap(workspace: Cerebro, layer: Held, thread: threading.Thread, then: Any = None) -> None:
+def landing_in_the_gap(workspace: Cerebro, layer: Held, then: Any = None) -> None:
     """Have the tell land its facts after a pass read the list and before it reaches the record, then run `then`."""
     id, real, fired = told(workspace), workspace.store.record, []
 
@@ -332,7 +376,7 @@ def landing_in_the_gap(workspace: Cerebro, layer: Held, thread: threading.Thread
         if rid == id and not fired:
             fired.append(1)
             layer.go.set()
-            thread.join(10)
+            told_landed(workspace.store)
             if then is not None:
                 then()
         return real(rid)
@@ -347,18 +391,19 @@ def landing_in_the_gap(workspace: Cerebro, layer: Held, thread: threading.Thread
 def test_a_tell_that_lands_after_a_pass_read_the_list_is_not_extracted_again(tmp_path: Path) -> None:
     layer = Held()
     workspace = in_memory(tmp_path, layer)
-    thread, out = telling(workspace)
+    workspace.tell(YOU, SAID, "projects/harbor", "fact")
     assert layer.started.wait(10)
-    landing_in_the_gap(workspace, layer, thread)
-    assert layer.calls == [told(workspace)] and len(out[0].facts) == 1
+    landing_in_the_gap(workspace, layer)
+    assert layer.calls == [told(workspace)] and len(layer.facts(record=told(workspace))) == 1
 
 
 def test_a_fact_taken_back_between_a_tell_landing_and_a_pass_reaching_it_stays_taken_back(tmp_path: Path) -> None:
     layer = Held()
     workspace = in_memory(tmp_path, layer)
-    thread, out = telling(workspace)
+    workspace.tell(YOU, SAID, "projects/harbor", "fact")
     assert layer.started.wait(10)
-    landing_in_the_gap(workspace, layer, thread, lambda: workspace.retract(YOU, out[0].facts[0], "wrong"))
+    landing_in_the_gap(workspace, layer, lambda: workspace.retract(YOU, layer.facts(record=told(workspace))[0].id,
+                                                                   "wrong"))
     assert layer.facts(record=told(workspace)) == []
 
 
@@ -376,35 +421,20 @@ class RetractFails(Held):
         super().retract(fact_id)
 
 
-def test_a_record_taken_back_mid_extraction_and_cut_before_its_facts_are_retracted_loses_them_at_the_next_pass(
+def test_a_record_taken_back_mid_extraction_whose_facts_cannot_be_retracted_then_loses_them_at_the_next_pass(
         tmp_path: Path) -> None:
-    layer = RetractFails(KeyboardInterrupt(), 1)  # the cut, as the facts are retracted
+    layer = RetractFails(RuntimeError("the facts layer is down"), 1)
     workspace = in_memory(tmp_path, layer)
-    thread, out = telling(workspace)
+    workspace.tell(YOU, SAID, "projects/harbor", "fact")
     assert layer.started.wait(10)
     id = told(workspace)
     workspace.retract(YOU, id, "said in error")
     layer.go.set()
-    thread.join(10)
-    assert isinstance(out[0], KeyboardInterrupt) and workspace.store.state(CLAIMED)
+    told_landed(workspace.store)
+    assert workspace.store.state(CLAIMED)
     assert [f.status for f in layer.facts(record=id, latest=False)] == ["replaced"]  # withdrawn, not yet retracted
     workspace.run_once(agents=False)
     assert layer.facts(record=id) == [] and not workspace.store.state(CLAIMED) and workspace.store.state(RETRY) == []
-
-
-def test_a_tell_taken_back_whose_facts_cannot_be_retracted_never_says_a_pass_extracts_them(tmp_path: Path) -> None:
-    layer = RetractFails(RuntimeError("the facts layer is down"), 1)
-    workspace = in_memory(tmp_path, layer)
-    thread, out = telling(workspace)
-    assert layer.started.wait(10)
-    id = told(workspace)
-    workspace.retract(YOU, id, "said in error")
-    layer.go.set()
-    thread.join(10)
-    assert not any("a later pass extracts them" in note for note in out[0].notes)
-    assert any(note.startswith(f"Kept {id}; it was taken back while its facts came out") for note in out[0].notes)
-    workspace.run_once(agents=False)
-    assert layer.facts(record=id) == [] and not workspace.store.state(CLAIMED)
 
 
 def test_a_claim_on_this_machine_holds_until_it_lapses_while_its_pid_answers(tmp_path: Path) -> None:
@@ -428,28 +458,12 @@ def test_a_claim_on_this_machine_holds_until_it_lapses_while_its_pid_answers(tmp
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
 
 
-def test_an_interrupt_before_the_extraction_starts_leaves_no_claim_this_process_holds(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import cerebro.records
-
-    def cut(*args: Any, **options: Any) -> list[str]:
-        raise KeyboardInterrupt
-
-    layer = FakeExtraction()
-    workspace = in_memory(tmp_path, layer)
-    monkeypatch.setattr(cerebro.records, "extract_told", cut)
-    with pytest.raises(KeyboardInterrupt):
-        workspace.tell(YOU, SAID, "projects/harbor", "fact")
-    monkeypatch.undo()
-    workspace.run_once(agents=False)
-    assert [f.text for f in layer.facts(record=told(workspace))] == [SAID] and workspace.store.state(RETRY) == []
-
-
 def test_a_claim_of_a_dead_process_on_a_record_taken_back_is_dropped(tmp_path: Path) -> None:
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone.wait(10)
     workspace = in_memory(tmp_path, FakeExtraction())
     said = workspace.tell(YOU, SAID, "projects/harbor", "fact")
+    told_landed(workspace.store)
     workspace.store.set_state(RETRY, [said.record])
     workspace.store.set_state(CLAIMED, {said.record: {"by": "x", "host": socket.gethostname(), "pid": gone.pid,
                                                   "until": "2099-01-01T00:00:00Z"}})

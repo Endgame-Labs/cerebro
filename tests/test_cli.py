@@ -229,7 +229,7 @@ def test_a_retract_or_a_decide_whose_facts_layer_does_not_open_refuses_in_its_li
     from cerebro import Caller
     from cerebro.errors import CerebroError
     from cerebro.fakes import MemoryStore
-    from cerebro.records import Proposal, propose
+    from cerebro.records import Proposal, propose, told_landed
 
     class Broken(FakeExtraction):
         def open(self) -> None:
@@ -239,6 +239,7 @@ def test_a_retract_or_a_decide_whose_facts_layer_does_not_open_refuses_in_its_li
     store = MemoryStore()
     told = Cerebro(tmp_path, trusted=True, store=store, extraction=FakeExtraction(), secrets=FakeSecrets()).tell(
         Caller("you", "person"), "Vega moved the review to Friday.", as_="fact").record
+    told_landed(store)
     propose(store, Proposal("p_1", "article.archive", "things/vega", Caller("things/curator", "agent"),
                             "2026-12-10T09:00:00Z", reason="gone quiet"))
     monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(tmp_path, trusted=True, store=store,
@@ -361,8 +362,7 @@ def test_with_no_decision_key_a_pass_and_a_tell_make_no_model_call_and_say_so_on
     assert distilled.output.count("cerebro secrets set typesafe") == 1, distilled.output
     told = run("tools", "tell", "--json", '{"text": "Vega leads the review.", "as": "fact"}', "--workspace",
                str(workspace))
-    assert told.exit_code == 0 and "cerebro secrets set typesafe" in told.output, told.output
-    assert sum(c["n"] for c in calls) == 0
+    assert told.exit_code == 0 and sum(c["n"] for c in calls) == 0, told.output  # its facts wait for the key
     searched = run("tools", "query", "--json", '{"from": "facts", "matching": "launch date"}', "--workspace",
                    str(workspace))  # a search embeds its words, and needs no decision model
     assert searched.exit_code == 0, searched.output
@@ -550,11 +550,13 @@ def test_tell_decide_and_retract_run_through_tools(tmp_path: Path, stand_ins: No
     run("init", str(tmp_path), "--extraction-daily-usd", "20")
     workspace = ["--workspace", str(tmp_path)]
     told = json.loads(run("tools", "tell", "--json", '{"text": "The review moved.", "as": "fact"}', *workspace).output)
-    assert told["record"].startswith("r_") and len(told["facts"]) == 1
+    read = json.loads(run("tools", "read", "--json", json.dumps({"ids": [told["record"]]}), *workspace).output)
+    gave = [fact["id"] for fact in read["facts"]]  # its process waited for them before it ended
+    assert told["record"].startswith("r_") and "facts" not in told and len(gave) == 1
     decided = json.loads(run("tools", "decide", "--json", '{"accept": ["p_1"]}', *workspace).output)
     assert decided["answers"] == {"p_1": "unknown"}
     taken = json.loads(run("tools", "retract", "--json", json.dumps({"id": told["record"]}), *workspace).output)
-    assert taken["withdrew"] == [told["record"], *told["facts"]]
+    assert taken["withdrew"] == [told["record"], *gave]
     refused = run("tools", "retract", "--json", '{"id": "r_none"}', *workspace)
     assert refused.exit_code == 1 and len(refused.output.strip().splitlines()) == 1 and "nothing has the id" in \
         refused.output

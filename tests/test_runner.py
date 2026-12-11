@@ -17,7 +17,7 @@ from cerebro.caller import Caller
 from cerebro.clock import Clock, stamp
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import reads
-from cerebro.records import _slug, proposals
+from cerebro.records import _slug, proposals, told_landed
 from cerebro.run import WROTE_NOTHING, AgentRun
 
 ON = datetime(2026, 11, 18, 9, tzinfo=UTC)  # a day after the notes, so no window leaves one out
@@ -685,8 +685,8 @@ def test_a_tell_whose_extraction_failed_is_kept_and_extracted_by_a_later_pass(tm
     cerebro = workspace(tmp_path, extraction=CapOnce(), notes=FakeConnector("notes", []))
     cerebro.store.create(Identity("reports/alder", "reports", "Alder"))
     told = cerebro.tell(Caller("you", "person"), "The renewal moved to March.", "reports/alder", as_="fact")
-    assert told.facts == [] and "a later pass extracts them" in told.notes[0]
-    assert cerebro.store.record(told.record) is not None
+    told_landed(cerebro.store)
+    assert cerebro.store.record(told.record) is not None and cerebro.store.state("cerebro:failed:tell") == [told.record]
     assert cerebro.run_once().extracted == 1 and len(reads(cerebro.store, cerebro.extraction, "reports/alder")) == 1
     assert cerebro.store.state("cerebro:failed:tell") == []
 

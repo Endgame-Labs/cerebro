@@ -27,7 +27,7 @@ from cerebro.compile import agent_surface
 from cerebro.connector import Connector, Listing, Record
 from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, FakeSecrets, MemoryStore, ScriptedRun
 from cerebro.fetch import fetch_tool
-from cerebro.records import Decision, Proposal, propose
+from cerebro.records import Decision, Proposal, propose, told_landed
 from cerebro.secrets import secrets_dir
 
 DAY = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
@@ -201,6 +201,7 @@ def test_a_value_saved_as_a_secret_after_it_was_kept_is_masked_in_a_reply_and_in
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=secrets, agent_run=ScriptedRun(lambda p: {}),
                  clock=lambda: DAY) as workspace:
         workspace.tell(YOU, f"The staging model key is {KEY} until Friday.", as_="fact")
+        told_landed(workspace.store)
         workspace.store.append("agent-runs", {"agent": "projects/said", "status": "failed", "note": f"it read {KEY}"})
         workspace.store.create(Identity("projects/harbor", "projects", "Harbor"))
         workspace.store.set_field("projects/harbor", "owner", Property(KEY, Caller("projects/said", "agent"), DAY.isoformat()))

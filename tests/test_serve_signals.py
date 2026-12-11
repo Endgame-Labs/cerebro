@@ -347,6 +347,26 @@ def test_a_tell_that_answers_within_the_stops_wait_gets_its_answer_and_serve_end
         assert not after.store.state("lease:#serve")
 
 
+def test_a_tell_is_answered_before_its_facts_come_out_and_a_stop_leaves_them_for_the_next_pass(
+        tmp_path: Path, children: list[subprocess.Popen[str]]) -> None:
+    """Facts that come out slowly, in a way the stop cannot cut: the tell is answered at once, serve still ends at its
+    bound with no traceback, and the record waits for the next pass."""
+    root = lay_out_workspace(tmp_path)
+    token = token_for(tmp_path, root)
+    child = serving(children, tmp_path, root, SERVE_CHILD_SLOW="30")
+    wait_for(root / "articles" / "digests" / "weekly.md", child)
+    teller, read = telling(child.args[child.args.index("--port") + 1], token, "The review moves slowly to April.")
+    teller.join(5)
+    assert len(read) == 1 and isinstance(read[0], dict) and not read[0].get("isError"), read
+    began = time.monotonic()
+    child.send_signal(signal.SIGTERM)
+    code, lines = ended(child, 20)
+    assert code == 0 and time.monotonic() - began < JOIN + 2.5, "\n".join(lines)
+    assert not any("ERROR" in line or "Traceback" in line for line in lines), "\n".join(lines)
+    with Cerebro(root) as after:
+        assert after.status()["tells_waiting"] == 1
+
+
 def test_serve_ends_when_its_output_is_gone_and_a_pass_is_under_way(
         tmp_path: Path, children: list[subprocess.Popen[str]]) -> None:
     """The reader of serve's output gone, as a log collector that died: a stop still ends the process, past the
@@ -787,12 +807,21 @@ def test_serve_with_its_output_closed_serves_and_ends_only_when_stopped(tmp_path
         child.wait(5)
 
 
-def calling(road: str, port: str, token: str, text: str, wait: float = 60) -> tuple[threading.Thread, list[str]]:
-    """A `tell` under way in a thread, by one road a caller has: what its caller got."""
+def taken_back(port: str, token: str, text: str) -> tuple[str, dict[str, str]]:
+    """A tell of `text`, answered at once, and the `retract` of it the facts layer makes slow, as a call to make."""
+    told = httpx.post(f"http://{LOOPBACK}:{port}/api/v1/tell", json={"text": text, "as": "fact"}, trust_env=False,
+                      timeout=10, headers={"Authorization": f"Bearer {token}"}).json()["record"]
+    return "retract", {"id": told}
+
+
+def calling(road: str, port: str, token: str, call: tuple[str, dict[str, str]],
+            wait: float = 60) -> tuple[threading.Thread, list[str]]:
+    """A tool `call` under way in a thread, by one road a caller has: what its caller got."""
     got: list[str] = []
+    name, args = call
 
     def api() -> None:
-        answered = httpx.post(f"http://{LOOPBACK}:{port}/api/v1/tell", json={"text": text, "as": "fact"}, trust_env=False,
+        answered = httpx.post(f"http://{LOOPBACK}:{port}/api/v1/{name}", json=args, trust_env=False,
                               timeout=wait, headers={"Authorization": f"Bearer {token}"})
         got.append(f"{answered.status_code} {answered.text}")
 
@@ -810,7 +839,7 @@ def calling(road: str, port: str, token: str, text: str, wait: float = 60) -> tu
                     ClientSession(streams[0], streams[1]) as client:
                 await client.initialize()
                 await client.list_tools()  # as a client that listed them already: nothing is asked after the call
-                got.append(f"200 {await client.call_tool('tell', {'text': text, 'as': 'fact'})}")
+                got.append(f"200 {await client.call_tool(name, args)}")
 
         asyncio.run(call())
 
@@ -835,25 +864,37 @@ def told(root: Path, text: str) -> bool:
     return bool(found)
 
 
+def retracting(root: Path) -> bool:
+    """Whether a retract has filed its row in the store, read as another process reads it."""
+    import sqlite3
+
+    with sqlite3.connect(f"file:{root / '.cerebro' / 'cerebro.sqlite'}?mode=ro", uri=True) as db:
+        found = db.execute("select count(*) from logs where log = 'proposals' and body like '%record.retract%'"
+                           ).fetchone()[0]
+    db.close()
+    return bool(found)
+
+
 def under_way(root: Path, text: str) -> None:
     deadline = time.monotonic() + 15
-    while not told(root, text) and time.monotonic() < deadline:
+    while not (told(root, text) and retracting(root)) and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert told(root, text), "the tell never reached the store"
+    assert told(root, text) and retracting(root), "the retract never reached the store"
 
 
 @pytest.mark.parametrize("road", ["sdk", "api"])  # an MCP client reads an event stream, the JSON API one reply
 def test_a_call_still_running_past_the_stops_wait_gets_no_response_at_all_and_serve_says_what_it_wrote(
         tmp_path: Path, children: list[subprocess.Popen[str]], road: str) -> None:
     """A caller cut off reads no response, never a clean 500 that invites sending it again, by
-    each kind of answer a caller reads. Its tell kept its words before its extraction began, and serve's line says so, so the
-    line and the store agree. No ERROR line, no traceback, and the process ends a few seconds past the wait."""
+    each kind of answer a caller reads. Its retract filed its row before the facts layer withdrew the record, and serve's
+    line says so, so the line and the store agree. No ERROR line, no traceback, and the process ends a few seconds past the wait."""
     root = lay_out_workspace(tmp_path)
     token = token_for(tmp_path, root)
     child = serving(children, tmp_path, root, SERVE_CHILD_SLOW="30")
     wait_for(root / "articles" / "digests" / "weekly.md", child)
-    text = f"The review moves slowly to April, by {road}."
-    caller, got = calling(road, child.args[child.args.index("--port") + 1], token, text)
+    text = f"The review moves to April, by {road}."
+    port = child.args[child.args.index("--port") + 1]
+    caller, got = calling(road, port, token, taken_back(port, token, text))
     under_way(root, text)
     began = time.monotonic()
     child.send_signal(signal.SIGTERM)
@@ -877,8 +918,9 @@ def test_a_call_that_ends_inside_the_stops_wait_is_answered_and_never_said_to_be
     child = serving(children, tmp_path, root, SERVE_CHILD_SLOW="4", SERVE_CHILD_STOP_WAIT=str(mcp.STOP_WAIT),
                     SERVE_CHILD_JOIN=str(cli.JOIN))
     wait_for(root / "articles" / "digests" / "weekly.md", child)
-    text = "The review moves slowly to April, inside the wait."
-    caller, got = calling("api", child.args[child.args.index("--port") + 1], token, text)
+    text = "The review moves to April, inside the wait."
+    port = child.args[child.args.index("--port") + 1]
+    caller, got = calling("api", port, token, taken_back(port, token, text))
     under_way(root, text)
     child.send_signal(signal.SIGTERM)
     code, lines = ended(child, 15)
@@ -894,8 +936,9 @@ def test_a_call_whose_caller_gave_up_is_still_counted_and_said(
     token = token_for(tmp_path, root)
     child = serving(children, tmp_path, root, SERVE_CHILD_SLOW="30")
     wait_for(root / "articles" / "digests" / "weekly.md", child)
-    text = "The review moves slowly to April, and its caller gives up."
-    caller, got = calling("api", child.args[child.args.index("--port") + 1], token, text, wait=1)
+    text = "The review moves to April, and its caller gives up."
+    port = child.args[child.args.index("--port") + 1]
+    caller, got = calling("api", port, token, taken_back(port, token, text), wait=1)
     under_way(root, text)
     caller.join(5)
     assert got and got[0].startswith("no answer"), got
@@ -921,7 +964,8 @@ def test_a_call_cut_before_it_wrote_anything_is_said_to_have_written_nothing_and
     try:
         locked.execute("begin immediate")
         text = "The review moves to April, never kept."
-        caller, got = calling("api", child.args[child.args.index("--port") + 1], token, text)
+        caller, got = calling("api", child.args[child.args.index("--port") + 1], token,
+                              ("tell", {"text": text, "as": "fact"}))
         time.sleep(1)  # the tell waits for the store's lock
         child.send_signal(signal.SIGTERM)
         code, lines = ended(child, 15)

@@ -27,6 +27,7 @@ from cerebro import Caller, Cerebro, Record
 from cerebro.agent import Budget
 from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, ScriptedRun
 from cerebro.lookup import reads
+from cerebro.records import told_landed
 from cerebro.run import AgentRun, Run
 
 NOW = datetime(2026, 11, 17, 9, tzinfo=UTC)
@@ -165,7 +166,8 @@ def test_a_pass_on_a_gtm_template_workspace_compiles_a_real_article_from_a_folde
         # a person's tell gives facts and writes no front matter; a source's fields write none either
         assert "stage" not in workspace.store.article("accounts/acme-corp").properties
         told = workspace.tell(YOU, "stage: Closed Won\n\nThe deal closed on the call.", "accounts/acme-corp", as_="fact")
-        assert told.facts and told.record is not None and not hasattr(told, "claims")
+        told_landed(workspace.store)
+        assert workspace.extraction.facts(record=told.record) and not hasattr(told, "claims")
         crm.add(Record(id="crm:acme", source="crm", revision="2", at="2026-11-17T08:00:00Z",
                        keys={"domain": ["acme.example"]}, fields={"stage": "Negotiation"}, extract="records"))
         third = workspace.run_once()

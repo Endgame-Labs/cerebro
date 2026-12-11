@@ -2,6 +2,15 @@
 
 What changed in each release, newest first.
 
+## 0.1.13 (unreleased)
+
+- **A tell answered only once its facts were drawn.** `tell` now answers once its words are kept and sorted, and Cerebro draws the facts right after. On real models, `cerebro tools tell` printed its reply about 1.1 s after it started, where it took 3.0 to 5.5 s. The command, and `cerebro mcp` when its session ends, still wait for the facts before they exit. Read the record's id to see its facts. If they don't come out, as when a model call fails, `cerebro status` lists the tell until the next pass draws them.
+
+### Upgrading
+
+- A tell's reply no longer lists `facts`, in Python (`TellResult.facts` is gone), over MCP, or from `POST /api/v1/tell`. Read the record's id to get them once they're drawn. In Python they're in once the workspace's `close()` returns.
+- A tell's reply no longer says when its facts didn't come out. `cerebro status` lists those tells, and the next pass draws them.
+
 ## 0.1.12
 
 - **A workspace can keep its data only in SQLite files.** It can now keep it in Postgres, through the separate package `cerebro-store-postgres`, installed with `uv tool install cerebro-core --with cerebro-store-postgres`. One database per workspace holds Cerebro's tables and Factoid's facts, and `cerebro upgrade` backs both up inside that database. The store is early, so expect changes before 1.0. [docs/stores/postgres.md](docs/stores/postgres.md) says how to run Postgres with pgvector, and how to start or move a workspace there.
