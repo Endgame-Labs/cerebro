@@ -300,7 +300,9 @@ class PostgresStore(Store):
 
     @contextmanager
     def _tx(self) -> Iterator[psycopg.Connection[Any]]:
-        """One write under the store's lock; inside another, a savepoint of it."""
+        """One write under the store's lock; inside another, a savepoint of it. Reads sent ahead of it are asked
+        again."""
+        self._inside.answers = None
         with self._connection() as db:
             depth = self._inside.depth
             self._inside.depth += 1
