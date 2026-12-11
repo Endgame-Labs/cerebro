@@ -4921,6 +4921,7 @@ def mcp(root: Path | None) -> None:
 
             if not serve_refused((root or Path.cwd()).resolve(), refused.format_message(), reopen):
                 raise SystemExit(refused.exit_code) from None
+            signal.signal(signal.SIGTERM, _ended_quietly)
         return
     except BaseException:
         opening.close()
@@ -4928,6 +4929,13 @@ def mcp(root: Path | None) -> None:
     with opening:
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
+        signal.signal(signal.SIGTERM, _ended_quietly)
+
+
+def _ended_quietly(number: int, frame: Any) -> None:
+    """Once an MCP client ends its session, the SIGTERM it sends 2 s later, while closing waits for a tell's facts,
+    ends the process with status 0 and no line, as serve's stop does: closing stops the facts' model calls first."""
+    raise SystemExit(0)
 
 
 # -- version ----------------------------------------------------------------------------------------------------------

@@ -1145,8 +1145,7 @@ def told_landed(store: Store, within: float | None = None, record: str | None = 
     """Wait for the facts of the tells this process answered on `store`, or of its one told `record`, to come out,
     `within` seconds at most, and give whether they all did."""
     with _AFTER_LOCK:
-        threads = [thread for thread, (kept, id) in _AFTER.items() if kept is store and record in (None, id)
-                   and thread is not threading.current_thread()]
+        threads = [thread for thread, (kept, id) in _AFTER.items() if kept is store and record in (None, id)]
     ends = None if within is None else time.monotonic() + within
     for thread in threads:
         thread.join(None if ends is None else max(0.0, ends - time.monotonic()))

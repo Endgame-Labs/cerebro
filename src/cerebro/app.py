@@ -23,11 +23,10 @@ import html
 import json
 import os
 import re
-import signal
 import sys
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Self
@@ -444,24 +443,6 @@ def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, v
 
 
 
-@contextlib.contextmanager
-def _ended_quietly_on_terminate() -> Iterator[None]:
-    """End the process with status 0 and no line on a SIGTERM in the block, as serve's stop does, where this thread
-    may set a signal's handler."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-
-    def end(number: int, frame: Any) -> None:
-        raise SystemExit(0)
-
-    previous = signal.signal(signal.SIGTERM, end)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, previous)
-
-
 class Cerebro:
     """One workspace, loaded from its folder. It loads only when `trusted` is True or its owner trusts it, as `trust`
     says: an untrusted folder is refused in one line, before anything of it is read or run."""
@@ -673,13 +654,12 @@ class Cerebro:
     def close(self) -> None:
         """Close the store, the Factoid app the workspace built, if it built one, every MCP session a source opened, and
         the HTTP client if one was opened here, once the facts of the tells it answered have come out."""
-        with _ended_quietly_on_terminate():  # as an MCP client ends a session: 2 s after it closes the input
-            try:
-                told_landed(self.store)
-            except BaseException:  # a Ctrl-C or SIGTERM: no model call starts after it, and the tell waits for a pass
-                stop_calls(self.store)
-                told_landed(self.store)  # each call under way keeps its spend, and its claim is given back
-                raise
+        try:
+            told_landed(self.store)
+        except BaseException:  # a Ctrl-C, or the exit a signal raises: no model call starts after it
+            stop_calls(self.store)
+            told_landed(self.store)  # each call under way keeps its spend and gives back its claim, and the tell waits
+            raise
         if self._own_extraction and self.extraction is not None:
             self.extraction.close()  # type: ignore[attr-defined]
         landed(self.store)  # the request log rows still being written land before the store closes

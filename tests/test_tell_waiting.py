@@ -16,7 +16,18 @@ from typing import Any
 
 import pytest
 from click.testing import CliRunner
-from test_tell_retry import HERE, SAID, YOU, FileExtraction, harbor, in_memory, make_workspace, started, told
+from test_tell_retry import (
+    HERE,
+    SAID,
+    YOU,
+    FileExtraction,
+    harbor,
+    in_memory,
+    make_workspace,
+    retracted_elsewhere,
+    started,
+    told,
+)
 
 from cerebro import Record
 from cerebro.cli import main
@@ -302,11 +313,10 @@ def test_a_holder_whose_claim_was_taken_over_leaves_the_new_holders_facts_alone_
 
 def test_a_record_taken_back_while_its_holder_was_held_up_past_its_claim_keeps_none_of_its_facts(
         tmp_path: Path) -> None:
-    from cerebro.records import retract
-
     layer = Fresh()
-    workspace = in_memory(tmp_path, layer)
-    layer.before = lambda: retract(workspace.store, layer, YOU, lapsed(workspace), "said in error")
+    harbor(tmp_path)
+    workspace = make_workspace(tmp_path, layer)
+    layer.before = lambda: retracted_elsewhere(workspace, layer, lapsed(workspace))
     result = workspace.tell(YOU, TWO, "projects/harbor", "fact")
     told_landed(workspace.store)
     assert layer.facts(record=result.record) == []
