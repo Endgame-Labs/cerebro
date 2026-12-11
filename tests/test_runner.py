@@ -1023,27 +1023,55 @@ def test_a_pass_whose_leases_were_not_given_back_leaves_them_to_the_next_pass_of
     assert not [line for line in again.notices if "took over" in line]
 
 
-def test_a_pass_whose_store_stops_opening_as_it_compiles_fails_once_in_the_stores_line(tmp_path: Path) -> None:
+def test_a_pass_whose_store_stops_opening_as_it_compiles_fails_once_in_the_stores_line_and_the_next_pass_runs(
+        tmp_path: Path) -> None:
     from cerebro.store import StoreError
 
-    cerebro, down = workspace(tmp_path, extraction=FakeExtraction()), []
+    cerebro, down, other, said = workspace(tmp_path, extraction=FakeExtraction()), [], threading.Event(), threading.Event()
     (tmp_path / "agents" / "reports" / "daily.md").write_text(
-        (tmp_path / "agents" / "reports" / "weekly.md").read_text())  # two articles to compile
+        (tmp_path / "agents" / "reports" / "weekly.md").read_text())  # two articles to compile, side by side
     cerebro.agents_read()
     cerebro.store.create(Identity("reports/daily", "reports", "Daily", keys=WEEKLY))
+    line = "the database does not open (server closed the connection)"
 
-    def compile(*args: Any, **kwargs: Any) -> Any:
-        down.append(True)
-        raise StoreError("the database does not open (server closed the connection)")
+    def compile(agent: Any, *, this: str, **kwargs: Any) -> Any:
+        if this == "reports/daily":  # fails first, while the other is still under way
+            other.wait(10)
+            down.append(True)
+            raise StoreError(line)
+        other.set()
+        said.wait(10)
+        threading.Event().wait(0.5)  # still under way as the store's line is said
+        raise StoreError(line)
 
     def cursor() -> int:
         if down:
-            raise StoreError("the database does not open (server closed the connection)")
+            said.set()
+            raise StoreError(line)
         return MemoryStore.cursor(cerebro.store)
 
     cerebro.compile, cerebro.store.cursor = compile, cursor  # type: ignore[method-assign]
     with pytest.raises(StoreError, match="the database does not open"):
         cerebro.run_once()
+    down.clear()  # the database is back
+    del cerebro.compile
+    assert cerebro.run_once().compiled == ["reports/daily", "reports/weekly"]
+
+
+def test_a_compile_the_busy_store_failed_fails_alone_and_the_pass_goes_on(tmp_path: Path) -> None:
+    from cerebro.store import StoreBusy, StoreError
+
+    cerebro = workspace(tmp_path, extraction=FakeExtraction())
+
+    def compile(agent: Any, **kwargs: Any) -> Any:
+        raise StoreBusy("the store is busy")
+
+    def cursor() -> int:  # a store asked again while busy, which would wait, then fail the whole pass
+        raise StoreError("the store is busy")
+
+    cerebro.compile, cerebro.store.cursor = compile, cursor  # type: ignore[method-assign]
+    passed = cerebro.run_once()
+    assert list(passed.failed) == ["reports/weekly"] and "the store is busy" in passed.failed["reports/weekly"]
 
 
 def test_a_pass_leaves_the_sources_to_a_pass_in_another_process_that_lists_them(tmp_path: Path) -> None:

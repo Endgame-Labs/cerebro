@@ -2576,8 +2576,14 @@ def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[
             try:
                 yield future.result(), None
             except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
-                if isinstance(error, StoreError):
-                    workspace.store.cursor()  # a store that doesn't open ends them all, in its own one line
+                if isinstance(error, StoreError) and not isinstance(error, StoreBusy):  # busy: that article alone
+                    try:
+                        workspace.store.cursor()
+                    except StoreError:  # a store that doesn't open ends them all, in its own one line
+                        for other in futures:  # with no stop, which would hold every later pass of this process:
+                            other.cancel()  # those not started never start, and those under way end first
+                        wait(futures)
+                        raise
                 yield None, error
     finally:
         running = [future for future in futures if not future.cancel() and not future.done()]
