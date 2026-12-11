@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 from collections.abc import Callable, Iterable, Mapping
@@ -315,8 +316,6 @@ def has_curator(template: str | None) -> bool:
 def workspace_id(root: Path) -> str:
     """A new id for the workspace in `root`: its folder's name as letters, digits and dashes, then six random hex
     digits, so two workspaces whose folders share a name never share an id."""
-    import secrets
-
     name = re.sub(r"[^A-Za-z0-9_-]+", "-", root.name).strip("-_").lower()[:48] or "workspace"
     return f"{name}-{secrets.token_hex(3)}"
 

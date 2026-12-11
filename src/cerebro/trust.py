@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -260,8 +261,6 @@ def workspace_id(root: Path, make: bool = False, ours: bool = False) -> str | No
     says the folder holds this release's files, as init lays them down. A fresh store for files already there, as a
     clone's, records none, so `status` asks for an upgrade. None when the store holds none, and then no store is
     made."""
-    import secrets
-
     from .store import RELEASE, open_store
 
     root = Path(root).resolve()
@@ -442,8 +441,6 @@ def trust(root: Path, ours: bool = False) -> Path:
     the folder holds this release's files, as init lays them down, as a record waiting for its store says, or as a
     folder trusted before as this workspace on another store holds them. A store that cannot open yet for want of its
     login is trusted `pending`, with an id made now. Gives the path."""
-    import secrets
-
     real, path = Path(root).resolve(), trusted_path()
     own = settings_id(real)
     # trusted here before as the workspace of the same id, on another store: the store is the one it moved to, made by

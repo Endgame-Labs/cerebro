@@ -37,11 +37,11 @@ from urllib.parse import quote, quote_plus
 
 from .errors import CerebroError
 from .shown import shell_path
+from .tokens import hide_tokens
 
 if TYPE_CHECKING:
     from .models import ModelSpec
     from .source import SourceFile
-from .tokens import hide_tokens
 
 __all__ = [
     "MARK", "MIN_SCRUB_LENGTH", "STORE_ENV", "EveryValue", "FileSecrets", "KeychainSecrets", "Mask", "Scrubber",
