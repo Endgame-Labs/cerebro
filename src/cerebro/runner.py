@@ -1066,10 +1066,10 @@ def _refresh(workspace: Cerebro, name: str) -> timedelta:
 def _checked(workspace: Cerebro, name: str, connector: Connector, finished: bool) -> None:
     """Keep when a source was checked and when it is next due: once its `refresh:` has passed, or, for a files source
     that left a file still being written, once that file has settled."""
-    now = workspace.clock()
-    due = now + _refresh(workspace, name)
     from .connectors.files import FilesConnector  # here: a command that loads the runner but runs no pass reads no file
 
+    now = workspace.clock()
+    due = now + _refresh(workspace, name)
     inner = getattr(connector, "inner", connector)
     if isinstance(inner, FilesConnector) and inner.unsettled_until is not None:
         due, finished = min(due, inner.unsettled_until), False
