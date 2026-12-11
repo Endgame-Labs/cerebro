@@ -6,6 +6,7 @@ waits less."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
 import signal
@@ -486,6 +487,28 @@ def test_a_port_out_of_range_is_refused_in_one_line_and_nothing_is_bound(port: i
         taken.close()
     assert str(refused.value) == (f"port {port} is out of range: give one from 1 to 65535 with --port or serve: port: "
                                   "in settings.yaml")
+
+
+def test_a_served_connection_sends_each_reply_at_once_not_after_the_clients_ack() -> None:
+    """With Nagle on, a reply's last segment waits for the client's delayed ACK, about 40 ms on a kept-alive
+    connection."""
+    async def served_nodelay() -> int:
+        taken = mcp.take_port(LOOPBACK, 0)
+        made = asyncio.get_running_loop().create_future()
+
+        class Seen(asyncio.Protocol):
+            def connection_made(self, transport: Any) -> None:
+                made.set_result(transport.get_extra_info("socket").getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+
+        server = await asyncio.get_running_loop().create_server(Seen, sock=taken.sockets[0])
+        _, writer = await asyncio.open_connection(LOOPBACK, taken.getsockname()[1])
+        try:
+            return await asyncio.wait_for(made, 5)
+        finally:
+            writer.close()
+            server.close()
+
+    assert asyncio.run(served_nodelay()) == 1
 
 
 @IPV6

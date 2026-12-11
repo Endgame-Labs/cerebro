@@ -1736,7 +1736,7 @@ def take_port(host: str | None, port: int) -> Taken:
 
 def _listening(family: int, where: Any) -> socket.socket:
     """One listening socket on `where`, inheritable, so the server it is handed answers on it."""
-    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock = socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)  # asyncio sets TCP_NODELAY only for this proto
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as uvicorn binds: a port in TIME_WAIT is free
         if family == socket.AF_INET6:
