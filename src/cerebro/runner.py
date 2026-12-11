@@ -153,7 +153,7 @@ from .records import (
 )
 from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
-from .store import OPEN_WAIT, Store, StoreBusy, StoreUnwritable, own_key, update_state
+from .store import OPEN_WAIT, Store, StoreBusy, StoreError, StoreUnwritable, own_key, update_state
 from .window import Span, inside, utc_text
 
 if TYPE_CHECKING:
@@ -2576,6 +2576,8 @@ def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[
             try:
                 yield future.result(), None
             except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
+                if isinstance(error, StoreError):
+                    workspace.store.cursor()  # a store that doesn't open ends them all, in its own one line
                 yield None, error
     finally:
         running = [future for future in futures if not future.cancel() and not future.done()]

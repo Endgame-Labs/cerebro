@@ -79,6 +79,7 @@ claude mcp add --scope user --transport http cerebro-wiki https://wiki.example.c
 | A name not in `allowed_hosts` | `421` |
 | A browser page from an origin you didn't list with `--allowed-origin` | `403` |
 | More than 100 at once | `503` until some finish |
+| Any, while the store doesn't open, as when its database restarts | `503` with the store's own line |
 
 A request to a name you didn't list is refused with a line that says what to add:
 

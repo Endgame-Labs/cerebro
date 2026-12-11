@@ -492,6 +492,34 @@ def test_a_body_within_the_cap_reaches_the_app_whole_and_the_app_still_hears_the
     assert heard == [{"type": "http.request", "body": b"abcd", "more_body": False}, {"type": "http.disconnect"}]
 
 
+def test_a_store_that_does_not_open_as_a_token_is_checked_is_refused_with_503_and_the_stores_line() -> None:
+    from cerebro.store import StoreError
+
+    line = "the PostgreSQL database does not open (server closed the connection unexpectedly)"
+
+    class Down:
+        def check(self, authorization: str | None) -> Token | None:
+            raise StoreError(line)
+
+    reached, sent = [], []
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        reached.append(scope["path"])
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    for path in ("/mcp", "/api/v1/read"):
+        anyio.run(Gate(app, Down()), {"type": "http", "path": path, "method": "POST",  # type: ignore[arg-type]
+                                      "headers": [HOST, AUTH]}, receive, send)
+    bodies = [m["body"] for m in sent if m["type"] == "http.response.body"]
+    assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [503, 503] and reached == []
+    assert bodies[0].decode() == line + "\n" and json.loads(bodies[1])["error"]["message"] == line
+
+
 # -- binding another address --------------------------------------------------------------------------------------
 
 @pytest.fixture

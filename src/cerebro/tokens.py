@@ -65,7 +65,7 @@ import anyio.to_thread
 from .caller import Caller
 from .clock import Clock, stamp
 from .errors import CerebroError
-from .store import Store, StoreBusy, StoreUnwritable
+from .store import Store, StoreBusy, StoreError, StoreUnwritable
 
 __all__ = ["API", "BODY_CAP", "CALLER_KEY", "HEALTH", "HIDDEN", "LOG", "LOOPBACK_NAMES", "MASKED", "ONCE", "PREFIX",
            "SETTINGS_KEYS",
@@ -449,7 +449,11 @@ class Gate:
         # The SDK checks Host again, case and all: hand it the name in the lower case it was matched in.
         scope = {**scope, "headers": [(k, v.lower() if k.lower() == b"host" else v) for k, v in scope["headers"]]}
         given = headers.get(b"authorization", b"").decode("latin-1")
-        token = await anyio.to_thread.run_sync(self.tokens.check, given) if given else None
+        try:
+            token = await anyio.to_thread.run_sync(self.tokens.check, given) if given else None
+        except StoreError as error:  # a store that doesn't open, as while its database restarts
+            await self._refuse(send, api, 503, "unavailable", f"{error}\n".encode())
+            return
         if token is None:
             await self._refuse(send, api, 401, "unauthorized", REFUSED if given else NEEDS,
                                [(b"www-authenticate", (REALM + (', error="invalid_token"' if given else "")).encode())])

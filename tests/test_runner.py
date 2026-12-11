@@ -1023,6 +1023,29 @@ def test_a_pass_whose_leases_were_not_given_back_leaves_them_to_the_next_pass_of
     assert not [line for line in again.notices if "took over" in line]
 
 
+def test_a_pass_whose_store_stops_opening_as_it_compiles_fails_once_in_the_stores_line(tmp_path: Path) -> None:
+    from cerebro.store import StoreError
+
+    cerebro, down = workspace(tmp_path, extraction=FakeExtraction()), []
+    (tmp_path / "agents" / "reports" / "daily.md").write_text(
+        (tmp_path / "agents" / "reports" / "weekly.md").read_text())  # two articles to compile
+    cerebro.agents_read()
+    cerebro.store.create(Identity("reports/daily", "reports", "Daily", keys=WEEKLY))
+
+    def compile(*args: Any, **kwargs: Any) -> Any:
+        down.append(True)
+        raise StoreError("the database does not open (server closed the connection)")
+
+    def cursor() -> int:
+        if down:
+            raise StoreError("the database does not open (server closed the connection)")
+        return MemoryStore.cursor(cerebro.store)
+
+    cerebro.compile, cerebro.store.cursor = compile, cursor  # type: ignore[method-assign]
+    with pytest.raises(StoreError, match="the database does not open"):
+        cerebro.run_once()
+
+
 def test_a_pass_leaves_the_sources_to_a_pass_in_another_process_that_lists_them(tmp_path: Path) -> None:
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
     extraction = FakeExtraction()
