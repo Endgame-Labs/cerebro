@@ -91,6 +91,7 @@ __all__ = [
     "set_by",
     "settle_told",
     "tell",
+    "told_extracting",
     "told_landed",
     "told_waiting",
     "was_retracted",
@@ -1077,6 +1078,11 @@ def settle_told(store: Store, extraction: Extraction, now: datetime) -> dict[str
     return failed
 
 
+def told_extracting(claims: Any, now: datetime) -> set[str]:
+    """The told records a live process extracts now, by the claims on them, which no pass need try again."""
+    return {str(id) for id, claim in (claims or {}).items() if _lives(claim, now)}
+
+
 def told_waiting(store: Store) -> list[str]:
     """The ids of the told records that wait for a pass to extract their facts: those whose extraction failed, was
     cut, or is under way now."""
@@ -1099,11 +1105,15 @@ _AFTER: dict[threading.Thread, Store] = {}  # the extractions of the tells this 
 _AFTER_LOCK = threading.Lock()
 
 
-def _extract_after(store: Store, extraction: Extraction | None, record: Record, clock: Clock) -> None:
+def _extract_after(store: Store, extraction: Extraction | None, record: Record, result: TellResult,
+                   clock: Clock) -> None:
     """Extract a told record's facts once its tell has answered, on a thread `told_landed` waits for, under the
-    workspace's stop, so no model call starts once serve stops or a Ctrl-C ends the wait. One that fails or is cut, or
-    has no facts layer, leaves the record on `RETRY`, which `status` names and the next pass extracts."""
-    if extraction is None:
+    workspace's stop, so no model call starts once serve stops or a Ctrl-C ends the wait. One that fails or is cut
+    leaves the record on `RETRY`, which `status` names and the next pass extracts. What holds the extraction back
+    before the reply, as no facts layer or a spent cap, the reply says."""
+    why = "this workspace has no facts layer" if extraction is None else extraction.held_back()
+    if extraction is None or why:
+        result.notes.append(f"Kept {record.id}; its facts did not come out yet ({why}), and a later pass extracts them.")
         return
 
     def extract() -> None:
@@ -1331,7 +1341,7 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
     result = TellResult(record.id)
     if lane == FACT:
         _keep(store, record)
-        _extract_after(store, extraction, record, clock)
+        _extract_after(store, extraction, record, result, clock)
     else:
         held = _HeldFacts(extraction) if extraction is not None else None
         _keep(store, record, lambda: _file(store, held, caller, str(kind), planned, record, at, result, root))
@@ -1401,7 +1411,7 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
     result.notes += lines
     _released(store, held)  # a take-back lands before the facts the same tell states
     if stated:
-        _extract_after(store, extraction, record, clock)
+        _extract_after(store, extraction, record, result, clock)
     return result
 
 

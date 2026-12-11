@@ -13,7 +13,26 @@ $ cerebro tools tell --json '{"text": "The Atlas launch moved again, to 16 Decem
 }
 ```
 
-The words are kept whole as the record `r_f80dbd52d80e`. Cerebro draws its facts right after it answers, and they link to Atlas. To see them, `read` the record's id. Atlas's agent sees the fact on its next run and rewrites the article, as `cerebro serve --once` shows:
+The words are kept whole as the record `r_f80dbd52d80e`. Cerebro turns them into facts right after it answers, and the facts link to Atlas. To see them, read the record by its id:
+
+```text
+$ cerebro tools read --json '{"ids": ["r_f80dbd52d80e"]}'
+{
+  "facts": [
+    {
+      "id": "fact_hz1htqj82h33thwx0e",
+      "text": "The Atlas launch moved again, to 16 December.",
+      "at": "2026-11-20T09:14:02Z",
+      "source": "tell",
+      "record": "r_f80dbd52d80e",
+      "quote": "The Atlas launch moved again, to 16 December.",
+      "status": "current"
+    }
+  ]
+}
+```
+
+Atlas's agent sees the fact on its next run and rewrites the article, as `cerebro serve --once` shows:
 
 ```text
 due       projects/atlas: change
@@ -170,5 +189,5 @@ A request into a collection with no curator is refused, since nothing would carr
 - **Give a `target` when you can.** A fact with no target still goes on the record, but it carries no article's keys, so no `about: this` line reads it.
 - **An unknown target is refused,** as `tell: target projects/borealis is no article: find it first, or leave target out`. Find the article first with `find`.
 - **One request waits once.** Asking again for a change that already waits is refused, and names the waiting proposal.
-- **Facts come out right after the reply.** If an MCP client that runs `cerebro mcp` ends its session within about 2 seconds of a tell, they come out at the next pass instead, and `cerebro status` lists the tell until then.
+- **A tell's facts come out right after the reply,** which takes a few seconds on real models. If an MCP client that runs `cerebro mcp` ends its session before they are in, they come out at the next pass instead, and `cerebro status` lists the tell until then.
 - **Long documents belong in a source,** such as a file under `local/`, not in a tell.

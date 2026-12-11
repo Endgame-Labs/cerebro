@@ -809,6 +809,14 @@ def test_reviews_lines_for_a_line_that_cannot_land_a_value_that_names_nothing_an
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
+def test_what_a_tell_whose_facts_wait_says_has_no_section_brain_or_page(tmp_path: Path) -> None:
+    from test_tell_retry import SAID, YOU, in_memory
+
+    said = in_memory(tmp_path, None).tell(YOU, SAID, "projects/harbor", "fact").notes
+    assert any("its facts did not come out yet" in n for n in said)
+    assert not [n for n in said if re.search(r"\b(sections?|brains?|pages?)\b", n, re.IGNORECASE)]
+
+
 def test_the_underived_row_of_status_and_a_pass_that_leaves_a_claimed_tell_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     from test_tell_retry import SAID, YOU, harbor, in_memory, make_workspace
@@ -834,7 +842,7 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
 
     from cerebro import cli, mcp, runner
 
-    lines = [*cli._cut_lines(1, 0), *cli._cut_lines(2, 3), mcp.STOPPED_NOTHING, mcp.STOPPED_WROTE]
+    lines = [*cli._cut_lines(1, 0), *cli._cut_lines(2, 3), cli.CLOSED, mcp.STOPPED_NOTHING, mcp.STOPPED_WROTE]
     spelled = inspect.getsource(cli._serving) + inspect.getsource(runner._lease)
     lines += re.findall(r'"(stopped   [^"]*|note      [^"]*|the store is locked[^"]*)"', spelled)
     assert len(lines) >= 9, lines

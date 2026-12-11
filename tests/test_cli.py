@@ -362,7 +362,8 @@ def test_with_no_decision_key_a_pass_and_a_tell_make_no_model_call_and_say_so_on
     assert distilled.output.count("cerebro secrets set typesafe") == 1, distilled.output
     told = run("tools", "tell", "--json", '{"text": "Vega leads the review.", "as": "fact"}', "--workspace",
                str(workspace))
-    assert told.exit_code == 0 and sum(c["n"] for c in calls) == 0, told.output  # its facts wait for the key
+    assert told.exit_code == 0 and "cerebro secrets set typesafe" in told.output, told.output
+    assert sum(c["n"] for c in calls) == 0
     searched = run("tools", "query", "--json", '{"from": "facts", "matching": "launch date"}', "--workspace",
                    str(workspace))  # a search embeds its words, and needs no decision model
     assert searched.exit_code == 0, searched.output

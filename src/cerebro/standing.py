@@ -18,7 +18,7 @@ from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .lookup import REQUESTS
 from .models import ModelSpec, price_of
 from .project import zone_of
-from .records import RETRY
+from .records import CLAIMED, RETRY, told_extracting
 from .run import WROTE_NOTHING
 from .runner import KEPT_FAILED, STOPPED
 
@@ -179,7 +179,8 @@ def failed_records(workspace: Cerebro, states: dict[str, Any]) -> list[dict[str,
     for id in tried(KEPT_FAILED):
         record = workspace.store.record(id)
         out.append({"source": record.source if record is not None else "kept", "id": id})
-    out += [{"source": "told", "id": id} for id in tried(RETRY)]
+    extracting = told_extracting(states.get(CLAIMED), workspace.clock())  # a tell's own, after its reply, or a pass's
+    out += [{"source": "told", "id": id} for id in tried(RETRY) if id not in extracting]
     return out
 
 
@@ -263,7 +264,7 @@ def gather(workspace: Cerebro, status: dict[str, Any], spend: Spend) -> dict[str
     waiting = {f"failing:{agent}:{article}": (agent, article, target)  # where compile keeps a wait after a failure
                for (agent, target), articles in on.items() for article in articles}
     states = workspace.store.states([STOPPED, *waiting, *(f"failed:{n}" for n in workspace.connectors), KEPT_FAILED,
-                                     RETRY])
+                                     RETRY, CLAIMED])
     data: dict[str, Any] = {
         "id": str(workspace.settings.get("id") or ""),
         "timezone": str(workspace.settings.get("timezone") or "UTC"),

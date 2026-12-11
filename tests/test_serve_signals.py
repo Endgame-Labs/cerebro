@@ -350,7 +350,7 @@ def test_a_tell_that_answers_within_the_stops_wait_gets_its_answer_and_serve_end
 def test_a_tell_is_answered_before_its_facts_come_out_and_a_stop_leaves_them_for_the_next_pass(
         tmp_path: Path, children: list[subprocess.Popen[str]]) -> None:
     """Facts that come out slowly, in a way the stop cannot cut: the tell is answered at once, serve still ends at its
-    bound with no traceback, and the record waits for the next pass."""
+    bound with its closing line and no traceback, and the record waits for the next pass."""
     root = lay_out_workspace(tmp_path)
     token = token_for(tmp_path, root)
     child = serving(children, tmp_path, root, SERVE_CHILD_SLOW="30")
@@ -361,7 +361,7 @@ def test_a_tell_is_answered_before_its_facts_come_out_and_a_stop_leaves_them_for
     began = time.monotonic()
     child.send_signal(signal.SIGTERM)
     code, lines = ended(child, 20)
-    assert code == 0 and time.monotonic() - began < JOIN + 2.5, "\n".join(lines)
+    assert (code, lines[-1]) == (0, CLOSING) and time.monotonic() - began < JOIN + 2.5, "\n".join(lines)
     assert not any("ERROR" in line or "Traceback" in line for line in lines), "\n".join(lines)
     with Cerebro(root) as after:
         assert after.status()["tells_waiting"] == 1

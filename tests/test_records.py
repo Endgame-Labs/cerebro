@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from cerebro.article import Identity, Property
-from cerebro.budget import Caps, Ledger
+from cerebro.budget import Caps, Ledger, Metered
 from cerebro.caller import Caller
 from cerebro.fakes import FakeDecider, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import reads
@@ -339,7 +339,8 @@ def test_with_no_decision_model_a_tell_keeps_nothing_and_asks_for_it_again_with_
                            "kind to ask for a change, and a target to name the article it is about.")]
 
 
-def test_with_its_cap_spent_the_sort_asks_nothing_and_the_tell_keeps_nothing(store: Store) -> None:
+def test_with_its_cap_spent_the_sort_asks_nothing_and_a_fact_told_as_one_is_kept_saying_its_facts_wait(
+        store: Store) -> None:
     clock, decider = Ticking(), FakeDecider(STATES_THEN_ASKS)
     ledger = Ledger(store, Caps(extraction=1.0))
     ledger.record("extraction", clock(), DEFAULTS["extraction"], TokenCount(input_tokens=10_000_000))
@@ -349,6 +350,10 @@ def test_with_its_cap_spent_the_sort_asks_nothing_and_the_tell_keeps_nothing(sto
     assert told.notes[-1].startswith("Kept nothing, since the sort did not run: extraction spent $")
     assert told.notes[-1].endswith("send it again with as: fact to put it on the record, or as: proposal with a kind "
                                    "to ask for a change, and a target to name the article it is about.")
+    facts = Metered(FakeExtraction(), ledger, DEFAULTS["extraction"], clock)
+    told = tell(store, facts, YOU, "The review moved.", "projects/apollo", as_="fact", ledger=ledger, clock=clock)
+    assert store.state(RETRY) == [told.record] and told.notes[-1].startswith(
+        f"Kept {told.record}; its facts did not come out yet (BudgetSpent: extraction spent $")
 
 
 def test_a_sorts_call_is_kept_in_the_ledger_under_the_extraction_layer(store: Store) -> None:

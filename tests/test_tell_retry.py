@@ -185,13 +185,9 @@ PROVIDERS["fireworks"] = replace(PROVIDERS["fireworks"], at_once=4)  # so Factoi
 def said(*words):
     os.write(1, (" ".join(map(str, words)) + "\\n").encode())
 
-def cut(number, frame):
-    said("cut", time.monotonic())
-    raise KeyboardInterrupt
-
 workspace = Cerebro(Path(sys.argv[1]), connectors=[], trusted=True)
 workspace.store.create(Identity("things/harbor", "things", "Harbor"))
-slow_models.install(workspace, 0.6)
+slow_models.install(workspace, 1.2)
 found = workspace.extraction
 while hasattr(found, "handler"):
     found = found.handler
@@ -206,38 +202,45 @@ def logged(request):
         said("end", time.monotonic())
 
 transport.handler = logged
-signal.signal(signal.SIGINT, cut)
 text = "\\n\\n".join(f"Harbor shipped part {chr(65 + i)} on day {i + 1}." for i in range(24))
 said("told", workspace.tell(Caller("you", "person"), text, "things/harbor", "fact").record)
-workspace.close()
+try:
+    workspace.close()
+except KeyboardInterrupt:
+    said("interrupted")
 """
 
 
+@pytest.mark.parametrize("signals", [[signal.SIGINT], [signal.SIGTERM], [signal.SIGINT, signal.SIGINT]])
 def test_a_ctrl_c_while_close_waits_for_a_tells_facts_starts_no_model_call_and_keeps_each_calls_spend(
-        tmp_path: Path) -> None:
-    """Factoid's model calls for one tell, fanned out on threads close waits for: past a Ctrl-C none starts, each that
-    ran keeps its row in the ledger, the process ends, and the record waits for the next pass."""
+        tmp_path: Path, signals: list[int]) -> None:
+    """Factoid's model calls for one tell, fanned out on threads close waits for: past a Ctrl-C, or the SIGTERM an MCP
+    client sends as it ends a session, none starts, each that ran keeps its row in the ledger and gives back its
+    claim, the process ends with no traceback, a second Ctrl-C too, and the record waits for the next pass."""
     (tmp_path / "settings.yaml").write_text("{}\n")
     teller = subprocess.Popen([sys.executable, "-c", CUT, str(tmp_path), str(HERE)], stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, text=True,
+                              stderr=subprocess.PIPE, text=True,
                               env={**os.environ, "FIREWORKS_API_KEY": "fw_dummy", "TYPESAFE_API_KEY": "ts_dummy"})
     try:
         assert teller.stdout is not None
         seen = []
         while sum(line[0] == "start" for line in seen) < 5 and (line := teller.stdout.readline()):  # some queued
             seen.append(line.split())
-        teller.send_signal(signal.SIGINT)
-        seen += [line.split() for line in teller.communicate(timeout=60)[0].splitlines()]
+        at = time.monotonic()
+        for number in signals:
+            teller.send_signal(number)
+            time.sleep(0.05)
+        out, err = teller.communicate(timeout=60)
+        seen += [line.split() for line in out.splitlines()]
     finally:
         teller.kill()
-    [[at]] = [line[1:] for line in seen if line[0] == "cut"]
-    late = [line for line in seen if line[0] == "start" and float(line[1]) > float(at) + 0.05]
-    assert late == [], seen
+    late = [line for line in seen if line[0] == "start" and float(line[1]) > at + 0.15]  # one under way at the signal
+    assert late == [] and ["interrupted"] in seen and "Traceback" not in err, (seen, err)
     with make_workspace(tmp_path) as workspace:
         [id] = [line[1] for line in seen if line[0] == "told"]
         spent = [row for row in workspace.store.rows("spend") if row.data["run"] == id and row.data["usd"]]
         assert len(spent) == sum(line[0] == "end" for line in seen)
-        assert workspace.store.state(RETRY) == [id]
+        assert workspace.store.state(RETRY) == [id] and not workspace.store.state(CLAIMED)
 
 
 class Held(FakeExtraction):
@@ -329,10 +332,11 @@ def test_a_model_error_mid_extraction_keeps_the_tell_waiting(tmp_path: Path) -> 
     assert layer.calls == [said.record, said.record]
 
 
-def test_a_tell_with_no_facts_layer_leaves_its_facts_waiting(tmp_path: Path) -> None:
+def test_a_tell_with_no_facts_layer_says_its_facts_wait(tmp_path: Path) -> None:
     workspace = in_memory(tmp_path, None)
     said = workspace.tell(YOU, SAID, "projects/harbor", "fact")
     assert workspace.store.state(RETRY) == [said.record]
+    assert any(note.startswith(f"Kept {said.record}; its facts did not come out yet") for note in said.notes)
     assert workspace.status()["tells_waiting"] == 1 and not workspace.store.state(CLAIMED)
 
 

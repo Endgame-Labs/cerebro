@@ -22,10 +22,11 @@ import functools
 import html
 import os
 import re
+import signal
 import sys
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Self
@@ -437,6 +438,23 @@ def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, v
 
 
 
+@contextlib.contextmanager
+def _terminate_as_interrupt() -> Iterator[None]:
+    """Raise KeyboardInterrupt in the block on SIGTERM, as on a Ctrl-C, where this thread may set a signal's handler."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def interrupt(number: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 class Cerebro:
     """One workspace, loaded from its folder. It loads only when `trusted` is True or its owner trusts it, as `trust`
     says: an untrusted folder is refused in one line, before anything of it is read or run."""
@@ -647,11 +665,13 @@ class Cerebro:
     def close(self) -> None:
         """Close the store, the Factoid app the workspace built, if it built one, every MCP session a source opened, and
         the HTTP client if one was opened here, once the facts of the tells it answered have come out."""
-        try:
-            told_landed(self.store)
-        except BaseException:  # a Ctrl-C: no model call starts after it, and each tell left waits for the next pass
-            stop_calls(self.store)
-            raise
+        with _terminate_as_interrupt():  # as an MCP client ends a session: 2 s after it closes the input
+            try:
+                told_landed(self.store)
+            except BaseException:  # no model call starts after the signal, and each tell left waits for the next pass
+                stop_calls(self.store)
+                told_landed(self.store)  # each call under way keeps its spend, and its claim is given back
+                raise
         if self._own_extraction and self.extraction is not None:
             self.extraction.close()  # type: ignore[attr-defined]
         landed(self.store)  # the request log rows still being written land before the store closes

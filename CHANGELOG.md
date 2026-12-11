@@ -4,12 +4,12 @@ What changed in each release, newest first.
 
 ## 0.1.13 (unreleased)
 
-- **A tell answered only once its facts were drawn.** `tell` now answers once its words are kept and sorted, and Cerebro draws the facts right after. On real models, `cerebro tools tell` printed its reply about 1.1 s after it started, where it took 3.0 to 5.5 s. The command, and `cerebro mcp` when its session ends, still wait for the facts before they exit. Read the record's id to see its facts. If they don't come out, as when a model call fails, `cerebro status` lists the tell until the next pass draws them.
+- **A tell answered only once its facts came out.** `tell` now answers once its words are kept and sorted, and Cerebro turns them into facts right after. On real models, `cerebro tools tell` printed its reply about 1.1 s after it started, where it took 2.9 to 5.5 s, and the command still waits for the facts before it exits. Read the record by its id to see its facts. If they don't come out, as when a model call fails or an MCP client ends its session before they are in, `cerebro status` lists the tell, and the next pass turns it into facts.
 
 ### Upgrading
 
-- A tell's reply no longer lists `facts`, in Python (`TellResult.facts` is gone), over MCP, or from `POST /api/v1/tell`. Read the record's id to get them once they're drawn. In Python they're in once the workspace's `close()` returns.
-- A tell's reply no longer says when its facts didn't come out. `cerebro status` lists those tells, and the next pass draws them.
+- A tell's reply no longer lists `facts`, in Python (`TellResult.facts` is gone), over MCP, or from `POST /api/v1/tell`. Read the record by its id to get them once they're in. In Python, they're in once `with Cerebro(...)` ends or `close()` returns.
+- A tell's reply says its facts did not come out yet only when that is known before it answers, as with a spent cap or a missing key. When they fail after it answers, `cerebro status` lists the tell, and the next pass turns it into facts.
 
 ## 0.1.12
 
