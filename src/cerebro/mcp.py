@@ -46,6 +46,7 @@ import re
 import secrets
 import signal
 import socket
+import sys
 import threading
 import time
 import typing
@@ -60,6 +61,7 @@ import anyio
 import uvicorn
 import yaml
 from mcp.server.context import ServerRequestContext
+from mcp.server.lowlevel import NotificationOptions
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as Refusal
 from mcp.server.mcpserver.exceptions import UnexpectedToolError
@@ -285,6 +287,11 @@ def _decisions(entries: list[str | Entry] | None) -> list[str | Decision] | None
     if entries is None:
         return None
     return [e if isinstance(e, str) else Decision(e.id, e.reason) for e in entries]
+
+
+class _Failed(Refusal):
+    """A tool call that a fault ended, not a refusal: the client reads its line, and the JSON API answers it as
+    internal."""
 
 
 class UnknownArgument(Refusal):
@@ -891,7 +898,7 @@ class _Surface:
             refusal = Refusal(STOPPED_WROTE if self.calls.has_written(key) else STOPPED_NOTHING)
         except Exception as error:
             self._log(name, caller, args, None, via, client)
-            if (safe := masked_error(error, mask)) is error:  # the server's own log prints it, with its causes
+            if (safe := masked_error(error, mask)) is error:  # said in one line, as `_Masking` says a fault
                 raise
             raise safe from None
         finally:
@@ -945,8 +952,8 @@ class _Surface:
                 return False
             return asked.rpartition("/")[0] in curated if "/" in asked else bool(asked)
         if name in ("find", "read") and result is not None and hit:
-            articles = [self.workspace.store.article(id) for id in (result.matches if isinstance(result, FindResult)
-                                                                 else [a.identity.id for a in result.articles])]
+            articles = [self.workspace.store.article(id) for id in result.matches] if isinstance(result, FindResult) \
+                else list(result.articles)
             facts = getattr(result, "facts", [])
             return bool(articles) and not facts and all(
                 a is not None and a.identity.status == "archived" and a.identity.collection in curated
@@ -975,13 +982,18 @@ class _Masking(MCPServer):
         try:
             return await super().call_tool(name, arguments, context)
         except Refusal as error:
-            if isinstance(error, (UnexpectedToolError, UnknownArgument)):
+            if isinstance(error, UnknownArgument):
                 raise
+            cause, fault = error.__cause__, isinstance(error, UnexpectedToolError)
             try:
-                line = _masked_wholly(self.every, str(error))
+                line = _masked_wholly(self.every, _line(f"{error}: {type(cause).__name__}: {cause}") if fault
+                                      else str(error))
             except CerebroError as failed:
                 line = hide_tokens(_line(str(failed)))
-            raise Refusal(line) from error.__cause__
+            if fault:  # one line on the server's own output, never a traceback that fills a pipe no one reads
+                print(f"cerebro: {line}", file=sys.stderr, flush=True)
+                raise _Failed(line) from cause
+            raise Refusal(line) from cause
 
     def checked(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """The arguments of a call to the tool `name` as `checked` takes them, the same for each surface: MCP, the
@@ -1316,6 +1328,7 @@ def proposals_note(waiting: int) -> str:
 
 
 STORE_MARK = own_key("counted", "store")  # a value made once per store, so a store replaced in place reads as another
+READS = ("find", "query", "read")  # the tools that file and decide no proposal
 
 
 class Counts:
@@ -1342,9 +1355,9 @@ class Counts:
             return None
         store = self.workspace.store
         try:
-            if store.cursor() < last[0] or store.state(STORE_MARK) != last[1]:
+            if (now := store.cursor()) < last[0] or store.state(STORE_MARK) != last[1]:
                 return None
-            changed, at = store.changed_since(last[0])
+            changed, at = store.changed_since(last[0]) if now != last[0] else ([], now)
         except NotImplementedError:
             return None
         return set(changed), at
@@ -1391,8 +1404,12 @@ class Counts:
             self._counted = (*start, counts) if start is not None else None
             return {name: n for name, n in counts.items() if n}
 
-    def waiting(self) -> int:
-        with self._lock:
+    def waiting(self, fresh: bool = True) -> int:
+        """The proposals waiting for a person. Not `fresh`, while another call counts them, the last count, however
+        old it is: a call that may have filed or decided one asks `fresh`, so it sees its own."""
+        if not self._lock.acquire(blocking=fresh or (last := self._waited) is None):
+            return last[2]
+        try:
             if (moved := self._since(self._waited)) is not None and self._waited is not None:
                 changed, at = moved
                 if ("log", "proposals") not in changed:
@@ -1402,11 +1419,13 @@ class Counts:
             waiting = self.workspace.awaiting()
             self._waited = (*start, waiting) if start is not None else None
             return waiting
+        finally:
+            self._lock.release()
 
-    def waiting_or_none(self) -> int | None:
+    def waiting_or_none(self, fresh: bool = True) -> int | None:
         """`waiting`, or None and a warning in the server's log, masked, when it fails, so no note is said."""
         try:
-            return self.waiting()
+            return self.waiting(fresh)
         except Exception as error:  # noqa: BLE001 - a failed count leaves the reply as it was
             logger.warning("proposals: %s", hide_tokens(_line(self.workspace.mask_every()(str(error)))))
             return None
@@ -1437,8 +1456,8 @@ def _instructed(made: MCPServer, workspace: Cerebro) -> None:
                 lambda: (instructions(workspace, counts), counts.waiting_or_none()))
             said = note(ctx, waiting, opening=True)
             result = result | {"instructions": "\n\n".join([text, *([said] if said else [])])}
-        elif ctx.method == "tools/call" and not result.get("isError") and (
-                said := note(ctx, await anyio.to_thread.run_sync(counts.waiting_or_none), opening=False)):
+        elif ctx.method == "tools/call" and not result.get("isError") and (said := note(ctx, await anyio.to_thread.run_sync(
+                counts.waiting_or_none, (ctx.params or {}).get("name") not in READS), opening=False)):
             note_block = {"type": "text", "text": said, "_meta": {NOTE: "proposals"}}
             result = result | {"content": [*result.get("content", []), note_block]}
         return result
@@ -1467,7 +1486,7 @@ class ToolCalls:
                                        method="tools/call", request=Request(scope))
         try:
             result = await self.mcp.call_tool(name, arguments, Context(request_context=request, mcp_server=self.mcp))
-        except UnexpectedToolError:
+        except (UnexpectedToolError, _Failed):
             raise
         except UnknownArgument as error:
             line = f"{name}: {error.wrong}: send the arguments GET /api/v1 lists for {name}" if error.wrong else str(error)
@@ -1498,7 +1517,8 @@ def http_app(workspace: Cerebro, host: str = LOOPBACK, allowed: Sequence[str] | 
     mcp = server(workspace, calls=calls, reads_settings=False)
     app = framed(mcp.streamable_http_app(host=host, transport_security=checks, json_response=True))
     return Gate(beside(app, Api(ToolCalls(mcp))), tokens,
-                hosts=names, origins=listed, body_timeout=limits(workspace.settings)["body_timeout"])
+                hosts=names, origins=listed, body_timeout=limits(workspace.settings)["body_timeout"],
+                masks=workspace.mask_every)
 
 
 KEEP_ALIVE = 15.0  # seconds a reply may be under way before the client hears something
@@ -1916,12 +1936,16 @@ def serve_stdio(workspace: Cerebro) -> None:
 class _Refused(MCPServer):
     """A server for a workspace that refused to open: it answers a client and lists Cerebro's own tools as any server
     does, and each tool call opens the workspace again with `reopen`, so a refusal that has passed, such as an upgrade
-    under way, is answered as an open workspace answers. While it still refuses, a call returns the refusal's line,
+    under way, is answered as an open workspace answers. Once open, it lists the open workspace's tools, an app's
+    among them, and tells the client its list changed. While it still refuses, a call returns the refusal's line,
     so the person reads in their client what to run."""
 
     line = ""
     reopen: Callable[[], MCPServer] | None = None
     opened: MCPServer | None = None
+
+    async def list_tools(self) -> list[Any]:
+        return await (super().list_tools() if self.opened is None else self.opened.list_tools())
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         if self.opened is None and self.reopen is not None:
@@ -1929,6 +1953,9 @@ class _Refused(MCPServer):
                 self.opened = await anyio.to_thread.run_sync(self.reopen)
             except Refusal as refused:
                 self.line = str(refused)
+            else:  # a client of the handshake era hears it on the session, one of 2026-07-28 on subscriptions/listen
+                await context.session.send_tool_list_changed()
+                await context.notify_tools_changed()
         if self.opened is None:
             raise Refusal(self.line)
         return await self.opened.call_tool(name, arguments, context)
@@ -1948,7 +1975,8 @@ async def _stdio(made: MCPServer) -> None:
     """The SDK's own run over standard input and output, with each request it cannot read answered."""
     async with stdio_server() as (read, write):
         low = made._lowlevel_server
-        await low.run(_Answering(read, write), write, low.create_initialization_options())
+        await low.run(_Answering(read, write), write, low.create_initialization_options(
+            NotificationOptions(tools_changed=True)))  # a refused session's tools change once a call opens it
 
 
 class _Answering:

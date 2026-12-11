@@ -308,7 +308,7 @@ def test_granola_reads_its_server_through_a_reader_and_an_expired_login_says_wha
     with open_workspace(root, secrets=FakeSecrets({"granola": "grn_synthetic_token"})) as workspace:
         workspace.mcp_open = lambda where: session
         assert workspace.run_once().listed["granola"] > 0 and session.readers[0] == GRANOLA_TOOLS
-        standin.replies["list_meetings"] = GranolaReply("Access token expired", is_error=True)
+        standin.replies["search_meetings"] = GranolaReply("Access token expired", is_error=True)
         with pytest.raises(GranolaNotLoggedIn, match="the granola login is gone or expired"):
             workspace.connectors["granola"].list()
 

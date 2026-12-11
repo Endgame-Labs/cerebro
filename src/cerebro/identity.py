@@ -10,19 +10,13 @@ from __future__ import annotations
 from .article import Identity
 from .store import Store, own_key
 
-__all__ = ["OWN_WEIGHED", "follow", "in_working_set", "redirects", "working"]
+__all__ = ["OWN_WEIGHED", "follow", "in_working_set", "redirects"]
 
 
 def in_working_set(who: Identity) -> bool:
-    """The one definition of the working set: an article neither archived nor merged away. `working`, `curate`'s
-    working set and the connectors' bounds, and what a query of a collection serves all read it."""
+    """The one definition of the working set: an article neither archived nor merged away. `curate`'s working set and
+    the connectors' bounds, and what a query of a collection serves all read it."""
     return who.status == "active"
-
-
-def working(store: Store, id: str) -> bool:
-    """Whether an article is in the working set: it exists, and `in_working_set` holds it."""
-    article = store.article(id)
-    return article is not None and in_working_set(article.identity)
 
 
 def redirects(store: Store) -> dict[str, str]:

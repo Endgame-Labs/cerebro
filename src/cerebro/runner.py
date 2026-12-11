@@ -153,7 +153,7 @@ from .records import (
 )
 from .run import WROTE_NOTHING, Run, budget_key
 from .source import read_source, span
-from .store import OPEN_WAIT, Store, StoreBusy, StoreUnwritable, own_key, update_state
+from .store import OPEN_WAIT, Store, StoreBusy, StoreError, StoreUnwritable, own_key, update_state
 from .window import Span, inside, utc_text
 
 if TYPE_CHECKING:
@@ -284,6 +284,7 @@ def run_pass(workspace: Cerebro, *, scheduled: bool = False, only: str | None = 
     or the one named `only`. With `agents` false, as `distill` runs it, no agent runs. With `curators` false, as the
     first run builds what a person approved, no curator runs and the writers do. With `articles`, only those are
     compiled, and every other one due stays due."""
+    workspace.open_facts()  # a pass writes facts and runs agents: one that cannot open refuses before either
     result = PassResult(refused=list(workspace.refused), notices=list(workspace.notices), say=say, on=on)
     workspace.gateway.new_pass()  # a host's refusal, or a plan not ready, stops it for one pass: the next asks again
     if agents and workspace.store.state(FIRST_RUN_KEY) is None and left_first_run(workspace.store):
@@ -395,18 +396,20 @@ class Reader:
     what it has open. `ready` is asked before each call it answers."""
 
     def __init__(self, workspace: Cerebro):
-        self.workspace, self.token, self.until = workspace, uuid.uuid4().hex, ""
+        self.workspace, self.token, self.until, self.done = workspace, uuid.uuid4().hex, "", threading.Event()
 
     def hold(self, keep: bool = True, wait: float = OPEN_WAIT) -> None:
         """Take or renew the lease for `LEASE` seconds, or with `keep` false let it go, waiting at most `wait` seconds
-        for another process's write. A store this user cannot write holds it for good: no upgrade runs on it."""
+        for another process's write. A store this user cannot write holds it for good: no upgrade runs on it. Once
+        `done` is set, as its holder lets go, a renewal that lands holds nothing."""
         now, token = self.workspace.clock(), self.token
         until = stamp(now + timedelta(seconds=LEASE))
         try:
             with self.workspace.store.brief_wait(wait):
                 update_state(self.workspace.store, READERS, lambda held: {
                     key: value for key, value in (held or {}).items() if key != token and value["until"] > stamp(now)}
-                    | ({token: _held_by(self.workspace, token, now + timedelta(seconds=LEASE))} if keep else {}))
+                    | ({token: _held_by(self.workspace, token, now + timedelta(seconds=LEASE))}
+                       if keep and not self.done.is_set() else {}))
             self.until = until if keep else ""
         except StoreUnwritable:
             self.until = "9999" if keep else ""
@@ -429,16 +432,16 @@ def held_open(workspace: Cerebro) -> Iterator[Reader]:
     """Hold this process among `READERS` while the block runs, as `Reader` says: taken at once with a short wait, then
     renewed every `RENEW` seconds. One that ends without letting go lapses after `LEASE` seconds, or at once once its
     holder file is free, as a lease does."""
-    reader, done = Reader(workspace), threading.Event()
+    reader = Reader(workspace)
 
     def keep() -> None:
-        while not done.wait(RENEW if reader.until else 1.0):  # one not taken yet is tried each second
+        while not reader.done.wait(RENEW if reader.until else 1.0):  # one not taken yet is tried each second
             try:
                 reader.hold()
             except StoreBusy:
                 pass
-            except Exception:
-                logging.getLogger(__name__).error("renewing a reader's lease failed", exc_info=workspace.safe_error())
+            except Exception:  # noqa: BLE001 - said in one line, and the next renewal goes on
+                logging.getLogger(__name__).error("renewing a reader's lease failed: %s", workspace.safe_error())
 
     with contextlib.suppress(StoreBusy):  # the first call takes it, or is refused
         reader.ready()
@@ -449,8 +452,8 @@ def held_open(workspace: Cerebro) -> Iterator[Reader]:
         yield reader
     finally:
         workspace.reader = None
-        done.set()
-        keeper.join()
+        reader.done.set()
+        keeper.join(timeout=5)
         with contextlib.suppress(StoreBusy):
             reader.hold(keep=False)
 
@@ -834,7 +837,8 @@ def failing(workspace: Cerebro, id: str) -> bool:
 LEASE = 1800  # seconds an agent's lease holds, after which a pass that died lets go of it
 RENEW = 300.0  # seconds between two renewals of the leases a run holds, while it runs
 WAKE = 0.25  # seconds a pass waits on a run before it looks again, so a Ctrl-C another thread took still stops it
-_TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given back
+_TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given up
+_LEFT: dict[tuple[str, str], None] = {}  # likewise, each given up whose release did not land: `let_go` gives it back
 # the stores of workspaces this process is stopping: no lease is taken
 _STOPPING: weakref.WeakSet[Any] = weakref.WeakSet()
 _SAID: set[tuple[str, int]] = set()  # (pass token, process id) of each takeover said once
@@ -853,7 +857,10 @@ def _lease(workspace: Cerebro, agent: Agent, token: str, result: PassResult | No
             return stamp(now)
         held = workspace.store.state(key)
         gone = bool(held) and held["by"] != token and _gone(workspace, held)
-        if held and held["by"] != token and datetime.fromisoformat(held["until"]) > now and not gone:
+        # one this process took and gave up, whose release failed, as when the store was busy, holds no run
+        left = bool(held) and (key, held["by"]) not in _TAKEN and held.get("holder") == _HOLDERS.get(
+            str(workspace.root), ("", None))[0] != ""
+        if held and held["by"] != token and datetime.fromisoformat(held["until"]) > now and not gone and not left:
             return held["until"]
         workspace.store.set_state(key, _held_by(workspace, token, now + timedelta(seconds=LEASE)))
         _TAKEN[(key, token)] = None
@@ -936,11 +943,14 @@ def _free(file: os.PathLike[str]) -> bool:
 
 
 def _release(workspace: Cerebro, agents: list[Agent], token: str) -> None:
+    for agent in agents:  # each given up first, so those a failed release leaves are taken back
+        _TAKEN.pop((f"lease:{agent.id}", token), None)
+        _LEFT[(f"lease:{agent.id}", token)] = None
     for agent in agents:
         with workspace.store.exclusive():
             if (workspace.store.state(f"lease:{agent.id}") or {}).get("by") == token:
                 workspace.store.set_state(f"lease:{agent.id}", None)
-        _TAKEN.pop((f"lease:{agent.id}", token), None)
+        _LEFT.pop((f"lease:{agent.id}", token), None)
 
 
 def let_go(workspace: Cerebro) -> int:
@@ -949,11 +959,12 @@ def let_go(workspace: Cerebro) -> int:
     given = 0
     with workspace.store.exclusive():
         _STOPPING.add(workspace.store)
-        for key, token in list(_TAKEN):
+        for key, token in [*_TAKEN, *_LEFT]:
             if (workspace.store.state(key) or {}).get("by") == token:
                 workspace.store.set_state(key, None)
                 given += key != f"lease:{SERVING.id}"  # serve's own lease is no lease of a pass
                 _TAKEN.pop((key, token), None)
+                _LEFT.pop((key, token), None)
     return given
 
 
@@ -976,8 +987,10 @@ def _holding(workspace: Cerebro, agents: list[Agent], token: str) -> Iterator[No
         while not stop.wait(RENEW):
             try:
                 _renew(workspace, agents, token)
-            except Exception:
-                logging.getLogger(__name__).error("renewing the leases of a run failed", exc_info=workspace.safe_error())
+            except StoreBusy:  # another process is writing: the lease outlasts a missed renewal
+                pass
+            except Exception:  # noqa: BLE001 - said in one line, and the next renewal goes on
+                logging.getLogger(__name__).error("renewing the leases of a run failed: %s", workspace.safe_error())
 
     keeper = threading.Thread(target=keep, name="cerebro-leases", daemon=True)
     if agents:
@@ -1757,7 +1770,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
             failures = len(result.failed)
             if reads := reach.reads(record):
-                heard.turn(name, record.id)
+                if "extraction" not in result.stopped:  # one that waits for the cap takes no turn
+                    heard.turn(name, record.id)
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
                                 text=f"{_n(count[4], 'fact')} • {count[2]:,} with text")
@@ -1799,6 +1813,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
         if counts[name][0] < counts[name][1]:
             row_ends(name, left.get(name, 0))
+        result.unread[name] += left.get(name, 0)  # each waits for the next pass, as one the cap holds does
     return landed
 
 
@@ -1963,13 +1978,13 @@ def _extract_kept(workspace: Cerebro, result: PassResult) -> list[tuple[Fact, Re
     with workspace.store.exclusive():  # waits for a tell's or a decide's write, so a retract filed in it is read here
         late = retracted_records(workspace.store) if landed else {}
         overtaken = {r.id: r for _, r in landed if was_retracted(r, late)}  # a retract landed while it was read
-        for record in overtaken.values():
-            if not _withdraw_retracted(workspace, record, result):
-                waiting.append(record.id)
-        # only what this pass handled leaves the lists, and the cursor only moves on
+        # only what this pass handled leaves the lists, and the cursor only moves on; one overtaken waits on the list
+        # until its facts are taken back below
         update_state(workspace.store, KEPT_CURSOR, lambda now: max(now or 0, later))
         update_state(workspace.store, KEPT_FAILED, lambda now: list(dict.fromkeys(
-            [*(id for id in now or [] if id not in handled), *waiting])))
+            [*(id for id in now or [] if id not in handled), *waiting, *overtaken])))
+    if taken_back := [id for id, record in overtaken.items() if _withdraw_retracted(workspace, record, result)]:
+        update_state(workspace.store, KEPT_FAILED, lambda now: [id for id in now or [] if id not in taken_back])
     result.read -= len(overtaken)
     result.extracted -= sum(r.id in overtaken for _, r in landed)
     return [(f, r) for f, r in landed if r.id not in overtaken]
@@ -2566,6 +2581,15 @@ def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[
             try:
                 yield future.result(), None
             except (Exception, Stopped) as error:  # noqa: BLE001 - a pass reports each failure and goes on
+                if isinstance(error, StoreError) and not isinstance(error, StoreBusy):  # busy: that article alone
+                    try:
+                        workspace.store.cursor()
+                    except StoreError:  # a store that doesn't open ends them all, in its own one line
+                        for other in futures:  # with no stop, which would hold every later pass of this process:
+                            other.cancel()  # those not started never start, and those under way end first
+                        while wait(futures, WAKE).not_done:  # a Ctrl-C another thread took is raised here
+                            pass
+                        raise
                 yield None, error
     finally:
         running = [future for future in futures if not future.cancel() and not future.done()]
@@ -2683,10 +2707,12 @@ def _copies(workspace: Cerebro, result: PassResult) -> None:
     for article in workspace.store.state(UNMIRRORED) or []:  # a copy that did not write before, due or not, with no model
         _copy(workspace, article, result)
     folder = workspace.root / "articles"
-    for path in sorted(folder.rglob("*.md")) if folder.is_dir() else []:  # the copy of one archived or merged since goes
-        found = workspace.store.article(path.relative_to(folder).with_suffix("").as_posix())
-        if found is not None and not in_working_set(found.identity):
-            mirror(found, workspace.root)
+    ids = [path.relative_to(folder).with_suffix("").as_posix() for path in sorted(folder.rglob("*.md"))] \
+        if folder.is_dir() else []
+    held = {a.identity.id: a for c in {_collection(id) for id in ids} for a in workspace.store.query(c)}
+    for id in ids:  # the copy of one archived or merged since goes
+        if id in held and not in_working_set(held[id].identity):
+            mirror(held[id], workspace.root)
 
 
 def _copy(workspace: Cerebro, article_id: str, result: PassResult) -> None:
@@ -2810,7 +2836,7 @@ def _paused(workspace: Cerebro, layer: str, result: PassResult, error: BaseExcep
 def _crossed(workspace: Cerebro, layer: str, result: PassResult) -> None:
     """Keep the crossing of the cap that holds `layer`, as the first refusal met it, so a pass that ends after
     midnight still names it."""
-    if (crossing := next((c for c in workspace.ledger.reached(workspace.clock()) if c["layer"] == layer),
+    if (crossing := next((c for c in workspace.ledger.today(workspace.clock()).reached() if c["layer"] == layer),
                          None)) is not None:
         result.crossed[layer] = crossing
 
@@ -2905,9 +2931,9 @@ def _read_caps(workspace: Cerebro, kept: dict[str, Any], say: Callable[[str], No
     kept.pop("gone", None)
     workspace.ledger.zone = zone
     now = workspace.clock()
-    was = {reached["cap"] for reached in workspace.ledger.reached(now)}
+    was = {reached["cap"] for reached in workspace.ledger.today(now).reached()}
     workspace.ledger.caps = caps
-    still = {reached["cap"] for reached in workspace.ledger.reached(now)}
+    still = {reached["cap"] for reached in workspace.ledger.today(now).reached()}
     for layer in LAYERS:
         if f"{layer}_daily_usd" in was - still and say is not None:
             usd = caps.of(layer)

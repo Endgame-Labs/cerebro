@@ -89,7 +89,7 @@ def test_a_tokens_use_stamp_or_another_state_key_during_a_first_run_counts_no_co
         now = [datetime(2026, 11, 19, 9, 0, tzinfo=UTC)]
         tokens = Tokens(workspace.store, lambda: now[0])
         for _ in range(3):
-            now[0] += timedelta(seconds=1)
+            now[0] += timedelta(minutes=1)  # a use is saved once a minute
             before = workspace.store.cursor()
             assert tokens.check(f"Bearer {token}") is not None and workspace.store.cursor() > before  # its use is stamped
             assert counts.collections() == {"c0": 4, "c1": 4, "c2": 4}
@@ -143,6 +143,17 @@ def test_the_counts_stay_what_a_fresh_count_gives_and_count_again_only_what_move
         assert after("the first run closed", {"places"}) == ({"parts": 1}, 1)
         archive(workspace, "parts/bolt")
         assert after("a collection's last article archived", {"parts"}) == ({}, 1)
+
+
+def test_a_count_where_the_stores_cursor_did_not_move_reads_no_change_feed(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with make_workspace(tmp_path / "desk", "memory") as workspace:
+        article(workspace, "things/alder")
+        counts = Counts(workspace)
+        counts.collections(), counts.waiting()
+        asked, read = [], workspace.store.changed_since
+        monkeypatch.setattr(workspace.store, "changed_since", lambda cursor: asked.append(cursor) or read(cursor))
+        assert (counts.collections(), counts.waiting()) == ({"things": 1}, 0) and asked == []
 
 
 def backup(source: Path, onto: Path) -> None:

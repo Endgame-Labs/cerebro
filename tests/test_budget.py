@@ -112,6 +112,26 @@ def test_a_serve_or_mcp_whose_timezone_is_edited_counts_spend_on_the_new_zones_d
             workspace.ledger.check("compilation", spent + timedelta(hours=1))
 
 
+def test_a_requests_next_model_call_is_refused_once_another_process_spent_past_the_cap(tmp_path: Path) -> None:
+    """Between two model calls of one MCP request, another process on the workspace's store spends past the cap, so
+    the request's second call is refused."""
+    from cerebro import Caller, Cerebro
+    from cerebro.mcp import Refusal, _Surface
+
+    (tmp_path / "settings.yaml").write_text("budget: { compilation_daily_usd: 1 }\n")
+    path = tmp_path / "cerebro.db"
+    with Cerebro(tmp_path, store=SQLiteStore(path), trusted=True) as workspace:
+        other = Ledger(SQLiteStore(path), Caps(compilation=1))  # another process's, on its own connection
+
+        def two_calls() -> None:
+            workspace.ledger.check("compilation", NOON, GLM)
+            other.keep("compilation", NOON, GLM, 1.0)
+            workspace.ledger.check("compilation", NOON, GLM)
+
+        with pytest.raises(Refusal, match=r"compilation spent \$1.00 of its \$1 cap"):
+            _Surface(workspace, 1000, False, workspace.clock).answer("find", Caller("you", "person"), {}, two_calls)
+
+
 def test_where_a_clock_change_skips_midnight_calls_resume_at_the_time_the_clocks_show() -> None:
     """Santiago's clocks go from 23:59 on September 5 to 01:00 on the 6th, so that day ends at 01:00."""
     ledger = Ledger(MemoryStore(), Caps(compilation=1), zone=ZoneInfo("America/Santiago"))

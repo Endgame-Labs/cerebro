@@ -4,6 +4,7 @@ cap, and a late curator. Fakes only: each curator's calls are scripted, and a ru
 
 from __future__ import annotations
 
+import threading
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -71,26 +72,27 @@ class Script(AgentRun):
     counted as run."""
 
     def __init__(self, calls: dict[str, list[tuple[str, dict[str, Any]]]] | None = None, spend: int = 0) -> None:
-        import threading
-
         self.calls = dict(calls or {})
         self.spend = spend
         self.store: Any = None  # the workspace's, once open: each curator's run carries out the yeses there
         self.ran: list[str] = []
         self.shown: dict[str, list[str]] = {}  # the keys of the items each agent was last shown
-        self.replied = threading.Event()
-        self.started = threading.Event()  # another curator's run of the round is under way
+        # by round, so one round's reply never lets the next round's runs go before the things curator replies
+        self.replied: dict[Any, threading.Event] = {}
+        self.started: dict[Any, threading.Event] = {}  # another curator's run of the round is under way
 
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Any], budget: Budget) -> Run:
         from cerebro.budget import METER, RoundCut
 
         turn = METER.get()
         if turn is not None and self.spend:
+            replied = self.replied.setdefault(turn.meter, threading.Event())
+            started = self.started.setdefault(turn.meter, threading.Event())
             if agent.id != "things/curator":  # the round's first by id here: the others wait for its reply
-                self.started.set()
-                self.replied.wait(5)
-            elif "topics/curator" in self.calls and not self.replied.is_set():  # its first reply waits for the other
-                self.started.wait(5)  # curator's run to start, else the round might start none beside it
+                started.set()
+                replied.wait(5)
+            elif "topics/curator" in self.calls and not replied.is_set():  # its first reply waits for the other
+                started.wait(5)  # curator's run to start, else the round might start none beside it
             try:
                 turn.before()
             except RoundCut as error:  # cut before its call: no model call, nothing spent
@@ -112,7 +114,7 @@ class Script(AgentRun):
         done.usage = replace(done.usage, input_tokens=self.spend)
         if turn is not None and self.spend:
             turn.add(1e9, done.usage)  # its reply's whole spend, past any cap a test sets, counted as it comes
-            self.replied.set()
+            self.replied[turn.meter].set()
         return replace(done, id=f"run_{uuid.uuid4().hex[:8]}")
 
 
@@ -804,6 +806,43 @@ def test_a_first_run_begun_with_its_days_keeps_them_with_its_session(tmp_path: P
         begin(workspace, 7)  # as init begins it with the days it asked
         run(workspace, choose=None)
         assert workspace.store.state(KEY)["days"] == 7 and {f.record for f in workspace.extraction.facts()} == set()
+
+
+def test_a_first_run_the_cap_cut_with_nothing_proposed_begins_again_with_its_days_or_the_days_a_person_gives(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.first_run import begin
+
+    root = lay_out_workspace(tmp_path, budget="  first_run_usd: 0.001\n", knowledge=True)
+    script = Script({"things/curator": []}, spend=200_000)  # its one run spends past the cap and proposes nothing
+    with open_it(root, script) as workspace:
+        begin(workspace, 30)  # as init begins it, with the days it asked
+        kept = LocalApproval.apply
+        monkeypatch.setattr(LocalApproval, "apply", lambda self, choices: (
+            kept(self, choices), workspace.store.state(KEY)["status"] != "done" or pytest.fail("ended at apply"))[0])
+        out = run(workspace, choose=Choices.starter)  # nobody decided anything, so nothing ends it in between
+        assert out is not None and any(line.startswith("Nothing to propose: the wiki starts empty") for line in out.lines)
+        assert in_first_run(workspace) and script.ran == ["things/curator"]
+        workspace.run_once(agents=False)  # cerebro distill between the two runs
+        run(workspace, choose=Choices.starter)
+        assert len(script.ran) > 1  # a new first run asks its curators again
+        assert workspace.store.state(KEY)["days"] == 30
+        begin(workspace, 7)  # as the walk run again begins it, with the days it asked
+        assert workspace.store.state(KEY)["days"] == 7
+
+
+def test_a_list_the_cap_cut_and_a_person_rejected_whole_ends_the_first_run(tmp_path: Path) -> None:
+    root = lay_out_workspace(tmp_path, budget="  first_run_usd: 0.001\n", knowledge=True)
+    with open_it(root, Script({"things/curator": list(ADMITS)}, spend=200_000)) as workspace:
+        run(workspace, choose=None)  # off a terminal: the list the cap cut waits
+        workspace.call(YOU, "decide", {"reject": [p.id for p in proposals(workspace.store, "waiting")]})
+        assert run(workspace, choose=None) is not None
+        assert not in_first_run(workspace) and distill_line(workspace) == ""
+
+
+def test_a_first_run_an_older_cerebro_left_declined_is_read_by_distill(tmp_path: Path) -> None:
+    with open_it(lay_out_workspace(tmp_path), Script({})) as workspace:
+        workspace.store.set_state(KEY, {"status": "declined", "at": "2026-11-17T09:00:00Z"})  # no days kept
+        workspace.run_once(agents=False)
 
 
 def test_a_curator_the_cap_cut_at_discovery_is_not_asked_after_the_decision(tmp_path: Path) -> None:

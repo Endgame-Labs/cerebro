@@ -77,6 +77,7 @@ def test_init_status_trust_and_forget_on_a_small_workspace_never_say_brain(tmp_p
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "notes-wiki"
     said = [run("init", str(root), "--extraction-daily-usd", "1", "--timezone", "UTC")]
+    (root / "extensions.py").write_text("")  # so trust names the agents an app it loads may bring
     said += [run("status", "--workspace", str(root)), run("trust", str(root)), run("serve", "--once", "--workspace",
                                                                                      str(root))]
     said += [run("init", str(root)), run("trust", str(tmp_path)), run("secrets", "list", "--workspace", str(root))]
@@ -109,6 +110,23 @@ def test_an_untrusted_workspace_is_refused_and_described_without_the_word_brain(
     for result in (refused, status, trusted):
         assert not BRAIN.search(result.output), result.output
     assert trusted.output.splitlines()[-1] == f"trusted   {root}"
+
+
+def test_a_store_that_is_not_installed_or_was_made_for_no_contract_is_refused_without_brain_page_or_section(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_store import installed
+
+    from cerebro.store import StoreSettingsError, open_store
+
+    installed(tmp_path, "bare", "httpx", {"bare": "UnmarkedShelfStore", "unranged": "ShelfStore"})
+    installed(tmp_path, "uncontracted", "cerebro-core<99,>=0.0.1", {"uncontracted": "UnmarkedShelfStore"})
+    monkeypatch.syspath_prepend(str(tmp_path))
+    lines = []
+    for name in ("bare", "unranged", "uncontracted", "shlef"):
+        with pytest.raises(StoreSettingsError) as refused:
+            open_store(tmp_path, {"store": {"class": name}})
+        lines.append(str(refused.value))
+    assert not [line for line in lines if re.search(r"\b(brain|pages?|sections?)\b", line, re.IGNORECASE)], lines
 
 
 def test_every_mcp_tool_and_argument_description_and_the_server_say_no_brain(tmp_path: Path) -> None:

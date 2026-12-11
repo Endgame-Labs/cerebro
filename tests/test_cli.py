@@ -70,6 +70,31 @@ def test_agents_run_and_compile_without_a_model_key_refuse_in_one_line_before_an
          "cerebro secrets set openai, or export OPENAI_API_KEY")], result.output
 
 
+def test_agents_run_and_compile_whose_facts_layer_does_not_open_refuse_in_its_line_before_anything(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import functools
+
+    from test_facts import ScriptedModels
+
+    from cerebro.facts import FactoidExtraction
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise PermissionError("not yours")
+
+    (tmp_path / "agents" / "things").mkdir(parents=True)
+    (tmp_path / "agents" / "things" / "article.md").write_text(
+        "---\nevidence:\n  - facts: { about: this }\n---\n\n# Instructions\n\nSum up the thing.\n")
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    keyed(tmp_path, "things/alder", {"thing": ["Alder"]})
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", functools.partial(FactoidExtraction, client=ScriptedModels()))
+    monkeypatch.setattr("factoid.Factoid", refuse)
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-stand-in")  # no run is refused for want of a key
+    for args in (["agents", "run", "things/article"], ["compile", "--article", "things/alder"],
+                 ["compile", "--dry-run", "--article", "things/alder"]):
+        result = CliRunner().invoke(main, [*args, "--workspace", str(tmp_path)])
+        assert result.exit_code == 1 and result.output.strip().splitlines() == ["Error: not yours"], result.output
+
+
 def test_a_named_workspace_folder_must_hold_settings_and_is_never_looked_for_above(tmp_path: Path) -> None:
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "extensions.py").write_text("raise SystemExit('the parent ran')\n")
@@ -137,6 +162,33 @@ def test_mcp_on_a_settings_file_that_does_not_check_serves_its_refusal_with_an_e
     assert replies[2]["result"] == {"content": [{"type": "text", "text": line}], "isError": True}
 
 
+def test_mcp_whose_store_refuses_its_first_read_answers_the_client_with_the_stores_line(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_mcp_unreadable import call, over_stdio
+
+    from cerebro.fakes import MemoryStore
+    from cerebro.store import SchemaError
+
+    class Lost(MemoryStore):  # a store that opens, then finds none of its tables
+        def state(self, key: str) -> Any:
+            raise SchemaError("the store can't find its tables")
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    def lost() -> Cerebro:
+        return Cerebro(tmp_path, trusted=True, store=Lost(), extraction=FakeExtraction(), secrets=FakeSecrets())
+
+    opened, closed = lost(), []
+    monkeypatch.setattr(opened, "close", lambda: closed.append(Cerebro.close(opened)))
+    opens = iter([opened])  # the first open, then a fresh one for each call that opens it again
+    monkeypatch.setattr(cli, "open_workspace", lambda root: next(opens, None) or lost())
+    done: list[Result] = []
+    replies = over_stdio(monkeypatch, lambda: done.append(CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)])),
+                         [call(2, "find", '{"name":"x"}')], {"hello", 2})
+    assert replies[2]["result"] == {"content": [{"type": "text", "text": "the store can't find its tables"}],
+                                    "isError": True}, done
+    assert closed, "the workspace that refused was left open"
+
+
 def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_nothing_and_fails_loud(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(root: Path | None) -> Cerebro:
@@ -147,6 +199,55 @@ def test_mcp_whose_workspace_fails_to_open_with_an_unexpected_error_answers_noth
         "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
     done = CliRunner().invoke(main, ["mcp", "--workspace", str(tmp_path)], input=json.dumps(hello) + "\n")
     assert isinstance(done.exception, RuntimeError) and done.stdout == "", done.output
+
+
+def test_mcp_or_serve_whose_facts_layer_does_not_open_writes_nothing_before_it_fails(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from test_tokens import taken_port
+
+    from cerebro.fakes import MemoryStore
+
+    class Broken(FakeExtraction):
+        def open(self) -> None:
+            raise RuntimeError("its index does not open")
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    store = MemoryStore()
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(tmp_path, trusted=True, store=store,
+                                                                    extraction=Broken(), secrets=FakeSecrets()))
+    hello = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    taken_port(monkeypatch)  # serve takes no real port, and serves nothing should it pass the open
+    monkeypatch.setattr("cerebro.mcp.serve", lambda *args, **kwargs: None)
+    for args in (["mcp"], ["serve"]):
+        done = CliRunner().invoke(main, [*args, "--workspace", str(tmp_path)], input=json.dumps(hello) + "\n")
+        assert done.exit_code != 0 and store.cursor() == 0, (args, done.output)
+
+
+def test_a_retract_or_a_decide_whose_facts_layer_does_not_open_refuses_in_its_line_and_writes_nothing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import Caller
+    from cerebro.errors import CerebroError
+    from cerebro.fakes import MemoryStore
+    from cerebro.records import Proposal, propose
+
+    class Broken(FakeExtraction):
+        def open(self) -> None:
+            raise CerebroError("the facts layer does not open (its index is not a database)")
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    store = MemoryStore()
+    told = Cerebro(tmp_path, trusted=True, store=store, extraction=FakeExtraction(), secrets=FakeSecrets()).tell(
+        Caller("you", "person"), "Vega moved the review to Friday.", as_="fact").record
+    propose(store, Proposal("p_1", "article.archive", "things/vega", Caller("things/curator", "agent"),
+                            "2026-12-10T09:00:00Z", reason="gone quiet"))
+    monkeypatch.setattr(cli, "open_workspace", lambda root: Cerebro(tmp_path, trusted=True, store=store,
+                                                                    extraction=Broken(), secrets=FakeSecrets()))
+    before = store.cursor()
+    for asked in (["retract", "--json", json.dumps({"id": told})], ["decide", "--json", '{"accept": ["p_1"]}']):
+        done = CliRunner().invoke(main, ["tools", *asked, "--workspace", str(tmp_path)])
+        assert done.output == "Error: the facts layer does not open (its index is not a database)\n", done.output
+        assert store.cursor() == before, asked
 
 
 def test_a_bare_serve_runs_the_current_folder_and_never_one_above(tmp_path: Path, monkeypatch) -> None:
@@ -327,7 +428,7 @@ def test_init_then_a_note_then_serve_once_then_status(tmp_path: Path, stand_ins:
     assert lines[0] == f"workspace {workspace.resolve()}"
     assert any(line.startswith("key       FIREWORKS_API_KEY is not set: keep the key in the workspace's secrets store with "
                                "cerebro secrets set fireworks") for line in lines)
-    assert "cerebro-team-workspace -- " in made.output and f"mcp --workspace {workspace.resolve()}" in made.output
+    assert "add --scope user cerebro-team-workspace " in made.output and f"mcp --workspace {workspace.resolve()}" in made.output
     if template is None:
         commands = ["cerebro agents new <collection>/<name>", "cerebro init --template gtm", "cerebro connect <name>"]
         assert all(line.startswith("next      ") for line in lines[-3:])
@@ -639,7 +740,7 @@ def test_an_untrusted_workspace_with_code_runs_none_of_it_and_status_says_what_t
         f"workspace {root}",
         f"trust     not trusted, so cerebro runs nothing of it: cerebro trust {root} would allow this",
         "run       extensions.py", "run       facts/risk.py", f"store     class sqlite, {root}/.cerebro/cerebro.sqlite",
-        "agents    0 agent files, each instructions to a model"]
+        "agents    0 agent files, each instructions to a model, plus those of any app extensions.py loads"]
     trusted = CliRunner().invoke(main, ["trust", str(root)])
     assert trusted.output.splitlines() == status.output.splitlines()[2:] + [f"trusted   {root}"]
     loaded = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)])
@@ -674,7 +775,7 @@ def test_an_untrusted_workspace_with_no_code_is_refused_too_and_only_status_trus
             f"{root} lists what trusting it would allow, and cerebro trust {root} trusts it")
     for command in (["serve", "--once"], ["serve"], ["agents", "run", "notes/digest"], ["mcp"], ["tokens", "new", "a"],
                     ["distill"], ["agents", "list"], ["agents", "new", "notes/other"], ["sources", "new", "more"],
-                    ["prompts", "list"], ["prompts", "eject", "tell-sort"]):
+                    ["prompts", "list"], ["prompts", "eject", "tell-sort"], ["secrets", "set", "fireworks"]):
         refused = CliRunner().invoke(main, [*command, "--workspace", str(root)])
         assert refused.exit_code == 1 and refused.output.strip() == line, (command, refused.output)
     with pytest.raises(cerebro.trust.UntrustedWorkspace, match="is not a workspace you trust"):
@@ -987,6 +1088,39 @@ def test_off_a_terminal_a_labelled_line_stays_one_line(monkeypatch: pytest.Monke
     monkeypatch.setattr(cli, "_terminal_out", lambda: False)
     cli._echo(LONG)
     assert capsys.readouterr().out == LONG + "\n"
+
+
+def test_a_refusal_that_names_another_programs_command_accents_it_at_a_terminal_and_plain_keeps_it_plain(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import sys
+
+    import click
+
+    from cerebro.output import Styles
+    from cerebro.store import SchemaError
+
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    monkeypatch.setattr("click.utils.should_strip_ansi", lambda *a, **k: False)  # a terminal keeps the styles
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("COLORFGBG", raising=False)
+    error = SchemaError("the thing is missing: run make thing as its owner")
+    error.commands = ("make thing",)
+
+    def piped() -> click.ClickException:  # as init keeps a store's login read from standard input
+        with pytest.raises(click.ClickException) as refused:
+            cli._piped_login(Path("wiki"), "Thing", "thing", "postgresql://cerebro@db/wiki")
+        return refused.value
+
+    monkeypatch.setattr(cli, "_kept_login", lambda *args: (_ for _ in ()).throw(error))
+    for refuse in (lambda: cli._refusal(error, None), piped):
+        for plain in (False, True):
+            with click.Context(cli.status).scope() as ctx:
+                ctx.meta[cli.PLAIN] = plain
+                refuse().show()
+            said = capsys.readouterr().err
+            key = Styles("256", True).paint("key", "make thing")
+            assert said == f"Error: {str(error) if plain else str(error).replace('make thing', key)}\n", said
 
 
 def test_status_and_reviews_lines_accent_each_command_they_name_and_plain_keeps_them_plain(

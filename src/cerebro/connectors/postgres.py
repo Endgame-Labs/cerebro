@@ -205,6 +205,9 @@ def _secrets_in(dsn: str) -> list[str]:
     keyword, so a line of the engine's own can mask them all. A host is an address, so no other line masks it."""
     found = _passwords_in(dsn)
     if "://" in dsn:
+        # the address as written too: a `/`, `?` or `#` in a password cuts short the one a URL parse reads
+        written = re.split(r"[/?#]", dsn.partition("://")[2].rpartition("@")[2], maxsplit=1)[0]
+        found += [_host(h) for h in written.split(",")]
         with contextlib.suppress(ValueError):  # not a URL's address: its keywords still read
             parts = urlsplit(dsn)
             found += [_host(h) for h in parts.netloc.rpartition("@")[2].split(",")]
@@ -219,6 +222,10 @@ def _passwords_in(dsn: str) -> list[str]:
     of the workspace masks of a database source's login."""
     found = [dsn]
     if "://" in dsn:
+        # the password as written too: a `/`, `?` or `#` in it ends the address a URL parse reads
+        userinfo = dsn.partition("://")[2].rpartition("@")[0]
+        if ":" in userinfo:
+            found += [userinfo.partition(":")[2], unquote(userinfo.partition(":")[2])]
         with contextlib.suppress(ValueError):
             parts = urlsplit(dsn)
             found += [parts.password, unquote(parts.password)] if parts.password else []

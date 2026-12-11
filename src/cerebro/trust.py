@@ -31,17 +31,22 @@ import secrets
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .errors import CerebroError
 from .secrets import secrets_dir
 from .shown import LINE_CAP, shell_path, shown, shown_path
 
+if TYPE_CHECKING:
+    from .store import Store
+
 __all__ = [
+    "MOVED",
     "TrustError",
     "UntrustedWorkspace",
     "acting",
     "allows",
+    "calls_moved",
     "check",
     "code",
     "code_files",
@@ -52,6 +57,7 @@ __all__ = [
     "trust",
     "trusted",
     "trusted_path",
+    "trusted_with_store",
     "untrust",
     "workspace_id",
 ]
@@ -181,7 +187,8 @@ def allows(root: Path) -> list[str]:
     lines += [f"models    {line}" for line in route_lines(_settings(root))]
     agents = root / "agents"
     count = sum(1 for _ in agents.rglob("*.md")) if agents.is_dir() else 0
-    lines.append(f"agents    {count} agent file{'' if count == 1 else 's'}, each instructions to a model")
+    apps = ", plus those of any app extensions.py loads" if "extensions.py" in code_files(root) else ""  # not run here
+    lines.append(f"agents    {count} agent file{'' if count == 1 else 's'}, each instructions to a model{apps}")
     return lines
 
 
@@ -247,18 +254,21 @@ def store_of(root: Path) -> dict[str, Any]:
     return found
 
 
-def workspace_id(root: Path, make: bool = False) -> str | None:
+def workspace_id(root: Path, make: bool = False, ours: bool = False) -> str | None:
     """The id of the workspace at `root`, kept in its store, never in a file a clone carries: made here when `make` is
-    True and the store holds none, with the release of this Cerebro as the one whose data the store holds. None when
-    the store holds none, and then no store is made."""
-    from .store import RELEASE, open_store, store_exists
+    True and the store holds none, with the release of this Cerebro as the one whose data the store holds when `ours`
+    says the folder holds this release's files, as init lays them down. A fresh store for files already there, as a
+    clone's, records none, so `status` asks for an upgrade. None when the store holds none, and then no store is
+    made."""
+    from .store import RELEASE, open_store
 
     root = Path(root).resolve()
-    settings = _settings(root)
-    if not make and not store_exists(root, settings):
+    store = open_store(root, _settings(root)) if make else _existing_store(root)
+    if store is None:
         return None
-    store = open_store(root, settings)
     try:
+        if make:  # a store the facts layer cannot open beside is refused as every command that opens it refuses it
+            store.facts_settings()
         found = store.state(ID_KEY)  # a read, so a trust check never waits behind another process's write
         if not isinstance(found, str) and make:
             with store.exclusive():
@@ -268,23 +278,89 @@ def workspace_id(root: Path, make: bool = False) -> str | None:
 
                     found = secrets.token_hex(16)
                     store.set_state(ID_KEY, found)
-                    store.set_state(RELEASE, __version__)
+                    if ours:
+                        store.set_state(RELEASE, __version__)
         return found if isinstance(found, str) else None
     finally:
         store.close()
 
 
-def trusted(root: Path) -> bool:
-    """Whether the person trusts the workspace at `root`: a record holds the folder's real path, the store its
-    settings named then, and the id of the workspace, which that store must hold still. A workspace whose settings
-    name another store is not trusted, decided before anything is opened, so a store class a swapped workspace names
-    is never imported."""
+def _existing_store(root: Path) -> Store | None:
+    """The store the settings of the workspace at `root` name, opened, or None when it does not exist yet: whether it
+    exists is found without making it, so an untrusted folder's store gets no tables."""
+    from .store import open_store, store_exists
+
+    settings = _settings(root)
+    return open_store(root, settings) if store_exists(root, settings) else None
+
+
+def recorded(root: Path) -> list[dict[str, Any]]:
+    """The trust records of the folder at `root` whose store is as its settings name it now, read without opening
+    anything, so a store class a swapped workspace names is never imported."""
     real = Path(root).resolve()
     store = _pinned_store(real)
-    pinned = _calls(real)
-    ids = {entry["id"] for entry in _read(trusted_path()) if entry["path"] == str(real)
-           and entry["store"] == store and entry.get("providers", "") == pinned}
-    return bool(ids) and workspace_id(real) in ids
+    return [entry for entry in _read(trusted_path()) if entry["path"] == str(real) and entry["store"] == store]
+
+
+def trusted(root: Path) -> bool:
+    """Whether the person trusts the workspace at `root`: a record holds the folder's real path, the store and model
+    calls its settings named then, and the id of the workspace, which that store must hold still. A record made before
+    its store could open, `pending`, trusts the folder while the store holds no id yet and the settings give the id
+    they gave then. A workspace whose settings name another store is not trusted, decided before anything is opened. A
+    store that does not open for want of its login says so, unless a record waits for it."""
+    yes, store = trusted_with_store(root)
+    if store is not None:
+        store.close()
+    return yes
+
+
+def trusted_with_store(root: Path) -> tuple[bool, Store | None]:
+    """`trusted`, and for a trusted workspace whose store exists, that store, opened to read the id, for the caller to
+    keep and close."""
+    pinned, own = _calls(Path(root).resolve()), settings_id(root)
+    found = [entry for entry in recorded(root) if entry.get("providers", "") == pinned]
+    if not found:
+        return False, None
+    waiting = any(entry.get("pending") and entry.get("settings") == own for entry in found)
+    store = None
+    try:
+        store = _existing_store(Path(root).resolve())
+        held = store.state(ID_KEY) if store is not None else None  # a read: it never waits behind a write
+        held = held if isinstance(held, str) else None
+    except BaseException as error:
+        from .store import login_unset
+
+        if store is not None:
+            store.close()
+        if not (login_unset(error) and any(entry.get("pending") for entry in found)):
+            raise
+        return waiting, None  # another workspace put where one waits for its login is not that one
+    if held in {entry["id"] for entry in found} or held is None and waiting:
+        return True, store
+    if store is not None:
+        store.close()
+    return False, None
+
+
+def adopt(root: Path, store: Any) -> None:
+    """Have the store of the workspace at `root`, just opened, hold the id a pending record made for it before it could
+    open, and this release when the record says the folder holds this release's files, then keep the record as any
+    other."""
+    from . import __version__
+    from .store import RELEASE
+
+    entry = next((entry for entry in recorded(root) if entry.get("pending")), None)
+    if entry is None:
+        return
+    with store.exclusive():
+        if store.state(ID_KEY) is None:
+            store.set_state(ID_KEY, entry["id"])
+            if entry.get("release"):
+                store.set_state(RELEASE, __version__)
+    real, path = str(Path(root).resolve()), trusted_path()
+    with _held(path):
+        _write(path, [{k: v for k, v in kept.items() if k not in ("pending", "release")} if kept["path"] == real
+                      else kept for kept in _read(path)])
 
 
 def _pinned_store(root: Path) -> dict[str, Any]:
@@ -358,42 +434,68 @@ def untrust(path: str) -> bool:
         return True
 
 
-def trust(root: Path) -> Path:
+def trust(root: Path, ours: bool = False) -> Path:
     """Trust the workspace at `root`: keep its folder's real path with the workspace's id, made now if its store
-    holds none, in place of any record of that path, with where its model calls go and what they carry. Gives
-    the path."""
-    real = Path(root).resolve()
-    id = workspace_id(real, make=True)
-    path = trusted_path()
+    holds none, in place of any record of that path, with where its model calls go and what they carry. `ours` says
+    the folder holds this release's files, as init lays them down, as a record waiting for its store says, or as a
+    folder trusted before as this workspace on another store holds them. A store that cannot open yet for want of its
+    login is trusted `pending`, with an id made now. Gives the path."""
+    real, path = Path(root).resolve(), trusted_path()
+    own = settings_id(real)
+    # trusted here before as the workspace of the same id, on another store: the store is the one it moved to, made by
+    # this release, where a store made again for the same settings is a clone's, whose files may be older
+    ours = ours or any(entry["path"] == str(real) and entry.get("settings", own) == own
+                       and (entry["store"] != _pinned_store(real) or entry.get("release")) for entry in _read(path))
+    later = False
+    try:
+        id = workspace_id(real, make=True, ours=ours)
+    except CerebroError as error:
+        from .store import login_unset
+
+        if not login_unset(error):
+            raise
+        id, later = secrets.token_hex(16), True  # the store opens once its login is set: `adopt` gives it this id
     pinned = _calls(real)
+    waiting = {"pending": True, **({"release": True} if ours else {})} if later else {}
     with _held(path):
         kept = [entry for entry in _read(path) if entry["path"] != str(real)] + [
-            {"path": str(real), "id": str(id), "store": _pinned_store(real), **({"providers": pinned} if pinned else {})}]
+            {"path": str(real), "id": str(id), "store": _pinned_store(real), "settings": own,
+             **({"providers": pinned} if pinned else {}), **waiting}]
         _write(path, kept)
     return real
 
 
-def refusal(root: Path) -> str:
-    """The one line an untrusted workspace is refused with, wherever it is loaded: one trusted before whose `providers:`
-    block changed since is told so."""
+def calls_moved(root: Path) -> bool:
+    """Whether the folder at `root` was trusted with its store, and its `providers:` block changed since."""
     real = Path(root).resolve()
     store = _pinned_store(real)
-    moved = any(entry["path"] == str(real) and entry["store"] == store and entry.get("providers", "") != _calls(real)
-                for entry in _read(trusted_path()))
-    said = ("is a workspace you trusted, but where its model calls go or what they carry has changed since" if moved
-            else "is not a workspace you trust")
+    return any(entry["path"] == str(real) and entry["store"] == store and entry.get("providers", "") != _calls(real)
+               for entry in _read(trusted_path()))
+
+
+MOVED = "a workspace you trusted, but where its model calls go or what they carry has changed since"
+
+
+def refusal(root: Path) -> str:
+    """The one line an untrusted workspace is refused with, wherever it is loaded: one trusted before whose `providers:`
+    block changed since is told so, as `status` tells it."""
+    said = f"is {MOVED}" if calls_moved(root) else "is not a workspace you trust"
     return (f"{root} {said}, so cerebro runs nothing of it: cerebro status --workspace {shell_path(root)} lists what "
             f"trusting it would allow, and cerebro trust {shell_path(root)} trusts it")
 
 
-def check(root: Path, trusted_: bool | None = None) -> None:
+def check(root: Path, trusted_: bool | None = None) -> Store | None:
     """Refuse to load the workspace at `root` unless `trusted_` is True or its owner trusts it. A code file that is
-    a link leading out of the folder is refused whatever the trust."""
+    a link leading out of the folder is refused whatever the trust. Gives the store the trust check opened, for the
+    caller to keep and close, or None when it opened none."""
     root = Path(root).resolve()
     for rel in code_files(root):
         if not (root / rel).resolve().is_relative_to(root):
             raise TrustError(f"{rel} in {root} is a link that leads outside the workspace's folder, so it does not run: "
                              "put the file itself in the folder")
-    if trusted_ or trusted(root):
-        return
+    if trusted_:
+        return None
+    yes, store = trusted_with_store(root)
+    if yes:
+        return store
     raise UntrustedWorkspace(refusal(root))

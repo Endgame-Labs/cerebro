@@ -20,6 +20,7 @@ from cerebro.agent import load_agent
 from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.cli import main
+from cerebro.compile import _Grounding
 from cerebro.connector import Record
 from cerebro.evidence import gather, render
 from cerebro.expiry import marks, revision
@@ -127,6 +128,11 @@ def test_a_person_accepts_an_expire_and_every_reader_is_shown_its_facts_marked_o
     for fact in workspace.extraction.facts(ids=old):
         assert f"{fact.text}" in evidence and f'{OLD})\n  {line}' in evidence
     assert evidence.count("stale ") == 2  # the newer policy's facts carry no line
+    grounding = _Grounding("knowledge/discount-policy", lookup=workspace.lookup, root=workspace.root, ledger=None,
+                           clock=lambda: NOW, decider=None, decision=None, zone=UTC, floor=0.6)
+    judged = grounding.editor(writer, list).found(old + new)  # what the judge reads of each cited fact
+    assert {id: fields["out_of_date"] for id, fields in judged.items() if "out_of_date" in fields} == {
+        id: said.split(": ", 1)[1] for id, said in read.stale.items()}
 
 
 def test_a_decision_reruns_the_writers_whose_evidence_holds_the_documents_facts(workspace: PolicyWorkspace) -> None:

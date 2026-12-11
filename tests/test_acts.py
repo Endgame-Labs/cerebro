@@ -176,6 +176,11 @@ def test_an_admit_that_carries_out_a_callers_request_of_an_article_there_closes_
         assert "things/patricia-quill is in the working set already: nothing is admitted, and the request is carried out" in reply, reply
         assert f"'carried_out': ['{asked}']" in reply, reply
         assert done.admitted == [] and done.carried == [asked]  # the run admitted nothing
+        act(w, "admit", article="things/pat")
+        act(w, "merge", article="things/patricia-quill", other="things/pat")
+        [again] = w.tell(YOU, "Admit Pat.", target="things/pat", kind="article.admit").proposals
+        [reply] = curated(w, ("admit", {"article": "things/pat", "reason": "its path", "proposals": [again]}))
+        assert "things/patricia-quill is in the working set already: nothing is admitted" in reply, reply  # where it leads
 
 
 def test_a_split_leaves_each_article_with_what_it_states(tmp_path: Path) -> None:
@@ -187,6 +192,16 @@ def test_a_split_leaves_each_article_with_what_it_states(tmp_path: Path) -> None
         assert keys(w, "things/alder") == {"code": ["a1"]} and keys(w, "things/alder-two") == {"code": ["a2"]}
         assert w.store.article("things/alder-two").identity.title == "Alder two"
         assert split["gone"] == ["site s1"]
+
+
+def test_a_split_into_a_path_that_leads_elsewhere_and_holds_no_article_takes_the_path_back(tmp_path: Path) -> None:
+    from cerebro.identity import redirects
+
+    with workspace(tmp_path) as w:
+        act(w, "admit", article="things/alder")
+        w.store.append("merges", {"redirect": "things/alder-two", "to": "things/alder", "path": "things/alder-two"})
+        act(w, "split", article="things/alder", into=[{"article": "things/alder-two"}])
+        assert "things/alder-two" not in redirects(w.store)
 
 
 def test_an_edit_gives_a_new_title_and_the_path_stays(tmp_path: Path) -> None:

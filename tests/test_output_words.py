@@ -36,6 +36,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "cerebro"
 SPELLED_ALONE = {
     "run.py": {"write_article", "return_content", "nothing_to_write"},  # the model's own tool list
     "connectors/gmail_text.py": {"section"},  # an HTML tag
+    "facts.py": {"section"},  # a column of Factoid's quotes, read as Factoid reads it
     "checklist.py": {"section"},  # the terminal's style of a heading, which names no part of an article
     "output.py": {"section"},
 }
@@ -91,8 +92,9 @@ def test_no_mcp_tool_description_and_no_read_names_a_section_or_a_hand_in(tmp_pa
 
 def test_every_message_the_code_spells_calls_a_part_a_part_and_names_no_hand_in() -> None:
     found = []
-    for path in sorted(SRC.rglob("*.py")):
-        name = path.relative_to(SRC).as_posix()
+    stores = SRC.parents[1] / "stores"  # the store packages kept beside Cerebro, whose lines a person reads too
+    for path in sorted([*SRC.rglob("*.py"), *stores.glob("*/src/**/*.py")]):
+        name = path.relative_to(SRC if path.is_relative_to(SRC) else stores).as_posix()
         allowed = SPELLED_ALONE.get(name, set())
         tree = ast.parse(path.read_text(encoding="utf-8"))
         docs = {id(node.body[0].value) for node in ast.walk(tree)
@@ -368,6 +370,7 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
     from cerebro.compile import agent_surface
     from cerebro.lookup import StoreLookup
     from cerebro.run import (
+        CUT_AGAIN,
         CUT_LATER,
         CUT_NOTHING,
         DECIDE_NOTE,
@@ -395,8 +398,8 @@ def test_a_runs_own_lines_on_its_hand_in_and_its_room_say_no_section_brain_or_pa
                           run=SimpleNamespace(status=WROTE_NOTHING, note=HANDED_NOTHING))
     step = _compiled_step(SimpleNamespace(id="things/article"), ran)["text"]
     told = _compiled_line(SimpleNamespace(), "things/article", ran)
-    lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, CUT_LATER, DECIDED_CUT, REFUSED_CALL, step,
-             told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, UNCOUNTED, *tools,
+    lines = [WRITES, TOOK_REPLY, HANDED_NOTHING, SPENT_NOTHING, CUT_NOTHING, CUT_AGAIN, CUT_LATER, DECIDED_CUT,
+             REFUSED_CALL, step, told, DECIDE_NOTE, floor, NO_ROOM, NO_CALLS, NO_ROOM_DECIDING, NO_CALLS_DECIDING, UNCOUNTED, *tools,
              *_told(SimpleNamespace(role="curator")).values()]  # type: ignore[arg-type]
     assert all(tools) and not [line for line in lines if words.search(line) or WORDS.search(line)]
     assert "admit or reject" in floor and "(writing $" in told
@@ -691,6 +694,8 @@ SALES_KEPT: dict[str, dict[str, str]] = {
         "VENDORED": "the name of that list of folders",
         "accounts/fireworks/": "a provider's own model path",
     },
+    "facts.py": {"account write access to it, or run cerebro status once as an account that has":
+                 "an operating system's account, not a sales one"},
     "models.py": {"accounts/fireworks/": "a provider's own model path"},
     "private.py": {"other accounts on this": "an operating system's account, not a sales one"},
     "run.py": {"accounts/fireworks/": "a provider's own model path"},
@@ -1015,15 +1020,74 @@ def test_what_a_tell_whose_claim_was_taken_over_says_has_no_section_brain_or_pag
     assert len(said) == 2 and not [n for n in said if re.search(r"\b(sections?|brains?|pages?)\b", n, re.IGNORECASE)]
 
 
-def test_a_busy_stores_line_and_the_search_behind_note_say_no_section_brain_or_page() -> None:
+def test_a_busy_or_closed_stores_line_and_the_search_behind_note_say_no_section_brain_or_page() -> None:
     from pathlib import Path
 
     from cerebro.lookup import SEARCH_BEHIND
     from cerebro.store import busy_line
+    from cerebro.tokens import CLOSED
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    lines = [busy_line(Path(".cerebro/cerebro.sqlite")), busy_line(None), SEARCH_BEHIND]
+    lines = [busy_line(Path(".cerebro/cerebro.sqlite")), busy_line(None), SEARCH_BEHIND, CLOSED.decode()]
     assert not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
+def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no_section_brain_or_page(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    from types import SimpleNamespace
+
+    psycopg = pytest.importorskip("psycopg")
+    from cerebro_store_postgres import store as module
+    from cerebro_store_postgres.schema import APPLICATION, LAYOUT
+
+    from cerebro.cli import _failed_pass
+    from cerebro.errors import Dropped
+
+    quiet, far = socket.socketpair()  # a socket the server never writes to
+
+    class Server:  # a connection each of whose statements `answer` answers, for a server that is not there
+        broken, fileno, close = False, quiet.fileno, lambda self: None
+        info = SimpleNamespace(transaction_status=psycopg.pq.TransactionStatus.IDLE)
+
+        def answer(self, sql: str) -> list[Any]:
+            return [(None, {"application": APPLICATION, "layout": LAYOUT, "workspace": "wiki-1"})]
+
+        def execute(self, sql: str, params: Any = ()) -> Any:
+            rows = self.answer(sql)
+            return SimpleNamespace(fetchone=lambda: rows[0], fetchall=lambda: rows)
+
+    def failing(sql: str) -> None:
+        raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+    def missing(sql: str, stands: bool | None) -> list[Any]:  # a table that stands, found from a session that lost
+        if "to_regclass" in sql:  # the schema, or one gone
+            return [(stands,)]
+        raise psycopg.errors.UndefinedTable('relation "state" does not exist')
+
+    def lost(sql: str) -> None:
+        server.broken = True
+        failing(sql)
+
+    server, words, lines = Server(), re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE), []
+    monkeypatch.setattr(module, "connected", lambda dsn: server)
+    store = module.PostgresStore("postgresql://u:pw-0123456@db.example/wiki", "wiki-1")
+    for answer, call in ((failing, store.facts_settings), (lambda sql: [("extensions",)], store.facts_settings),
+                         (lambda sql: missing(sql, True), lambda: store.state("n")),
+                         (lambda sql: missing(sql, None), lambda: store.state("n"))):
+        server.answer = answer
+        with pytest.raises(Exception) as refused:
+            call()
+        lines.append(str(refused.value))
+    server.answer = lost
+    for docs in (module.PostgresStore.docs_url, ""):  # a store with no page of its own, as SQLite
+        store.docs_url = docs
+        with pytest.raises(Dropped) as dropped:
+            store.state("n")
+        for error in (dropped.value, Dropped("a facts call failed (a timeout)", docs)):
+            lines += [str(error), _failed_pass(SimpleNamespace(mask_every=lambda: str), error)]
+    quiet.close(), far.close()
+    assert len(lines) == 12 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
 def test_a_cut_reply_and_a_search_its_limit_cut_say_no_section_brain_or_page(tmp_path: Path) -> None:
@@ -1509,12 +1573,62 @@ def test_the_line_said_when_extraction_lacks_a_key_and_the_decision_model_notice
     assert all(seen) and not [line for line in seen if words.search(line) or WORDS.search(line)], seen
 
 
+def test_the_refusal_of_a_store_that_defines_a_method_cerebro_masks_through_says_no_section_brain_or_page() -> None:
+    from cerebro.store import Store, StoreError
+
+    words, lines = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE), []
+    for names in (["append"], ["append", "create"]):
+        try:
+            type("Own", (Store,), dict.fromkeys(names, lambda self: None))
+        except StoreError as error:
+            lines.append(str(error))
+    assert len(lines) == 2 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
+def test_the_lines_init_says_of_a_store_and_its_login_say_no_section_brain_or_page(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    import psycopg
+    from cerebro_store_postgres.store import refused
+    from test_init_store import Typed, made, shelf
+
+    from cerebro.cli import DAYS_NOT_KEPT, FIRST_WAITS, STORE_KEPT, STORE_LOGIN, _store_login
+
+    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
+    lines = [line.format("PostgreSQL", "postgres", "/home/you/wikis/team-wiki") for line in (STORE_LOGIN, FIRST_WAITS)]
+    lines += [STORE_KEPT.format("PostgreSQL"), DAYS_NOT_KEPT.format(7, "PostgreSQL"),
+              *(str(refused(psycopg.OperationalError(driver), "")) for driver in (
+        "password authentication failed", "Connection refused", 'database "wiki" does not exist', "SSL required")),
+              str(refused(psycopg.ProgrammingError('missing "=" after "x"'), ""))]
+    root = shelf(tmp_path, monkeypatch)
+    for args in (["--store", "shlef"], ["--store", "shelf", "--template", "gtm", "--preview-days", "7"]):
+        lines.append(CliRunner().invoke(main, ["init", str(tmp_path / "refused"), *args, "--no-cap"]).output)
+    made(root)
+    assert CliRunner().invoke(main, ["init", str(tmp_path / "on-sqlite"), "--no-cap"]).exit_code == 0
+    for there, store in ((root, "sqlite"), (tmp_path / "on-sqlite", "postgres")):  # a workspace init doesn't move
+        lines.append(CliRunner().invoke(main, ["init", str(there), "--store", store]).output)
+    assert "already keeps its data in SQLite: to move it to PostgreSQL, follow the steps at" in lines[-1], lines[-1]
+    lines.append(CliRunner().invoke(main, ["init", str(root), "--store", "shelf"], input="shelf://other").output)
+    capsys.readouterr()
+    screen = Typed(["postgresql://u:pw-0123456@db.example/wiki"])
+    _store_login(root, screen, "PostgreSQL", "postgres", "https://example.com/stores/postgres")
+    lines += [*screen.lines(), *capsys.readouterr().out.splitlines()]
+    lines.append(CliRunner().invoke(main, ["status", "--workspace", str(root)]).output)  # its login not set yet
+    from cerebro.secrets import secrets_dir
+    from cerebro.trust import records
+
+    (secrets_dir().parent / "trusted.json").write_text(json.dumps([{k: v for k, v in entry.items() if k != "settings"}
+                                                                   for entry in records()]))  # as an older Cerebro kept it
+    lines.append(CliRunner().invoke(main, ["secrets", "set", "fireworks", "--workspace", str(root)], input="k\n").output)
+    assert "connection string isn't set" in lines[-2] and "trusted by an older Cerebro" in lines[-1], lines[-2:]
+    assert any("database you make first" in line for line in lines) and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+
+
 def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from test_upgrade import FIXTURES, UPGRADE_DUE, _made_by
+    from test_upgrade import FIXTURES, UPGRADE_DUE, _as_in, _made_by, _opens
 
-    from cerebro import upgrade
+    from cerebro import __version__, scaffold, upgrade
     from cerebro.errors import CerebroError
     from cerebro.fakes import MemoryStore
     from cerebro.store import RELEASE, SQLiteStore, Store, behind_line, release
@@ -1522,18 +1636,23 @@ def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: P
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b|\bpin\b|\bbind\b", re.IGNORECASE)
     root = tmp_path / "ws"
     _made_by(min(os.listdir(FIXTURES), key=release), root)
-    lines = upgrade.upgrade(root, dry_run=True) + upgrade.upgrade(root) + upgrade.upgrade(root) + upgrade.undo(root)
+    lines = upgrade.upgrade(root, dry_run=True) + upgrade.upgrade(root) + upgrade.upgrade(root)
+    lines += (root / upgrade.UPGRADE / __version__ / "AGENTS.md").read_text().splitlines()
+    lines += upgrade.revert(root)
+    clone = scaffold.init(tmp_path / "clone", template="gtm", environ={}).root
+    _as_in("0.1.9", clone, "agents/digests/index.md")
+    with _opens(clone) as workspace:
+        lines += workspace.status()["notices"]  # the line that says this release has new definitions for it
     newer = MemoryStore()
     newer.set_state(RELEASE, "99.0.0")
-    lines = [line for line in lines if not line.startswith(" " * 12)]  # the template's own diff, as it is written
     lines += [UPGRADE_DUE, behind_line(newer, "0.1.11"),
               behind_line(SimpleNamespace(migrate_layout=lambda dry_run=False: ["a step"]), "0.1.11")]
     _made_by(min(os.listdir(FIXTURES), key=release), tmp_path / "other")
     upgrade.upgrade(tmp_path / "other")
     store = SQLiteStore(tmp_path / "other" / ".cerebro" / "cerebro.sqlite")
-    refusals = [lambda: store.set_state("later", 1), lambda: upgrade.undo(tmp_path / "other"),
+    refusals = [lambda: store.set_state("later", 1), lambda: upgrade.revert(tmp_path / "other"),
                 lambda: store.set_state("lease:#serve", {"by": "x", "until": "2999-01-01T00:00:00Z", "holder": ""}),
-                lambda: upgrade.upgrade(tmp_path / "other"), lambda: upgrade.undo(tmp_path / "ws"),
+                lambda: upgrade.upgrade(tmp_path / "other"), lambda: upgrade.revert(tmp_path / "ws"),
                 lambda: Store().backup("x"), lambda: Store().restore("x")]
     for refused in refusals:
         try:
@@ -1541,7 +1660,9 @@ def test_what_an_upgrade_says_says_no_section_brain_page_pin_or_bind(tmp_path: P
         except (CerebroError, NotImplementedError) as error:
             lines.append(str(error))
     store.close()
-    lines += [upgrade.UpgradeError.__doc__ or "", "--dry-run and --undo do not go together: give one",
+    (root / upgrade.BACKUPS / "part").mkdir()  # as an upgrade a kill stopped before its manifest was kept
+    lines += upgrade.revert(root)
+    lines += [upgrade.UpgradeError.__doc__ or "", "--dry-run and --revert do not go together: give one",
               str(upgrade._stopped("upgrade", "cerebro upgrade", OSError(28, "No space left on device"))),
               "cerebro upgrade is running on this workspace: try again once it ends"]
     assert len(lines) > 16, lines

@@ -14,7 +14,6 @@ from cerebro.search import ARTICLES, sync
 from cerebro.store import PropertyError, Store, StoreError, Where
 
 YOU = Caller("you", "person")
-SYNC = Caller("crm", "source")
 AGENT = Caller("projects/article", "agent")
 T1, T2 = "2026-11-01T09:00:00Z", "2026-11-02T09:00:00Z"
 T1_UTC = "2026-11-01T09:00:00.000000Z"  # T1 as the store keeps a time
@@ -213,13 +212,6 @@ def test_logs_append_and_read_back_with_filters_and_from_a_point(store: Store) -
     assert store.rows("proposals", limit=1)[0].seq == first.seq
 
 
-def test_a_log_row_is_written_through_the_stores_scrub(store: Store) -> None:
-    store.scrub = lambda text: text.replace("sk-123456", "[secret]")
-    row = store.append("mcp-requests", {"args": {"text": "key sk-123456"}, "lines": ["sk-123456"], "n": 1})
-    assert row.data == store.rows("mcp-requests")[0].data == {"args": {"text": "key [secret]"}, "lines": ["[secret]"],
-                                                              "n": 1}
-
-
 def test_state_keeps_a_value_by_key_and_gives_the_keys_that_end_alike(store: Store) -> None:
     assert store.state("cursor:notes") is None
     store.set_state("cursor:notes", "7")
@@ -228,6 +220,15 @@ def test_state_keeps_a_value_by_key_and_gives_the_keys_that_end_alike(store: Sto
     for key in ("saved:notes/a/r 1", "saved:mail/r 1", "saved:notes/r 10"):
         store.set_state(key, {})
     assert sorted(store.states_ending("/r 1")) == ["saved:mail/r 1", "saved:notes/a/r 1"]
+
+
+def test_states_reads_each_key_as_state_does(store: Store) -> None:
+    store.set_state("a", {"page": 2})
+    store.set_state("none", None)
+    keys = ["a", "missing", "none", "a"]
+    assert store.states(keys) == {key: store.state(key) for key in keys} == {"a": {"page": 2}, "missing": None,
+                                                                             "none": None}
+    assert store.states([]) == {}
 
 
 def test_what_changed_after_a_cursor_names_each_kind_and_id_once(store: Store) -> None:
@@ -527,7 +528,7 @@ def test_every_text_a_store_keeps_reads_back_with_a_secrets_value_masked(store: 
     store.create(Identity("projects/made", "projects", f"Made {secret}", {"email": [f"{secret}@x.example"]},
                           aliases=[f"m {secret}"]))
     store.create(Identity("projects/renamed", "projects", "Renamed"))
-    store.set_identity(Identity("projects/renamed", "projects", f"Renamed {secret}"))
+    store.set_identity(Identity("projects/renamed", "projects", f"Renamed {secret}", admitted_reason=f"as {secret}"))
     store.write_compilation(Compilation("projects/made", f"About {secret}", f"It holds {secret} [^f_1].", by="w",
                                         citations=[Citation("fact", "f_1", "memo-1", f"said {secret}")]))
     store.set_field("projects/made", "note", Property({"said": [f"a {secret}"]}, YOU, T1))

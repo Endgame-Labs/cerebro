@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from test_first_run import Script, carried, every_curator_weighs, review_rest  # noqa: F401  (a fixture)
-from test_first_run_structure import RECORDS, by_record, lay_out_workspace, open_it
+from test_first_run_structure import by_record, lay_out_workspace, open_it
 
 from cerebro.first_run import Choices, LocalApproval, run
 
@@ -60,7 +60,7 @@ def test_a_hand_admit_made_while_the_list_waits_does_not_approve_it(tmp_path: Pa
         curators = [p for p in proposals(workspace.store, "waiting") if p.by.kind == "agent"]
         workspace.call(you, "decide", {"reject": [{"id": p.id, "reason": "not these"} for p in curators]})
         out = run(workspace, choose=None, say=lambda line: None)
-        assert (workspace.store.state(KEY) or {}).get("status") == "declined" and out is not None and out.result is None
+        assert (workspace.store.state(KEY) or {}).get("status") == "done" and out is not None and out.result is None
 
 
 # -- a round's cap and its stops
@@ -179,10 +179,10 @@ def test_an_article_whose_evidence_empties_out_keeps_its_text_and_says_it_ran_an
     assert _compiled_step(AGENT, again)["mark"] == "ran"
 
 
-# -- after a list declined whole, and a fresh first run whose curators propose nothing, each
-#    curator's later admits wait for a person, whatever its authority
+# -- a list declined whole ends the first run, and each curator still proposes, whatever its authority, until a
+#    person accepts one of its admits
 
-def test_a_declined_list_then_nothing_to_propose_leaves_each_curator_proposing(tmp_path: Path) -> None:
+def test_a_declined_list_ends_the_first_run_and_each_curator_still_proposes(tmp_path: Path) -> None:
     from cerebro.curate import proposing
     from cerebro.first_run import KEY
 
@@ -190,26 +190,22 @@ def test_a_declined_list_then_nothing_to_propose_leaves_each_curator_proposing(t
     for name in ("things", "parts"):  # the authority to admit on its own, which proposal mode outranks
         path = root / "agents" / name / "curator.md"
         path.write_text(path.read_text().replace("---\n", "---\nauthority: { admit: true }\n", 1))
-    from datetime import timedelta
-    from itertools import count
-
-    from test_first_run_structure import NOW
-
-    from cerebro import Cerebro
-    from cerebro.fakes import FakeConnector, FakeExtraction
-
     script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
-    ticks = count()
-    with Cerebro(root, agent_run=script, extraction=FakeExtraction(),
-                 clock=lambda: NOW + timedelta(seconds=next(ticks)),  # time moves, as it does between two runs
-                 connectors=[FakeConnector("src", list(RECORDS))]) as workspace:
+    with open_it(root, script) as workspace:
         run(workspace, choose=review_rest(workspace), say=lambda line: None)  # declined whole
-        assert workspace.store.state(KEY)["status"] == "declined"
-        script.calls = {"things/curator": [], "parts/curator": []}
-        out = run(workspace, choose=Choices.starter, say=lambda line: None)  # afresh: nothing
-        assert out is not None and any(line.startswith("Nothing to propose") for line in out.ending)
         assert workspace.store.state(KEY)["status"] == "done"
         assert proposing(workspace.store, "things/curator") and proposing(workspace.store, "parts/curator")
+
+
+def test_a_list_declined_whole_through_review_ends_the_first_run_as_its_approval_lands(tmp_path: Path) -> None:
+    script = Script({"things/curator": [by_record("T1")], "parts/curator": []})
+    with open_it(lay_out_workspace(tmp_path), script) as workspace:
+        run(workspace, choose=None, say=lambda line: None)  # the list waits
+        approval = LocalApproval(workspace)
+        approval.apply(review_rest(workspace)(approval.pile()))  # every row rejected in review, nothing approved
+        asked = len(script.ran)
+        assert run(workspace, choose=Choices.starter, say=lambda line: None) is None
+        assert len(script.ran) == asked  # no new first run asks the curators again
 
 
 def test_on_a_pseudo_terminal_approve_leaves_no_line_of_the_list_on_the_screen() -> None:

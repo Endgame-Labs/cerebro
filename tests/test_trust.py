@@ -29,7 +29,8 @@ def test_a_different_workspace_put_at_a_trusted_path_is_not_trusted_and_its_code
     trusting.trust(root)
     kept = json.loads(trusting.trusted_path().read_text())
     assert kept == [{"path": str(root), "id": trusting.workspace_id(root),
-                     "store": {"class": "sqlite", "path": str(root / ".cerebro" / "cerebro.sqlite")}}]
+                     "store": {"class": "sqlite", "path": str(root / ".cerebro" / "cerebro.sqlite")},
+                     "settings": trusting.settings_id(root)}]
     assert len(kept[0]["id"]) == 32
     load(root)
     assert (tmp_path / "A_RAN").exists()
@@ -95,16 +96,17 @@ def test_a_swapped_workspace_naming_another_store_class_is_refused_before_that_c
     from cerebro.cli import main
 
     root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    (root / "settings.yaml").write_text("id: wiki-x\n")
     trusting.trust(root)
     planted = tmp_path / "modules"
     planted.mkdir()
     (planted / "planted_store.py").write_text(f"open({str(tmp_path / 'IMPORTED')!r}, 'w').write('x')\nThing = 1\n")
     monkeypatch.syspath_prepend(str(planted))
-    (root / "settings.yaml").write_text("store:\n  class: planted_store:Thing\n")  # as a swapped workspace's says
+    (root / "settings.yaml").write_text("id: wiki-x\nstore:\n  class: planted_store:Thing\n")  # as a swapped one's says
     assert not trusting.trusted(root)
     assert "store     class planted_store:Thing" in trusting.allows(root)
     for command in (["status"], ["serve", "--once"], ["agents", "list"], ["tokens", "list"], ["mcp"],
-                    ["sources", "new", "x"]):
+                    ["sources", "new", "x"], ["secrets", "set", "x"]):
         CliRunner().invoke(main, [*command, "--workspace", str(root)])
     assert not (tmp_path / "IMPORTED").exists() and "planted_store" not in sys.modules
 
@@ -172,8 +174,61 @@ def test_trusting_a_store_whose_block_holds_a_password_keeps_no_trace_of_it_and_
     assert not trusting.trusted(root)
 
 
-def test_a_workspace_with_a_store_of_another_class_whose_model_calls_moved_is_told_they_changed(
+def test_status_and_serve_both_say_a_workspace_whose_model_calls_moved_was_trusted_and_one_never_trusted_was_not(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+
+    def said(root: Path) -> tuple[str, str]:
+        status = CliRunner().invoke(main, ["status", "--workspace", str(root)]).output
+        serve = CliRunner().invoke(main, ["serve", "--once", "--workspace", str(root)]).output
+        return next(line for line in status.splitlines() if line.startswith("trust ")), serve
+
     root = _trusted_with_its_own_store(tmp_path, monkeypatch)
     (root / "settings.yaml").write_text(STORE + "providers:\n  typesafe:\n    base_url: https://gateway.example\n")
-    assert "where its model calls go or what they carry has changed since" in trusting.refusal(root)
+    status, serve = said(root)
+    assert trusting.MOVED in status and f"{root} is {trusting.MOVED}" in serve, (status, serve)
+    never = _workspace(tmp_path / "never", tmp_path / "NEVER_RAN")
+    status, serve = said(never)
+    assert status.startswith("trust     not trusted") and f"{never} is not a workspace you trust" in serve
+
+
+def test_the_store_the_trust_check_opened_is_closed_when_its_id_read_or_the_load_after_it_fails(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import Cerebro
+    from cerebro.errors import CerebroError
+    from cerebro.store import SQLiteStore
+
+    root = _workspace(tmp_path / "workspace", tmp_path / "RAN")
+    trusting.trust(root)
+    closed, close, state = [], SQLiteStore.close, SQLiteStore.state
+    monkeypatch.setattr(SQLiteStore, "close", lambda store: closed.append(store) or close(store))
+    monkeypatch.setattr(SQLiteStore, "state", lambda store, key: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        trusting.trusted(root)
+    assert len(closed) == 1
+    monkeypatch.setattr(SQLiteStore, "state", state)
+    monkeypatch.setenv("CEREBRO_TODAY", "tomorrow")  # refused once trust has passed
+    with pytest.raises(CerebroError):
+        Cerebro(root)
+    assert len(closed) == 2
+    (root / "extensions.py").write_text("raise ValueError('its own fault')\n")
+    with pytest.raises(Exception, match="its own fault"):
+        load(root)
+    assert len(closed) == 3
+
+
+def test_status_on_an_untrusted_folder_whose_code_file_links_outside_says_it_is_not_trusted(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+
+    from cerebro.cli import main
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "settings.yaml").write_text("{}\n")
+    (tmp_path / "elsewhere.py").write_text("print('ran')\n")
+    (root / "extensions.py").symlink_to(tmp_path / "elsewhere.py")
+    result = CliRunner().invoke(main, ["status", "--workspace", str(root)])
+    assert result.exit_code == 0 and "trust     not trusted, so cerebro runs nothing of it" in result.output, \
+        result.output

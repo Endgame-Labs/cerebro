@@ -8,6 +8,7 @@
 # Cerebro
 
 [![Website](https://img.shields.io/badge/website-open.endgame.io%2Fcerebro-2563eb.svg)](https://open.endgame.io/cerebro)
+[![PyPI](https://img.shields.io/pypi/v/cerebro-core.svg)](https://pypi.org/project/cerebro-core/)
 [![test](https://img.shields.io/github/actions/workflow/status/Endgame-Labs/cerebro/python.yml?branch=main&label=test&logo=github)](https://github.com/Endgame-Labs/cerebro/actions/workflows/python.yml)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue.svg)](https://www.python.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/Endgame-Labs/cerebro/blob/main/LICENSE)
@@ -58,12 +59,12 @@ Stop `cerebro serve` and any MCP client that runs Cerebro. Update Cerebro, upgra
 
 ```sh
 uv tool upgrade cerebro-core
-cerebro upgrade --dry-run --workspace ~/wikis/team-wiki    # each file it would change, and the release's diff for each file you changed
-cerebro upgrade --workspace ~/wikis/team-wiki              # back up under .cerebro/backups/, then change it
-cerebro upgrade --undo --workspace ~/wikis/team-wiki       # put the last upgrade back
+cerebro upgrade --dry-run --workspace ~/wikis/team-wiki    # what it would do, and the files it would offer
+cerebro upgrade --workspace ~/wikis/team-wiki              # back up under .cerebro/backups/, then move the data forward
+cerebro upgrade --revert --workspace ~/wikis/team-wiki     # restore the previous store and facts
 ```
 
-A workspace keeps working before you upgrade it, and `cerebro status` says when one is due. The upgrade replaces each template file you never changed. A file you changed that the release changed too stays as you had it: the release's new copy goes under `.cerebro/upgrade/<release>/new/`, and the `merge` line asks your coding agent to merge it. A workspace made before 0.1.5 cannot be upgraded. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
+A workspace keeps working before you upgrade it, and `cerebro status` says when one is due. The upgrade never changes your agent files. When the release has new or updated files for it, it lays them out under `.cerebro/upgrade/<release>/` and says so: point your coding agent at the `AGENTS.md` there to bring them in. `--revert` restores data only, so undo changes to your agent files your own way, such as with git. A workspace made before 0.1.5 cannot be upgraded. The [changelog](https://github.com/Endgame-Labs/cerebro/blob/main/CHANGELOG.md) says what each release changes.
 
 If you installed Cerebro from a clone, run `uv tool uninstall cerebro` once, then `uv tool install cerebro-core`.
 

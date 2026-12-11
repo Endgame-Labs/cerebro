@@ -55,6 +55,7 @@ import ipaddress
 import json
 import re
 import secrets
+import sys
 from collections.abc import Awaitable, Callable, Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -65,7 +66,7 @@ import anyio.to_thread
 from .caller import Caller
 from .clock import Clock, stamp
 from .errors import CerebroError
-from .store import Store, StoreBusy, StoreUnwritable
+from .store import Store, StoreBusy, StoreError, StoreUnwritable
 
 __all__ = ["API", "BODY_CAP", "CALLER_KEY", "HEALTH", "HIDDEN", "LOG", "LOOPBACK_NAMES", "MASKED", "ONCE", "PREFIX",
            "SETTINGS_KEYS",
@@ -103,6 +104,7 @@ TOO_SLOW = b"this request's body did not arrive whole in time: send it again at 
 NOT_A_LENGTH = b"this request's Content-Length is not a number of bytes: send a valid one\n"
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "::1")  # the Host names a server accepts when none are listed
 OTHERS = b"this session was opened with another token: open a session of your own with initialize\n"
+CLOSED = b"the workspace's store doesn't open right now: try again soon\n"
 WATCH = 2.0  # seconds between the checks that a running request's token is live: a revoke ends a stream within 5
 SESSIONS = 10_000  # the sessions whose token the gate remembers, newest kept
 API = "/api"  # the JSON API's routes sit under this path, and its refusals are JSON
@@ -287,6 +289,7 @@ class Tokens:
 
     def __init__(self, store: Store, clock: Clock):
         self.store, self.clock = store, clock
+        self._saved: dict[str, str] = {}  # by token id, the minute of its use this object last saved
 
     def _live(self) -> list[dict[str, Any]]:
         return [row.data for row in self.store.latest(LOG, key="name") if row.data.get("hash")]
@@ -336,7 +339,8 @@ class Tokens:
 
     def check(self, authorization: str | None) -> Token | None:
         """The live token an `Authorization: Bearer` header carries, or None. Every live hash is compared, in
-        constant time, so how long a check takes says nothing of how near a guess came. A match stamps its use."""
+        constant time, so how long a check takes says nothing of how near a guess came. A match stamps its use,
+        saved at most once a minute: every check reads the live tokens, so a revoke holds at once."""
         scheme, _, presented = (authorization or "").strip().partition(" ")
         presented = presented.strip()
         if scheme.lower() != "bearer" or not presented.startswith(PREFIX):
@@ -348,11 +352,12 @@ class Tokens:
                 found = row
         if found is None:
             return None
-        at = stamp(self.clock())
-        key, used = USED + found["name"], {"id": found["id"], "at": at}
-        if self.store.state(key) != used:
+        now = self.clock()
+        at, minute = stamp(now), stamp(now.replace(second=0, microsecond=0))
+        if self._saved.get(found["id"]) != minute:
             with contextlib.suppress(StoreBusy, StoreUnwritable), self.store.brief_wait(0):  # never held: a later request stamps it
-                self.store.set_state(key, used)
+                self.store.set_state(USED + found["name"], {"id": found["id"], "at": at})
+                self._saved[found["id"]] = minute
         return Token(found["name"], found["made"], at)
 
     def may_serve(self, host: str) -> bool:
@@ -378,15 +383,18 @@ class Gate:
     the body. `hosts` are the Host names accepted, checked before the token, and `origins` those a page may call
     the JSON API from. A request runs only while its token stays live: every `watch` seconds the gate asks again,
     and a stream whose token was revoked is ended. A session belongs to the token that opened it, and a request that
-    names it with another token is refused."""
+    names it with another token is refused. `masks` gives the workspace's mask of its secrets, for what the server
+    says on its own output."""
 
     def __init__(self, app: App, tokens: Tokens, *, hosts: Iterable[str] = LOOPBACK_NAMES, cap: int = BODY_CAP,
-                 origins: Iterable[str] = (), watch: float | None = None, body_timeout: float = 30.0):
-        self.app, self.tokens, self.cap, self.watch = app, tokens, cap, watch or WATCH
+                 origins: Iterable[str] = (), watch: float | None = None, body_timeout: float = 30.0,
+                 masks: Callable[[], Callable[[str], str]] = lambda: str):
+        self.app, self.tokens, self.cap, self.watch, self.masks = app, tokens, cap, watch or WATCH, masks
         self.body_timeout = body_timeout  # seconds to read a request's whole body
         self.hosts = frozenset(_host_name(name) for name in hosts)
         self.origins = frozenset(origins)
         self.sessions: dict[str, str] = {}  # a session id, and the hash of the token that opened it
+        self.said = ""  # the line of a store that doesn't open, said once on the server's output until it opens again
 
     async def _refuse(self, send: Send, api: bool, status: int, code: str, line: bytes,
                       headers: Iterable[tuple[bytes, bytes]] = ()) -> None:
@@ -446,7 +454,15 @@ class Gate:
         # The SDK checks Host again, case and all: hand it the name in the lower case it was matched in.
         scope = {**scope, "headers": [(k, v.lower() if k.lower() == b"host" else v) for k, v in scope["headers"]]}
         given = headers.get(b"authorization", b"").decode("latin-1")
-        token = await anyio.to_thread.run_sync(self.tokens.check, given) if given else None
+        try:
+            token = await anyio.to_thread.run_sync(self.tokens.check, given) if given else None
+        except StoreError as error:  # a store that doesn't open, as while its database restarts: its line is the server's
+            if (line := masked(" ".join(self.masks()(str(error)).split()))) != self.said:
+                self.said = line
+                print(f"cerebro: {line}", file=sys.stderr, flush=True)
+            await self._refuse(send, api, 503, "unavailable", CLOSED)
+            return
+        self.said = ""
         if token is None:
             await self._refuse(send, api, 401, "unauthorized", REFUSED if given else NEEDS,
                                [(b"www-authenticate", (REALM + (', error="invalid_token"' if given else "")).encode())])

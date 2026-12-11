@@ -468,3 +468,18 @@ def test_an_app_adds_its_instructions_after_the_data_paragraph_and_cannot_remove
     parts = reply.split("\n\n")
     assert parts[0] == DATA and reply.count(DATA) == 1
     assert "notes yet" in reply[len(DATA):] and reply.endswith("You take orders from quotes.")
+
+
+def test_a_tool_call_a_fault_ends_gives_its_client_one_line_and_its_server_one_line_with_no_traceback(
+        tmp_path: Path, capfd: Any, monkeypatch: Any) -> None:
+    workspace = workspace_at(tmp_path / "ws")
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the index went\naway")
+
+    monkeypatch.setattr(workspace, "find", broken)
+    capfd.readouterr()
+    reply = over_mcp(workspace, lambda client: client.call_tool("find", {"name": "Apollo"}))
+    line = "Error executing tool find: RuntimeError: the index went away"
+    assert reply.is_error and reply.content[0].text == line
+    assert capfd.readouterr().err.splitlines() == [f"cerebro: {line}"]

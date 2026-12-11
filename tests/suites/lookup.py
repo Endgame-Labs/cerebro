@@ -6,13 +6,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from cerebro.article import Compilation, Identity, Property
+from cerebro.clock import stamp
 from cerebro.connector import Record
-from cerebro.facts import Fact
+from cerebro.facts import Fact, said_last
 from cerebro.lookup import (
     Caller,
     CallerError,
@@ -221,6 +222,10 @@ def test_read_gives_each_article_the_facts_it_reads_with_quotes_and_when_it_was_
     assert result.compiled_at == {"projects/vega": "2026-10-30T09:00:00+00:00",
                                   "projects/apollo": "2026-10-30T09:00:00+00:00"}
     assert result.facts_since_compiled == {"projects/vega": 1, "projects/apollo": 1}  # said after both were written
+    said = datetime.fromisoformat(said_last(fact))
+    store.write_compilation(Compilation("projects/vega", "Overview", "Moved.", by="projects/article",
+                                        at=stamp(said), started=stamp(said - timedelta(seconds=1))))
+    assert lookup.read(YOU, "projects/vega").facts_since_compiled == {"projects/vega": 1}  # in the second after it began
 
 
 def test_a_date_field_takes_a_window_and_a_collection_comes_newest_first_by_it(parts: tuple[Lookup, Store]) -> None:

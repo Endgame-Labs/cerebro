@@ -485,3 +485,62 @@ def test_a_stall_heard_through_the_calls_asked_ahead_shows_their_429_and_starts_
          f"stalled 16m 0s • {replied}"],
         ["distilling notes: 1 record, in progress for 32m 0s, stalled for 16m 0s", f"           {quiet}",
          f"stalled 16m 0s • {quiet}"]]
+
+
+def _held_at_its_first_extract(workspace: Cerebro, intake: Any, beside: Any) -> list[str]:
+    """Run `intake`, its first extract call held until `beside` has run on another thread, and give the order the two
+    ended in."""
+    entered, ran, order = threading.Event(), threading.Event(), []
+    answer = slow_models.handler(0, {"n": 0, "open": 0, "most": 0})
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/chat/completions") and not entered.is_set():
+            entered.set()
+            ran.wait(10)  # the intake stays under way until what runs beside it is done
+            order.append("intake")
+        return answer(request)
+
+    def run_beside() -> None:
+        entered.wait(10)
+        beside()
+        order.append("beside")
+        ran.set()
+
+    _factoid(workspace).app.client._http = httpx.Client(transport=httpx.MockTransport(handle))
+    other = threading.Thread(target=run_beside)
+    other.start()
+    intake()
+    other.join()
+    return order
+
+
+def test_a_facts_read_runs_while_a_record_is_taken_in(tmp_path: Path) -> None:
+    workspace, _ = _workspace(tmp_path / "ws", 1, 1)
+    with workspace:
+        order = _held_at_its_first_extract(workspace, lambda: run_pass(workspace, agents=False),
+                                           lambda: workspace.extraction.facts(record="r000"))
+    assert order == ["beside", "intake"]
+
+
+def test_a_search_beside_a_records_intake_is_charged_to_the_search_and_the_cap_counts_each_call_once(
+        tmp_path: Path) -> None:
+    """The record is a tell's, taken in through the same metered handler the search goes through."""
+    def search(workspace: Cerebro) -> None:
+        workspace.lookup.extraction.search("Alder needs a new part", 5)
+
+    def tell(workspace: Cerebro) -> None:
+        workspace.lookup.extraction.extract(_records(1)[0])
+
+    budget = "budget: { extraction_daily_usd: 5 }\n"
+    beside, _ = _workspace(tmp_path / "beside", 1, 1, budget)
+    with beside:
+        order = _held_at_its_first_extract(beside, lambda: tell(beside), lambda: search(beside))
+        spent, kept = beside.ledger.spent(beside.clock(), "extraction"), _by_record(beside)
+    alone, _ = _workspace(tmp_path / "alone", 1, 1, budget)
+    with alone:
+        slow_models.install(alone, 0)
+        tell(alone)
+        search(alone)
+        assert round(spent, 9) == round(alone.ledger.spent(alone.clock(), "extraction"), 9)
+        assert order == ["beside", "intake"]
+        assert kept == _by_record(alone) and kept["search"] > 0

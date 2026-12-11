@@ -211,8 +211,8 @@ class KeySession:
                 say(line)
             return line
 
-        title = row.title
-        view(self.screen, row.provider, self.stored, drawn)
+        title, page = row.title, PROVIDERS[row.provider].keys_url
+        view(self.screen, title, [f"Get a key at {page} and paste it here.", self.stored], page, drawn)
         while True:
             line = self.screen.text(label or row.asked, hidden=True)
             if line is None:  # input that ends goes back with nothing stored or proven
@@ -340,19 +340,17 @@ def menu(rows: Sequence[KeyRow], head: Sequence[str], status: str = "",
                     head=[*head, *([status] if status else [])], end="Done", open="select", end_takes=True)
 
 
-def view(screen: Any, provider: str, stored: str, drawn: bool = False) -> None:
-    """A provider's view before its prompt: its name, the page where its key is made and where it is kept. Drawn, on
-    a screen that styles: the name as a region heading, the two lines as notes with the page in the accent, and a
-    blank line; else the three lines as they are."""
-    title, page = PROVIDERS[provider].label, PROVIDERS[provider].keys_url
-    place = f"Get a key at {page} and paste it here."
+def view(screen: Any, title: str, lines: Sequence[str], accent: str = "", drawn: bool = False) -> None:
+    """A view before its hidden prompt, as a provider's key or a store's login: its title, then its lines. Drawn, on
+    a screen that styles: the title as a region heading, the lines as notes with `accent` in the accent colour, and a
+    blank line; else the title and lines as they are."""
     if drawn and hasattr(screen, "note"):
         screen.heading(title)
-        screen.note(place, accent=page)
-        screen.note(stored)
+        for line in lines:
+            screen.note(line, accent=accent)
         screen.note("")
         return
-    for line in (title, place, stored):
+    for line in (title, *lines):
         screen.say(line)
 
 

@@ -371,6 +371,48 @@ def test_a_callers_keep_holds_against_a_curators_archive_with_nothing_new_whethe
         assert store.article("things/alder").identity.status == "active"
 
 
+def test_a_callers_admit_sent_while_a_curators_archive_writes_is_never_undone_by_that_archive(tmp_path: Path) -> None:
+    """The caller's admit is sent from another thread as the archive writes, after the curator read what holds it back:
+    it lands before that read or after the archive, and either way the article stays active."""
+    import threading
+
+    from cerebro.fakes import FakeSecrets
+
+    agent, sent = things(tmp_path, admit=True, archive=True), threading.Event()
+
+    class Racing(MemoryStore):
+        def _set_identity(self, identity: Identity) -> None:
+            if identity.status == "archived" and not sent.is_set():
+                sent.set()
+                admit.start()
+                admit.join(0.5)  # an admit the store lets in lands now; one it holds back, once the archive is done
+            super()._set_identity(identity)
+
+    store = Racing()
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    workspace = Cerebro(tmp_path, trusted=True, store=store, extraction=FakeExtraction(), secrets=FakeSecrets())
+    admit = threading.Thread(target=workspace.act, args=(YOU, "admit", {"article": "things/alder", "reason": "keep"}))
+    curate(store, agent, [TWO[0]], tmp_path, at=hour(0))
+    curate(store, agent, [ARCHIVE], tmp_path, at=hour(1))
+    admit.join()
+    assert sent.is_set() and store.article("things/alder").identity.status == "active"
+
+
+def test_a_callers_admit_in_the_second_of_their_archive_holds_against_a_curators_archive(tmp_path: Path) -> None:
+    from cerebro.curate import _Curation
+
+    agent, store, layer = things(tmp_path, admit=True, archive=True), MemoryStore(), FakeExtraction()
+
+    def caller(name: str, at: datetime, **args: Any) -> None:
+        _Curation(None, store, lambda: at, Curated(), layer, caller=YOU).acts()[name](reason="by hand", **args)
+
+    caller("admit", NOW, article="things/alder")
+    caller("archive", NOW + timedelta(seconds=2, microseconds=100), article="things/alder")
+    caller("admit", NOW + timedelta(seconds=2, microseconds=900), article="things/alder")  # times go to the second
+    curate(store, agent, [ARCHIVE], tmp_path, at=hour(1), extraction=layer)
+    assert store.article("things/alder").identity.status == "active"
+
+
 def test_a_curator_does_not_undo_what_a_caller_decided_until_something_new_arrives(tmp_path: Path) -> None:
     agent, other = things(tmp_path, admit=True, archive=True, merge=True, split=True), Caller("laptop", "person")
     lift = "until a new fact or record about it arrives"

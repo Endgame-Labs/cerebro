@@ -6,6 +6,7 @@ No test runs claude or any client: Claude Code's add goes through a stand-in run
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -15,9 +16,11 @@ import sys
 import tomllib
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import astuple
 from pathlib import Path
 from typing import Any
 
+import click
 import pytest
 import yaml
 from click.testing import CliRunner
@@ -71,8 +74,9 @@ class Proofs:
 
 
 def said(text: str, root: Path) -> str:
-    """Init's output with what changes from run to run in its place: the folder and the repository."""
-    text = text.replace(str(root), "<root>")
+    """Init's output with what changes from run to run in its place: the folder, the config folder and the
+    repository."""
+    text = re.sub(r'(XDG_CONFIG_HOME(=|": "))[^\s"]+', r"\1<config>", text.replace(str(root), "<root>"))
     return re.sub(r"made inside the git repository at [^:]+:", "made inside the git repository at <repository>:",
                   text)
 
@@ -100,6 +104,7 @@ NOTICE = re.compile(r"^notice    made inside the git repository at <repository>:
 def test_off_a_terminal_init_prints_exactly_what_its_recording_holds(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, args: list[str]) -> None:
     monkeypatch.setattr("cerebro.clock.local_zone", lambda *a, **k: "Europe/Berlin")
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")  # carried into the client's entry, as on a terminal
     root = in_a_repository(tmp_path)
     got = CliRunner().invoke(cli.main, ["init", str(root), *args])
     assert f"exit {got.exit_code}\n" + said(got.output, root) == recording(name)
@@ -110,6 +115,7 @@ def test_off_a_terminal_and_outside_any_repository_init_prints_the_same_with_no_
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("cerebro.clock.local_zone", lambda *a, **k: "Europe/Berlin")
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))  # the search for a repository stops at the temp folder
+    monkeypatch.setenv("CEREBRO_SECRETS_STORE", "file")
     root = (tmp_path / "wiki").resolve()
     got = CliRunner().invoke(cli.main, ["init", str(root), "--extraction-daily-usd", "20"])
     recorded = recording("budget-only")
@@ -312,9 +318,11 @@ class Claude:
             return (0, f"{argv[3]}:\n  Args: mcp --workspace {self.elsewhere}") if self.elsewhere else (1, "not found")
         if self.code:
             return self.code, "stand-in refusal"
-        name, rest = argv[5], list(argv[7:])
+        name, cut = argv[5], argv.index("--")
+        rest, env = list(argv[cut + 1:]), dict(word.split("=", 1) for word in argv[6:cut] if word != "-e")
         data = json.loads(self.path.read_text()) if self.path.exists() else {}
-        data.setdefault("mcpServers", {})[name] = {"type": "stdio", "command": rest[0], "args": rest[1:]}
+        data.setdefault("mcpServers", {})[name] = {"type": "stdio", "command": rest[0], "args": rest[1:],
+                                                   **({"env": env} if env else {})}
         self.path.write_text(json.dumps(data))
         return 0, ""
 
@@ -344,6 +352,33 @@ def test_after_a_failed_add_claude_mcp_get_is_asked_before_it_counts_as_failed(t
     assert [argv[2] for argv in claude.ran] == ["add", "get"]
     with pytest.raises(ClientError, match="claude mcp add did not add it"):
         mcp_clients.write(client, ENTRY, Claude(client.path, code=1, elsewhere="/srv/another/wiki"))
+
+
+def test_each_clients_entry_starts_cerebro_with_the_config_folder_and_secrets_store_init_ran_with(
+        tmp_path: Path) -> None:
+    carried = {"XDG_CONFIG_HOME": "/srv/stand-in/config", "CEREBRO_SECRETS_STORE": "file"}
+    made = scaffold.mcp_entry(tmp_path / "wiki", ENTRY.command, {**carried, "FIREWORKS_API_KEY": "fw-stand-in"})
+    entry = Entry(made["name"], made["command"], tuple(made["args"]), tuple(made["env"].items()))
+    for client in mcp_clients.clients(tmp_path, "darwin", {}):
+        mcp_clients.write(client, entry, Claude(client.path))
+        text = client.path.read_text()  # a variable of the person's own, added after
+        own = {} if client.app == mcp_clients.CLAUDE_CODE else {"OWN_SETTING": "kept"}  # claude's is never rewritten
+        client.path.write_text(text.replace("env = { ", 'env = { OWN_SETTING = "kept", ') if client.app == "Codex"
+                               else text.replace('"env": {', '"env": {"OWN_SETTING": "kept", ', 1) if own else text)
+        mcp_clients.write(client, entry, Claude(client.path))  # set again in place
+        assert mcp_clients.found(client, entry.name)["env"] == {**own, **carried}, client.app
+
+
+def test_codexs_own_env_table_for_the_server_takes_the_variables_and_keeps_its_own(tmp_path: Path) -> None:
+    client = next(c for c in mcp_clients.clients(tmp_path, "darwin", {}) if c.app == "Codex")
+    client.path.parent.mkdir(parents=True)
+    client.path.write_text('[mcp_servers.cerebro-wiki]\ncommand = "/old/cerebro"\n'
+                           'args = ["mcp", "--workspace", "/srv/stand-in/wiki"]\n\n'
+                           '[mcp_servers.cerebro-wiki.env]\nOWN_SETTING = "kept"  # the person\'s own\n')
+    entry = Entry(*astuple(ENTRY)[:3], (("CEREBRO_SECRETS_STORE", "file"),))
+    mcp_clients.write(client, entry)
+    assert mcp_clients.found(client, entry.name)["env"] == {"OWN_SETTING": "kept", "CEREBRO_SECRETS_STORE": "file"}
+    assert "# the person's own" in client.path.read_text()
 
 
 def test_a_name_another_workspace_holds_is_shown_as_such_and_replaced_only_on_the_persons_say(tmp_path: Path) -> None:
@@ -462,6 +497,8 @@ class Script:
         self.menus.append((list(menu.head), [(r.title, r.state, r.reason) for r in menu.rows]))
         self.opened.append((menu, cursor))
         answer = self._next()
+        if answer is KeyboardInterrupt:  # Ctrl-C at this menu
+            raise KeyboardInterrupt
         return cursor if answer is ENTER else len(menu.rows) if answer is DONE else answer
 
     def text(self, prompt: str, default: str = "", hidden: bool = False, source: str = "") -> str | None:
@@ -502,7 +539,7 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     (root / "local" / "notes.md").write_text("A note to read.\n")
     claude_file = home / ".claude.json"
     answers = [
-        "Rowan@Quillmoor.example",                         # you: only the email profile.md lacks
+        "  Rowan Vale ", "Rowan@Quillmoor.example",        # you: the name and email profile.md lacks
         ENTER, 2, 1, 0, DONE,                              # models: as they are; compilation, the first provider, its first model
         0, "stand-in-fireworks-key", 1, "stand-in-typesafe-key", DONE,  # keys: each proven, then kept; Done
         0, 0, 1, 1, None, DONE,                            # clients: Claude Desktop written; Claude Code shown
@@ -511,10 +548,10 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     proofs = Proofs()
     w, screen, ran = walk(root, home, answers, Claude(claude_file), proofs)
     checks, then = w.all()
-    assert [prompt for prompt, _, _ in screen.asked] == ["Your work email [Enter to skip]", "Fireworks API key",
-                                                         "Typesafe API key", guided.PREVIEW]
-    assert front(root / "profile.md")["identity"] == {"email": ["Rowan@quillmoor.example"]}
-    assert "you       profile.md name field is empty" in screen.said
+    assert [prompt for prompt, _, _ in screen.asked] == ["Your name [Enter to skip]", "Your work email [Enter to skip]",
+                                                         "Fireworks API key", "Typesafe API key", guided.PREVIEW]
+    assert front(root / "profile.md")["identity"] == {"name": "Rowan Vale", "email": ["Rowan@quillmoor.example"]}
+    assert "you       Rowan Vale, added to profile.md" in screen.said
     assert "domains   none in workspace.md: people at your own domains count as your side once its identity: " \
            "domains: lists them" in screen.said
     chosen = read_models(yaml.safe_load((root / "settings.yaml").read_text()))["compilation"]
@@ -527,21 +564,21 @@ def test_the_walk_run_again_asks_its_questions_proves_each_key_and_ends_with_the
     with Cerebro(root) as workspace:
         assert workspace.secrets is not None and workspace.secrets.get("fireworks") == "stand-in-fireworks-key"
     assert not any("stand-in-" in line for line in screen.said)  # never shown
-    assert mcp_clients.found(desktop(home), scaffold.mcp_entry(root, "x")["name"]) == {
+    assert mcp_clients.found(desktop(home), scaffold.mcp_entry(root, "x", {})["name"]) == {
         "command": "/opt/stand-in/bin/cerebro", "args": ["mcp", "--workspace", str(root)]}
     assert screen.read_lines and screen.read_lines[0][0] == "1. Run this command in a terminal"
     assert ran == ["lobby", "first run of 7 days"]
     # the stand-in first run writes nothing, as Done after discovery does, so serve --once comes back to it
-    assert checks == ["profile.md `name` field is empty"] and then == "cerebro serve --once"
+    assert checks == [] and then == "cerebro serve --once"
 
 
 def test_escape_on_the_first_screen_leaves_the_walk_and_input_that_ends_writes_nothing_and_the_first_run_waits(
         tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
     files = {name: (root / name).read_bytes() for name in ("settings.yaml", "workspace.md")}
-    w, screen, ran = walk(root, home, ["", None])  # no email, then Escape on Model provider
+    w, screen, ran = walk(root, home, ["", "", None])  # no name or email, then Escape on Model provider
     assert w.all() == (["profile.md `name` field is empty"], "") and ran == []
-    assert [head[0] for head, _ in screen.menus] == ["Model provider"] and not screen.asked[1:]
+    assert [head[0] for head, _ in screen.menus] == ["Model provider"] and not screen.asked[2:]
     w, screen, ran = walk(root, home, [])
     checks, then = w.all()
     assert not (root / "profile.md").exists() and not home.exists()
@@ -643,6 +680,60 @@ class Drawn(Script):
 
     def muted(self, line: str) -> None:
         self.held.append((None, line))
+
+
+@pytest.mark.parametrize("end", ["first run", "escape", "ctrl-c"])
+def test_the_walk_keeps_its_workspace_open_across_picks_and_escapes_and_closes_it_however_it_ends(
+        tmp_path: Path, end: str) -> None:
+    from cerebro.app import Cerebro
+
+    root, home = new(tmp_path), tmp_path / "home"
+    (root / "local" / "notes.md").write_text("A note to read.\n")
+    opened: list[Any] = []
+    left_open: list[int] = []  # how many stood open as the store's step, or the first run, began
+
+    class Counted(Cerebro):
+        def close(self) -> None:
+            super().close()
+            self.closed = True
+
+    def open_workspace(folder: Path) -> Counted:
+        opened.append(Counted(folder))
+        return opened[-1]
+
+    def store() -> bool:  # the store's own step: Escape at it, the second time, leaves the walk
+        left_open.append(sum(not getattr(o, "closed", False) for o in opened))
+        return end != "escape" or len(left_open) == 1
+
+    picks = [ENTER, 0, 1, 0, None, ENTER, DONE, DONE]  # a pick, Escape back to Model provider, then on to the keys
+    w, _, _ = walk(root, home, ["", "", *{"first run": [*picks, DONE, "7"], "escape": [None],
+                                          "ctrl-c": [*picks, KeyboardInterrupt]}[end]])
+    w.open_workspace, w.store, w.environ = open_workspace, store, {"FIREWORKS_API_KEY": "x", "TYPESAFE_API_KEY": "x"}
+    w.first_run = lambda days: store()
+    with pytest.raises(click.exceptions.Exit) if end == "ctrl-c" else contextlib.nullcontext():
+        w.all()
+    assert all(getattr(o, "closed", False) for o in opened) and left_open == [0] * len(left_open) and \
+        len(left_open) == (1 if end == "ctrl-c" else 2), left_open
+    assert len(opened) == {"first run": 3, "escape": 1, "ctrl-c": 1}[end]  # picks open none; the lobby may add a source
+
+
+def test_an_error_on_the_walks_open_workspace_never_shows_a_value_its_secrets_store_keeps(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro.app import Cerebro
+
+    root, home = new(tmp_path), tmp_path / "home"
+    with Cerebro(root) as workspace:
+        workspace.secrets.set("github", "ghp-quillmoor-0001")
+
+    def refused(self: Cerebro, job: str, spec: ModelSpec, value: str) -> None:
+        raise CerebroError("the provider echoed ghp-quillmoor-0001")
+
+    monkeypatch.setattr("cerebro.app.Cerebro.prove_key", refused)
+    w, screen, _ = walk(root, home, ["", "", ENTER, DONE, 0, "TYPEDKEYVALUE", DONE, DONE])
+    w.prove = None  # the walk's own proof, on its open workspace
+    w.all()
+    shown = repr(screen.menus) + repr(screen.said)
+    assert "did not verify" in shown and "ghp-quillmoor-0001" not in shown
 
 
 def test_escape_on_a_step_goes_back_to_the_one_before_keeping_what_was_done_and_its_summary_is_said_once(
@@ -883,7 +974,7 @@ def test_run_again_the_walk_shows_what_is_set_and_asks_nothing_more(tmp_path: Pa
 def test_run_again_a_wrong_email_is_refused_by_the_flags_own_check_and_asked_again_and_written_whole(
         tmp_path: Path) -> None:
     root, home = new(tmp_path), tmp_path / "home"
-    w, screen, _ = walk(root, home, ["ann lee@quillmoor.example", "x: y@quillmoor.example", "ann@quillmoor.example"])
+    w, screen, _ = walk(root, home, ["", "ann lee@quillmoor.example", "x: y@quillmoor.example", "ann@quillmoor.example"])
     w.you()
     assert [line for line in screen.said if "want one address" in line] == [
         "          email 'ann lee@quillmoor.example': want one address, such as sam.rivera@quillmoor.example",
@@ -970,7 +1061,7 @@ def test_escape_on_model_provider_keeps_the_new_workspace_and_says_setup_stopped
         stopped = f"Setup stopped. Run {printer.key('cerebro init')} again to finish."
         assert got.output.rstrip("\n").splitlines()[-1] == stopped
         root = scaffold.init(tmp_path / f"{name}-again", timezone="UTC", environ={}).root
-        drawing.answers = ["", None]  # run again: no name or email, then Escape on Model provider
+        drawing.answers = ["", "", None]  # run again: no name or email, then Escape on Model provider
         again = CliRunner().invoke(cli.main, ["init", str(root)], color=True)
         assert again.output.rstrip("\n").splitlines()[-2:] == [
             f"{printer.mark(Mark.WARNING)} Check: profile.md {printer.accent('name')} field is empty", stopped]
@@ -1172,12 +1263,12 @@ def test_an_international_domain_is_taken_only_in_its_ascii_form() -> None:
 
 @pytest.mark.parametrize(("folder", "name"), [("-foo", "cerebro-foo"), ("a--b", "cerebro-a-b"), ("my wiki!", "cerebro-my-wiki")])
 def test_an_entrys_name_folds_every_run_of_hyphens(tmp_path: Path, folder: str, name: str) -> None:
-    assert scaffold.mcp_entry(tmp_path / folder, "cerebro")["name"] == name
+    assert scaffold.mcp_entry(tmp_path / folder, "cerebro", {})["name"] == name
 
 
 @pytest.mark.parametrize(("folder", "name"), [("cerebro-wiki", "cerebro-wiki"), ("cerebro", "cerebro"), ("cerebrowiki", "cerebro-cerebrowiki")])
 def test_an_entrys_name_does_not_repeat_the_prefix(tmp_path: Path, folder: str, name: str) -> None:
-    assert scaffold.mcp_entry(tmp_path / folder, "cerebro")["name"] == name
+    assert scaffold.mcp_entry(tmp_path / folder, "cerebro", {})["name"] == name
 
 
 def test_a_budget_that_does_not_do_is_asked_again_as_it_is_typed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -25,7 +25,7 @@ from cerebro import Caller, Cerebro, cli
 from cerebro.article import Identity, Property
 from cerebro.compile import agent_surface
 from cerebro.connector import Connector, Listing, Record
-from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, FakeSecrets, ScriptedRun
+from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, FakeSecrets, MemoryStore, ScriptedRun
 from cerebro.fetch import fetch_tool
 from cerebro.records import Decision, Proposal, propose
 from cerebro.secrets import secrets_dir
@@ -143,6 +143,8 @@ OAUTH = {"server": "https://wiki.example/mcp", "token_endpoint": "https://wiki.e
 LOGINS = [
     pytest.param("kind: database\nurl: postgres\nauth: { keychain: warehouse-dsn }\n", "warehouse-dsn",
                  f"postgresql://reader:{KEY}@db.example:5432/team", [KEY], id="url"),
+    pytest.param("kind: files\nselect: [{glob: local/*.md}]\n", "postgres", f"postgresql://wiki:{KEY}@db.example/team",
+                 [KEY], id="store"),  # the store's own, kept under the store's name
     pytest.param("kind: gmail\n", "notes", f"you@example.com:{KEY}", [KEY, SPACED], id="gmail"),
     pytest.param("kind: gong\n", "gong", f"AK0123456789:{KEY}", [KEY], id="gong"),
     pytest.param("kind: mcp\nurl: https://wiki.example/mcp\nauth: oauth\nbinding: contract\n"
@@ -161,8 +163,10 @@ def test_each_secret_part_of_a_login_never_read_is_masked_in_a_told_record(
     root = lay_out_workspace(tmp_path / "ws")
     (root / "sources").mkdir()
     (root / "sources" / "notes.yaml").write_text(file)
+    if name == "postgres":  # the store the settings name, whose own login is kept under its name
+        (root / "settings.yaml").write_text((root / "settings.yaml").read_text() + "store:\n  class: postgres\n")
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({name: login}),
-                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
+                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY, store=MemoryStore()) as workspace:
         assert "notes" in workspace.connectors
         told = [workspace.tell(YOU, f"The mailbox you@example.com opens with {said} until Friday.", as_="fact")
                 for said in secret]
@@ -394,3 +398,26 @@ def test_search_words_with_no_secret_say_nothing_of_a_mask(tmp_path: Path) -> No
         workspace.tell(YOU, "The launch moved to Friday.", as_="fact")
         reply = workspace.call(YOU, "query", {"from": "facts", "matching": "launch"})
     assert SEARCH_MASKED not in str(reply)
+
+
+def test_a_part_is_cleaned_once_as_it_lands_and_writes_what_a_fresh_landing_gives(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import clean
+    from cerebro.article import Citation, Compilation
+
+    root = lay_out_workspace(tmp_path / "ws")
+    cleaned, land = [], clean.land
+    monkeypatch.setattr(clean, "land", lambda *args, **kwargs: cleaned.append(args[0]) or land(*args, **kwargs))
+    with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({"fireworks": KEY}),
+                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
+        workspace.store.create(Identity("projects/said", "projects", "Said"))
+        part = Compilation("projects/said", "Said", f"The key is {KEY} [^f_1] and [^f%2].", by="projects/said",
+                           citations=[Citation("fact", "f_1"), Citation("fact", "f%2")])
+        first = workspace.store.landed(part)[0]  # as compile lands each part, then writes what landed
+        workspace.store.write_compilation(first)
+        written = next(c for c in workspace.store.article("projects/said").compilations if c.heading == "Said")
+        workspace.store._landing = {}  # type: ignore[attr-defined]
+        fresh = workspace.store.landed(part)[0]
+    assert cleaned.count(part.text) == len(cleaned) / 2 == 2  # the first landing and the fresh one, not the write
+    assert (written.text, written.citations) == (first.text, first.citations) == (fresh.text, fresh.citations)
+    assert first.text == "The key is [secret] [^f_1] and [^f%252]."
