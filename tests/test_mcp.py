@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import json
 import re
+import signal
+import sys
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +18,7 @@ from conftest import requests_logged
 from mcp import Client
 from mcp.types import Implementation
 from starlette.testclient import TestClient
+from test_busy_store_process import Space, Stdio
 
 from cerebro import Caller, Cerebro, Record
 from cerebro.agent import load_agents
@@ -22,6 +26,8 @@ from cerebro.article import Compilation, Identity, Property
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.lookup import QueryResult, ReadResult
 from cerebro.mcp import render_query, render_read, server
+from cerebro.records import CLAIMED, RETRY
+from cerebro.store import SQLiteStore
 
 YOU = Caller("you", "person")
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -484,3 +490,65 @@ def test_a_tool_call_a_fault_ends_gives_its_client_one_line_and_its_server_one_l
     line = "Error executing tool find: RuntimeError: the index went away"
     assert reply.is_error and reply.content[0].text == line
     assert capfd.readouterr().err.splitlines() == [f"cerebro: {line}"]
+
+
+SLOW_FACTS = """
+import os, sys, time
+from dataclasses import replace
+sys.path.insert(0, sys.argv[1])
+log = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+os.environ |= {"FIREWORKS_API_KEY": "fw_dummy", "TYPESAFE_API_KEY": "ts_dummy"}
+import slow_models
+from cerebro import cli
+from cerebro.app import Cerebro
+from cerebro.models import PROVIDERS
+PROVIDERS["fireworks"] = replace(PROVIDERS["fireworks"], at_once=4)  # so Factoid's calls queue behind its threads
+
+def opened(root=None, *args, **options):
+    workspace = Cerebro(root, *args, **options)
+    slow_models.install(workspace, 1.2)
+    found = workspace.extraction
+    while hasattr(found, "handler"):
+        found = found.handler
+    transport = found.app.client._http._transport
+    answer = transport.handler
+
+    def logged(request):
+        os.write(log, f"start {time.monotonic()}\\n".encode())
+        try:
+            return answer(request)
+        finally:
+            os.write(log, f"end {time.monotonic()}\\n".encode())
+
+    transport.handler = logged
+    return workspace
+
+cli.open_workspace = opened
+sys.argv = ["cerebro", *sys.argv[3:]]
+cli.main()
+"""
+
+
+def test_cerebro_mcp_its_client_ends_while_a_tells_facts_come_out_ends_quietly_keeping_each_calls_spend(
+        tmp_path: Path) -> None:
+    """An MCP client closes the session after a tell, then sends SIGTERM, as the SDK does 2 s later, while the facts'
+    model calls run: the process ends with status 0 and no line, each call that ran keeps its spend row, the claim is
+    given back, and the record waits for the next pass."""
+    space, log = Space(tmp_path / "ws", tmp_path / "config"), tmp_path / "calls"
+    space.cerebro = [sys.executable, "-c", SLOW_FACTS, str(Path(__file__).parent), str(log)]
+    mcp = Stdio(space)
+    text = "\n\n".join(f"Alder shipped part {chr(65 + i)} on day {i + 1}." for i in range(24))
+    reply, _ = mcp.call("tell", {"text": text, "target": "things/alder", "as": "fact"})
+    id = reply["structuredContent"]["record"]
+    assert mcp.server.stdin is not None
+    mcp.server.stdin.close()
+    deadline = time.monotonic() + 30
+    while (log.read_text() if log.exists() else "").count("start") < 5 and time.monotonic() < deadline:
+        time.sleep(0.02)  # some of its calls under way, more queued
+    mcp.server.send_signal(signal.SIGTERM)
+    err = mcp.close()
+    assert mcp.server.returncode == 0 and "Traceback" not in err and "Aborted" not in err, err
+    with SQLiteStore(space.file) as store:
+        spent = [row for row in store.rows("spend") if row.data["run"] == id and row.data["usd"]]
+        assert len(spent) == log.read_text().count("end") > 0
+        assert store.state(RETRY) == [id] and not store.state(CLAIMED)
