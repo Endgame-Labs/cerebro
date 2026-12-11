@@ -440,8 +440,8 @@ def _apply(store: Store, extraction: Extraction | None, proposal: Proposal, at: 
         return {"at": at, "withdrew": withdrew}, f"Withdrew {', '.join(withdrew)}."
     if kind == "article.instruct":
         if proposal.by.kind == "person":
-            for row in proposals(store, ACCEPTED):  # a caller's word takes the place of a curator's, for good
-                if row.kind == "article.instruct" and row.target == target and row.by.kind == "agent":
+            for row in proposals(store, ACCEPTED, "article.instruct"):  # a caller's word takes a curator's place
+                if row.target == target and row.by.kind == "agent":
                     propose(store, replace(row, status=WITHDRAWN, decided_by=proposal.by, decided_at=at,
                                            decision_reason=f"{proposal.id}, a caller's instruction, took its "
                                                            "place"))

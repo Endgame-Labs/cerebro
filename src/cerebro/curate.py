@@ -439,8 +439,7 @@ def brought_back(store: Store, a: Article | None, b: Article | None) -> str:
     if sorted(status) != ["active", "archived"]:
         return ""
     gone = next(f.identity.id for f in (a, b) if f is not None and f.identity.status == "archived")
-    row = next((p for p in reversed(proposals(store, "accepted")) if p.kind == "article.archive" and p.target == gone),
-               None)
+    row = next((p for p in reversed(proposals(store, "accepted", "article.archive")) if p.target == gone), None)
     by = f", archived in {row.id} by {row.decided_by.name if row.decided_by else row.by.name}" if row else ""
     return f"{gone} is archived{by}, and it comes back into the working set in the merged article"
 
@@ -630,8 +629,7 @@ def _proposal_id() -> str:
 def standing(store: Store, article: str) -> Proposal | None:
     """The curator's instruction that stands on an article: its newest from an agent that no person's instruction
     took the place of."""
-    agents = [p for p in proposals(store, "accepted") if p.kind == "article.instruct" and p.target == article
-              and p.by.kind == "agent"]
+    agents = [p for p in proposals(store, "accepted", "article.instruct") if p.target == article and p.by.kind == "agent"]
     return agents[-1] if agents else None
 
 
@@ -650,7 +648,7 @@ def note(store: Store, article: str, text: str, by: Caller, at: str) -> str:
     `withdrawn`, or `superseded` when a caller's note took the place of these words."""
     if by.kind == "agent" and text and superseded(store, article, text, by):
         return "superseded"
-    rows = [p for p in proposals(store, "accepted") if p.kind == "article.instruct" and p.target == article]
+    rows = [p for p in proposals(store, "accepted", "article.instruct") if p.target == article]
     if text and [p.payload.get("text") for p in rows if p.by == by][-1:] == [text]:
         return "standing"
     for p in rows:

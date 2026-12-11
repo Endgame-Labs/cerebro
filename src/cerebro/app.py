@@ -1455,8 +1455,7 @@ class Cerebro:
             "tells_waiting_ids": waiting,
             "instructions": [{"article": p.target, "by": p.by.name, "kind": p.by.kind, "at": p.at,
                               "text": str(p.payload.get("text", ""))}
-                             for p in sorted((p for p in proposals(self.store, "accepted")
-                                              if p.kind == "article.instruct"),
+                             for p in sorted(proposals(self.store, "accepted", "article.instruct"),
                                              key=lambda p: p.by.kind == "agent")],  # a person's first
             "expires": [{"id": item.proposal.id, "target": item.proposal.target, "title": item.title,
                          "reason": item.proposal.reason, "by": item.proposal.by.name}
