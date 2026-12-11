@@ -36,7 +36,7 @@ from typing import Any
 
 from .article import CAPPED, FAILED, MARK, NO_ANSWER, NO_MODEL, TOO_LARGE, UNSCORED, UNSUPPORTED, Citation, atx
 from .budget import BudgetSpent
-from .clean import PARSER, inert
+from .clean import inert, parser
 from .connector import masked_first
 from .errors import CerebroError
 from .evidence import CITE
@@ -84,7 +84,7 @@ def _code(text: str) -> list[_Code]:
     """Each block of code in `text`, as CommonMark reads it: a fence, in a list item or a quote too, or an indented
     block. A fence left open holds whatever follows it, so no mark can go after it."""
     lines, starts, out = text.split("\n"), _starts(text), []
-    for tok in PARSER.parse(text):
+    for tok in parser().parse(text):
         if tok.type not in ("fence", "code_block") or tok.map is None:
             continue
         first, last = tok.map[0], min(tok.map[1], len(lines)) - 1
@@ -582,7 +582,7 @@ def _passages(text: str, first: str = "") -> list[_Passage]:
         if body.strip():
             out.append(_Passage(heading, body, units))
 
-    tokens = PARSER.parse(text)
+    tokens = parser().parse(text)
     for n, tok in enumerate(tokens):
         if tok.type == "heading_open" and tok.map is not None:  # ATX or setext, never one in code
             close(starts[tok.map[0]])

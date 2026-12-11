@@ -4,6 +4,7 @@ authority grants, and a caller's yes on one a curator stated applies it as state
 
 from __future__ import annotations
 
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -70,7 +71,10 @@ def test_a_curators_admit_its_authority_holds_back_waits_and_a_callers_yes_makes
         assert keys(w, "things/alder") == {"code": ["a1"]} and len(w.store.rows("agent-runs")) == runs
 
 
-def test_each_act_lands_for_a_caller(tmp_path: Path) -> None:
+def test_each_act_lands_for_a_caller_without_loading_the_mcp_layer(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    """An act shapes no arguments through the MCP layer, so `cerebro admit` and the like never load its SDK."""
+    monkeypatch.setitem(sys.modules, "cerebro.mcp", None)
     with workspace(tmp_path) as w:
         act(w, "admit", article="things/alder", frontmatter={"identity": {"code": ["a1"]}})
         act(w, "admit", article="things/birch")

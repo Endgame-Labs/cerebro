@@ -1286,21 +1286,23 @@ class Cerebro:
         return outside(self.masked(self._call(caller, name, args)))
 
     def _call(self, caller: Caller, name: str, args: dict[str, Any]) -> Any:
-        from pydantic import ValidationError  # pydantic and the MCP layer load only once a tool is called
-
-        from .mcp import QueryArguments, TellArguments
+        from pydantic import ValidationError  # pydantic loads only once a tool is called
 
         try:
             if name == "find":
                 _takes(name, args, "name", need=("name",))
                 return self.find(caller, args["name"])
             if name == "query":
+                from .mcp import QueryArguments  # the MCP layer loads only for the operations whose arguments it shapes
+
                 shaped = QueryArguments.model_validate(args).model_dump_one_level()
                 return self.query(caller, shaped["source"], shaped["filters"], **shaped["options"])
             if name == "read":
                 _takes(name, args, "ids", "matching", need=("ids",))
                 return self.read(caller, args["ids"], args.get("matching"))
             if name == "tell":
+                from .mcp import TellArguments
+
                 told = TellArguments.model_validate(args).model_dump_one_level()
                 return self.tell(caller, told["text"], told["target"], told["lane"], told["kind"])
             if name == "decide":
