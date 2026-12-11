@@ -1547,7 +1547,14 @@ class FactoidExtraction(Extraction):
         for row in app.store.relations_of(asked) if asked else []:
             for id in dict.fromkeys((row["fact_id"], row["other_id"])):
                 touching.setdefault(id, []).append(row)
-        related = {f.id: _related(f, touching.get(f.id, [])) for f in facts}
+        related: dict[str, list[str]] = {}  # what retired each, or the other side of each contradiction
+        for f in facts:
+            rows = touching.get(f.id, [])
+            if f.status in RETIRED:
+                related[f.id] = [r["fact_id"] for r in rows if r["other_id"] == f.id and r["relation"] == RETIRED[f.status]]
+            elif f.status == "contradicted":
+                related[f.id] = [r["other_id"] if r["fact_id"] == f.id else r["fact_id"] for r in rows
+                                 if r["relation"] == "contradicts"]
         wanted = list(dict.fromkeys(id for ids in related.values() for id in ids))
         others = {f.id: f for f in app.load_facts(wanted)} if wanted else {}
         classes = _classes(app, [*facts, *others.values()])
@@ -1555,7 +1562,7 @@ class FactoidExtraction(Extraction):
                       - set(self._origins))
         for row in app.store.document_rows(unseen) if unseen else []:
             self._origins[row["id"]] = _origin_of(row["uri"])
-        return [self._read(app, fact, classes, [others[id] for id in related[fact.id] if id in others])
+        return [self._read(app, fact, classes, [others[id] for id in dict.fromkeys(related.get(fact.id, [])) if id in others])
                 for fact in facts]
 
     def _read(self, app: Any, fact: Any, classes: Mapping[str, str], related: list[Any]) -> Fact:
@@ -1601,18 +1608,6 @@ class FactoidExtraction(Extraction):
         self.store.keep_drops(document_id, {"record": f"{record.source}/{record.id}", "candidates": len(rejected),
                                               "why": dict(sorted(why.items()))} if rejected and record is not None
                                 else None)
-
-
-def _related(fact: Any, relations: list[Any]) -> list[str]:
-    """The ids of the facts that retired `fact`, or of the other side of each contradiction Factoid paired it in, of
-    the `relations` it is on either side of, each once."""
-    if fact.status in RETIRED:
-        return list(dict.fromkeys(r["fact_id"] for r in relations
-                                  if r["other_id"] == fact.id and r["relation"] == RETIRED[fact.status]))
-    if fact.status == "contradicted":
-        return list(dict.fromkeys(r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in relations
-                                  if r["relation"] == "contradicts"))
-    return []
 
 
 def _classes(app: Any, facts: list[Any]) -> dict[str, str]:
