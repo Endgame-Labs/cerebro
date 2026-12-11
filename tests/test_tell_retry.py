@@ -264,18 +264,22 @@ def in_memory(tmp_path: Path, extraction: Any) -> Cerebro:
     return workspace
 
 
-def test_a_pass_under_way_beside_a_tell_does_not_extract_its_record_a_second_time(tmp_path: Path) -> None:
+def test_a_tell_whose_facts_are_coming_out_reads_as_kept_and_a_pass_beside_it_does_not_extract_it_again(
+        tmp_path: Path) -> None:
     layer = Held()
     workspace = in_memory(tmp_path, layer)
     workspace.tell(YOU, SAID, "projects/harbor", "fact")
     assert layer.started.wait(10)
     id = told(workspace)
     assert workspace.store.state(RETRY) == [id]
+    assert workspace.call(YOU, "read", {"ids": [id]}) == {
+        "warnings": [f"record {id} is kept, and its facts have not come out yet"]}
     workspace.run_once(agents=False)
     assert layer.calls == [id]
     layer.go.set()
     told_landed(workspace.store)
     assert len(layer.facts(record=id)) == 1 and workspace.store.state(RETRY) == []
+    assert [f["text"] for f in workspace.call(YOU, "read", {"ids": [id]})["facts"]] == [SAID]
     assert not workspace.store.state(CLAIMED)
     workspace.run_once(agents=False)
     assert layer.calls == [id] and len(layer.facts(record=id)) == 1

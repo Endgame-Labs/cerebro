@@ -60,6 +60,7 @@ from .records import (
     TellResult,
     instructions_on,
     retracted_records,
+    told_waiting,
     was_retracted,
 )
 from .records import decide as decide_proposals
@@ -1161,6 +1162,8 @@ class StoreLookup(Lookup):
                     result.warnings.append(f"record {record.id} was retracted")
                 if found:
                     _show_once(result, ranked(found), shown)
+                elif record is not None and record.id in told_waiting(self.store):
+                    result.warnings.append(f"record {record.id} is kept, and its facts have not come out yet")
                 elif not retracted:
                     result.missing.append(id)
             every = result.facts + [f for fs in result.since_written.values() for f in fs]

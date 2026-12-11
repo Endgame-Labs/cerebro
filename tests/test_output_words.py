@@ -812,8 +812,11 @@ def test_reviews_lines_for_a_line_that_cannot_land_a_value_that_names_nothing_an
 def test_what_a_tell_whose_facts_wait_says_has_no_section_brain_or_page(tmp_path: Path) -> None:
     from test_tell_retry import SAID, YOU, in_memory
 
-    said = in_memory(tmp_path, None).tell(YOU, SAID, "projects/harbor", "fact").notes
+    workspace = in_memory(tmp_path, None)
+    said = workspace.tell(YOU, SAID, "projects/harbor", "fact").notes
+    said += workspace.call(YOU, "read", {"ids": [said[0].split()[1].rstrip(";")]})["warnings"]
     assert any("its facts did not come out yet" in n for n in said)
+    assert any("is kept, and its facts have not come out yet" in n for n in said)
     assert not [n for n in said if re.search(r"\b(sections?|brains?|pages?)\b", n, re.IGNORECASE)]
 
 
