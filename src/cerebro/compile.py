@@ -79,7 +79,6 @@ from .evidence import (
     digest,
     gather,
 )
-from .expiry import marks
 from .facts import Fact
 from .ground import FLOOR, Editor, Judge, Verdict, citation_of, fields_of, own_sides, quote_line, tallied, unmarked
 from .held import BUILDING, FIRST_RUN_KEY
@@ -674,8 +673,7 @@ class _Grounding:
             texts = {c.id: scrub(item.text) for entry in entries for item in entry.items if item.text in entry.lines
                      for c in item.citations}
             cited = {id: facts[id] for id in ids if id in facts}
-            # the line a read shows under each whose document a person marked out of date, or flagged, as for a reader
-            stale = {id: mark.line() for id, mark in marks(self.lookup.store, self.lookup.extraction, cited.values()).items()}
+            stale = self.lookup._stale(list(cited.values()))  # the line a read shows under each, as a reader sees it
             sides = own_sides(self.lookup.store.record, cited.values())
             return {id: fields_of(id, citable.get(id), cited.get(id), texts.get(id, ""), stale.get(id, ""),
                                   sides.get(cited[id].record) if id in cited else None) or {"text": ""}
