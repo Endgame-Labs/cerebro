@@ -649,7 +649,8 @@ class StoreLookup(Lookup):
             result.warnings.append(f"offset {offset} is past the {result.count} matches: pass a smaller offset")
         result.items = result.items[offset:None if limit is None else offset + limit]
         shown = [f for item in result.items for f in _facts_in(item)]
-        result.stale, result.own_side = self.stale(shown), own_side(self.store, shown)
+        with self.store.ahead(lambda: self.stale(shown), lambda: own_side(self.store, shown)):
+            result.stale, result.own_side = self.stale(shown), own_side(self.store, shown)
         return result
 
     def _facts_only(self, caller: Caller, kind: str) -> bool:
