@@ -23,11 +23,10 @@ import html
 import json
 import os
 import re
-import signal
 import sys
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Self
@@ -412,17 +411,23 @@ def _decisions(name: str, entries: Any) -> list[str | Decision] | None:
             for e in entries if isinstance(e, (str, dict))]
 
 
+SECRET_HEADER = re.compile("auth|key|token|secret|password|cookie", re.IGNORECASE)  # in the name of a header that holds a secret
+
+
 def environment_mask() -> Mask:
     """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, of each
-    value of the headers Factoid adds to a provider's requests from its `<PROVIDER>_HEADERS`, and of every token by
-    its shape: what masks a line even when no workspace opens. Every such variable is read, whatever provider it
-    names, so Factoid's own list is not loaded for a command that reads no facts."""
+    value of a header that holds a secret, by its name, among those Factoid adds to the requests of a provider Cerebro
+    uses from its `<PROVIDER>_HEADERS`, and of every token by its shape: what masks a line even when no workspace
+    opens. Any other header's value, such as a title, stays readable."""
     mask = Mask()
     mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
-    for name, given in os.environ.items():
+    for name in PROVIDERS:
         with contextlib.suppress(ValueError):  # not JSON: Factoid refuses it in a line that never quotes it
-            if name.endswith("_HEADERS") and isinstance(headers := json.loads(given or "{}"), dict):
-                mask.add(*(str(value) for value in headers.values()))
+            headers = json.loads(os.environ.get(f"{name.upper().replace('-', '_')}_HEADERS") or "{}")
+            if isinstance(headers, dict):
+                # each word longer than the shortest value masked, as the token after a scheme word such as Bearer
+                mask.add(*(part for header, value in headers.items() if SECRET_HEADER.search(str(header))
+                           for part in (str(value), *(w for w in str(value).split() if len(w) > MIN_SCRUB_LENGTH))))
     return mask
 
 
@@ -442,24 +447,6 @@ def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, v
     read = logins.get(name)
     return read(value) if read is not None else [value]
 
-
-
-@contextlib.contextmanager
-def _ended_quietly_on_terminate() -> Iterator[None]:
-    """End the process with status 0 and no line on a SIGTERM in the block, as serve's stop does, where this thread
-    may set a signal's handler."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-
-    def end(number: int, frame: Any) -> None:
-        raise SystemExit(0)
-
-    previous = signal.signal(signal.SIGTERM, end)
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGTERM, previous)
 
 
 class Cerebro:
@@ -673,13 +660,12 @@ class Cerebro:
     def close(self) -> None:
         """Close the store, the Factoid app the workspace built, if it built one, every MCP session a source opened, and
         the HTTP client if one was opened here, once the facts of the tells it answered have come out."""
-        with _ended_quietly_on_terminate():  # as an MCP client ends a session: 2 s after it closes the input
-            try:
-                told_landed(self.store)
-            except BaseException:  # a Ctrl-C or SIGTERM: no model call starts after it, and the tell waits for a pass
-                stop_calls(self.store)
-                told_landed(self.store)  # each call under way keeps its spend, and its claim is given back
-                raise
+        try:
+            told_landed(self.store)
+        except BaseException:  # a Ctrl-C, or the exit a signal raises: no model call starts after it
+            stop_calls(self.store)
+            told_landed(self.store)  # each call under way keeps its spend and gives back its claim, and the tell waits
+            raise
         if self._own_extraction and self.extraction is not None:
             self.extraction.close()  # type: ignore[attr-defined]
         landed(self.store)  # the request log rows still being written land before the store closes
@@ -1455,8 +1441,7 @@ class Cerebro:
             "tells_waiting_ids": waiting,
             "instructions": [{"article": p.target, "by": p.by.name, "kind": p.by.kind, "at": p.at,
                               "text": str(p.payload.get("text", ""))}
-                             for p in sorted((p for p in proposals(self.store, "accepted")
-                                              if p.kind == "article.instruct"),
+                             for p in sorted(proposals(self.store, "accepted", "article.instruct"),
                                              key=lambda p: p.by.kind == "agent")],  # a person's first
             "expires": [{"id": item.proposal.id, "target": item.proposal.target, "title": item.title,
                          "reason": item.proposal.reason, "by": item.proposal.by.name}

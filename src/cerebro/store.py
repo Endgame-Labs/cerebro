@@ -93,7 +93,7 @@ LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
-CONTRACT = 2  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
+CONTRACT = 3  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
 
 
 class StoreError(CerebroError, ValueError):

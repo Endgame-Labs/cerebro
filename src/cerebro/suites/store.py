@@ -443,6 +443,30 @@ def test_an_exclusive_block_runs_as_one_write_and_leaves_nothing_when_it_raises(
     assert store.state("n") == 3 and store.rows("proposals") == []
 
 
+def test_a_nested_write_that_fails_in_a_whole_write_undoes_the_whole_block(store: Store) -> None:
+    make(store, "things/a")
+    with pytest.raises(StoreError), store.whole_write():
+        store.set_state("n", 1)
+        store.append("proposals", {"id": "p_1"})
+        make(store, "things/a")  # a taken id: refused
+    assert store.state("n") is None and store.rows("proposals") == []
+
+
+def test_reads_sent_ahead_answer_as_each_read_alone_and_a_read_after_a_write_in_the_block_sees_it(
+        store: Store) -> None:
+    make(store, "things/a", stage="open")
+    store.set_state("n", 1)
+    store.append("proposals", {"id": "p_1"})
+    reads = [lambda: store.article("things/a"), lambda: store.state("n"), lambda: store.latest("proposals"),
+             lambda: store.linking_to("stage", ["open"])]
+    alone = [read() for read in reads]
+    with store.ahead(*reads):
+        assert [read() for read in reads] == alone
+    with store.ahead(*reads):
+        store.set_state("n", 2)
+        assert store.state("n") == 2
+
+
 def test_a_write_from_another_thread_waits_until_an_exclusive_block_ends(store: Store) -> None:
     import threading
 

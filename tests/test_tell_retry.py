@@ -205,6 +205,8 @@ def logged(request):
 transport.handler = logged
 text = "\\n\\n".join(f"Harbor shipped part {chr(65 + i)} on day {i + 1}." for i in range(24))
 said("told", workspace.tell(Caller("you", "person"), text, "things/harbor", "fact").record)
+from cerebro import cli
+signal.signal(signal.SIGTERM, cli._ended_quietly)  # as cerebro mcp sets it once its session ends
 try:
     workspace.close()
 except KeyboardInterrupt:
@@ -247,9 +249,26 @@ def test_a_ctrl_c_while_close_waits_for_a_tells_facts_starts_no_model_call_and_k
         assert workspace.store.state(RETRY) == [id] and not workspace.store.state(CLAIMED)
 
 
+def test_close_leaves_the_signal_handlers_of_a_program_that_embeds_cerebro(tmp_path: Path) -> None:
+    def mine(number: int, frame: Any) -> None:
+        pass
+
+    layer, seen = Held(), []
+    workspace = in_memory(tmp_path, layer)
+    workspace.tell(YOU, SAID, "projects/harbor", "fact")
+    assert layer.started.wait(10)
+    previous = signal.signal(signal.SIGTERM, mine)
+    try:
+        threading.Timer(0.3, lambda: (seen.append(signal.getsignal(signal.SIGTERM)), layer.go.set())).start()
+        workspace.close()  # it waits for the facts, and the timer reads the handler meanwhile
+        assert seen == [mine] and signal.getsignal(signal.SIGTERM) is mine
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 class Held(FakeExtraction):
     """The fake facts layer, whose extraction of a told record waits for `go`, after it sets `started`, or with
-    `meanwhile`, runs it, as another process's act that lands while the extraction runs."""
+    `meanwhile`, runs it there, as another process's act that lands while the extraction runs."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -270,6 +289,16 @@ def in_memory(tmp_path: Path, extraction: Any) -> Cerebro:
     workspace = make_workspace(tmp_path, extraction, MemoryStore())
     workspace.store.create(Identity("projects/harbor", "projects", "Harbor"))
     return workspace
+
+
+def retracted_elsewhere(workspace: Cerebro, layer: Any, id: str) -> None:
+    """A retract of `id` by another process, on its own handle of the workspace's store, as one lands while this
+    process's tell extracts the record."""
+    from cerebro.records import retract
+    from cerebro.store import open_store
+
+    with open_store(workspace.root) as store:
+        retract(store, layer, YOU, id, "said in error")
 
 
 def test_a_tell_whose_facts_are_coming_out_reads_as_kept_and_a_pass_beside_it_does_not_extract_it_again(
@@ -306,8 +335,9 @@ class Superseded(Held):
 
 def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact_whatever_its_status(tmp_path: Path) -> None:
     layer = Superseded()
-    workspace = in_memory(tmp_path, layer)
-    layer.meanwhile = lambda id: workspace.retract(YOU, id, "said in error")
+    harbor(tmp_path)
+    workspace = make_workspace(tmp_path, layer)
+    layer.meanwhile = lambda id: retracted_elsewhere(workspace, layer, id)
     workspace.tell(YOU, SAID, "projects/harbor", "fact")
     told_landed(workspace.store)
     id = told(workspace)
@@ -442,8 +472,9 @@ class RetractFails(Held):
 def test_a_record_taken_back_mid_extraction_whose_facts_cannot_be_retracted_then_loses_them_at_the_next_pass(
         tmp_path: Path) -> None:
     layer = RetractFails(RuntimeError("the facts layer is down"), 1)
-    workspace = in_memory(tmp_path, layer)
-    layer.meanwhile = lambda id: workspace.retract(YOU, id, "said in error")
+    harbor(tmp_path)
+    workspace = make_workspace(tmp_path, layer)
+    layer.meanwhile = lambda id: retracted_elsewhere(workspace, layer, id)
     workspace.tell(YOU, SAID, "projects/harbor", "fact")
     told_landed(workspace.store)
     id = told(workspace)

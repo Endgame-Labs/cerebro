@@ -1309,8 +1309,8 @@ def first_list(workspace: Cerebro, agent: str) -> list[str]:
     if not proposing(workspace.store, agent):
         return []
     own = workspace.agent(agent).target + "/"
-    return [p.id for p in proposals(workspace.store, "waiting")
-            if p.kind == "article.admit" and p.by.name == agent and p.target.startswith(own)]
+    return [p.id for p in proposals(workspace.store, "waiting", "article.admit")
+            if p.by.name == agent and p.target.startswith(own)]
 
 
 def first_list_line(agent: str, waiting: int) -> str:
