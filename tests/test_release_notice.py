@@ -55,6 +55,8 @@ def test_a_newer_release_kept_is_said_once_and_an_equal_one_not(
     assert said == [NOTICE.removeprefix("notice     ")] and checking == []
     kept("0.1.9")
     assert "is out" not in status(monkeypatch, root, MemoryStore()).output
+    kept("0.1.8")  # as kept by an older Cerebro, before this one was installed
+    assert "latest" not in CliRunner().invoke(main, ["version"]).output
 
 
 def test_a_check_keeps_its_answer_within_its_cap_and_one_that_fails_or_hangs_says_nothing(
