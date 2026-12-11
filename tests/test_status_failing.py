@@ -18,7 +18,7 @@ from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.fakes import FakeConnector, FakeExtraction, FakeSecrets, MemoryStore
-from cerebro.records import CLAIMED, RETRY, Proposal, propose
+from cerebro.records import CLAIMED, RETRY, TRIED, Proposal, propose
 from cerebro.runner import KEPT_FAILED, STOPPED
 from cerebro.store import Store
 
@@ -121,11 +121,13 @@ def test_a_run_held_after_failing_says_when_it_runs_again_and_one_whose_wait_end
 
 
 def test_records_that_failed_are_named_by_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A tell whose facts a live process is extracting now, as right after it answered, has not failed."""
+    """A tell has failed once a pass's try of it failed: not while a live process extracts it, as right after it
+    answered, nor once its own try ended unfinished, as when an MCP client ended its session."""
     root = lay_out_workspace(tmp_path)
     store = MemoryStore()
     store.set_state("failed:local", ["notes/a.md", "notes/b.md"])
-    store.set_state(RETRY, ["tell_0a1f", "tell_0b2e"])
+    store.set_state(RETRY, ["tell_0a1f", "tell_0b2e", "tell_0c3d"])
+    store.set_state(TRIED, ["tell_0a1f"])
     store.set_state(CLAIMED, {"tell_0b2e": {"by": "x", "host": "elsewhere.example", "pid": 1,
                                             "until": "2026-11-19T10:20:00Z"}})
     store.keep(Record(id="item_1", source="item", revision="1", body="kept"))

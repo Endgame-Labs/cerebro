@@ -65,6 +65,7 @@ __all__ = [
     "RETRY",
     "SORT_LAYER",
     "TOLD",
+    "TRIED",
     "Claimed",
     "DecideResult",
     "Decision",
@@ -875,6 +876,7 @@ def _sort(decider: Decider, ledger: Ledger | None, model: ModelSpec, text: str, 
 # -- a told record's facts, extracted under a claim -----------------------------------------------------------------
 
 RETRY = own_key("failed", "tell")  # the state key of told records whose facts did not come out yet, which each pass tries again
+TRIED = own_key("tried", "tell")  # the told records whose extraction a pass tried and that failed: status's failed ones
 CLAIMED = own_key("extracting", "tell")  # the told records whose extraction is under way: by whom, and until when
 CLAIM_LAPSE = 1800  # seconds a claim holds past its last renewal, as a pass's lease does
 CLAIM_RENEW = 300.0  # seconds between two renewals of a claim, while its holder extracts
