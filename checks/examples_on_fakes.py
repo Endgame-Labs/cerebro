@@ -22,9 +22,9 @@ from pathlib import Path
 
 from cerebro.app import Cerebro
 from cerebro.article import Identity
-from cerebro.evidence import LastSets, gather, render
 from cerebro.facts import kind_name, load_kinds
 from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
+from cerebro.gather import LastSets, gather, render
 from cerebro.identity import in_working_set
 from cerebro.store import DEFAULT_PATH, SQLiteStore
 

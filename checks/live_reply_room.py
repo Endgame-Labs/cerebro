@@ -25,8 +25,8 @@ from pathlib import Path
 from cerebro import Record, scaffold
 from cerebro.app import Cerebro
 from cerebro.article import MARK, Identity, body
-from cerebro.evidence import CITE
 from cerebro.fakes import FakeConnector, FakeExtraction
+from cerebro.gather import CITE
 from cerebro.models import ModelSpec
 
 PATH = "stocks/alder-robotics"

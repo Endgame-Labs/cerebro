@@ -1,8 +1,6 @@
 """Cerebro: a wiki your agents write and keep current, built from your sources."""
 
 import importlib
-import sys
-import types
 from typing import Any
 
 _FROM = {
@@ -83,12 +81,3 @@ def __getattr__(name: str) -> Any:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     globals()[name] = value
     return value
-
-
-class _Package(types.ModuleType):
-    def __setattr__(self, name: str, value: Any) -> None:
-        if name != "evidence":  # the name is the apps' mark: the submodule of that name, loaded later, is not it
-            super().__setattr__(name, value)
-
-
-sys.modules[__name__].__class__ = _Package

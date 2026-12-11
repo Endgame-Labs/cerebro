@@ -35,7 +35,7 @@ from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import MARK, cut, passages
 from cerebro.caller import Caller
-from cerebro.evidence import CITE
+from cerebro.gather import CITE
 from cerebro.ground import unmarked
 from cerebro.lookup import reads
 from cerebro.models import PROVIDERS

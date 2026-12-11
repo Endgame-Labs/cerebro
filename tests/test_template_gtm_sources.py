@@ -161,7 +161,7 @@ class Keeping(Recording):
     go side by side."""
 
     def run(self, agent: Any, evidence: Any, tools: Any, budget: Any) -> Any:
-        from cerebro.evidence import render
+        from cerebro.gather import render
 
         if agent.id != "opportunities/article":
             return super().run(agent, evidence, tools, budget)

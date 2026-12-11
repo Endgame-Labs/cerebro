@@ -39,8 +39,8 @@ from .budget import BudgetSpent
 from .clean import inert, parser
 from .connector import masked_first
 from .errors import CerebroError
-from .evidence import CITE
 from .facts import REPLACED, Fact, earlier_save, stated_on
+from .gather import CITE
 from .models import Answer, Decider, DecisionError, DecisionTooLarge, DecisionUnread, Score
 
 __all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "abbreviated",

@@ -12,8 +12,8 @@ from test_facts import on_factoid
 from cerebro.article import Article, Compilation, Identity, markdown
 from cerebro.compile import _by_tool
 from cerebro.connector import Record
-from cerebro.evidence import _item
 from cerebro.facts import Fact, Quote
+from cerebro.gather import _item
 from cerebro.ground import QUOTE_BOUND, fields_of, quote_for
 from cerebro.lookup import ReadResult
 from cerebro.mcp import _fact_line

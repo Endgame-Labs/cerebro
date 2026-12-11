@@ -59,10 +59,10 @@ from .curate import (
     working_set,
 )
 from .errors import CerebroError
-from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .facts import EMBED, Extraction, FactoidExtraction, bridged, decides_apart, kind_notices
 from .facts import STATE as FACTS_STATE
 from .gateway import NO_KEY, Gateway, read_providers
+from .gather import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .ground import TALLY
 from .judge import JudgeDecider
 from .lookup import (
@@ -757,7 +757,7 @@ class Cerebro:
         return masked_error(error, mask)
 
     def start_script(self, launch: Launch) -> Finished:
-        """Run a `script` evidence line's script, as `evidence.start` does, and mask what it is given on its input
+        """Run a `script` evidence line's script, as `gather.start` does, and mask what it is given on its input
         and what it printed of every value the secrets store holds, read or not, so a script that reads a key from a
         file hands no model its value. A test sets `script_start` to stand in for the process."""
         mask = self.mask_every()

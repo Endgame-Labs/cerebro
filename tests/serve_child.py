@@ -35,9 +35,9 @@ from cerebro.budget import cancelling
 from cerebro.clock import stamp, system_clock
 from cerebro.connector import Record
 from cerebro.errors import CerebroError
-from cerebro.evidence import Evidence
 from cerebro.facts import Extracted, Fact
 from cerebro.fakes import FakeExtraction, ScriptedRun
+from cerebro.gather import Evidence
 from cerebro.run import STOPPED, AgentRun, Run, Usage, block_model_requests
 
 LEASES_BACK = threading.Event()  # set as a stop gives this process's leases back

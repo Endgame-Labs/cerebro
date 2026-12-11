@@ -1860,7 +1860,7 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
     from cerebro.agent import load_agent
     from cerebro.article import Property
     from cerebro.caller import Caller
-    from cerebro.evidence import gather, render
+    from cerebro.gather import gather, render
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things").mkdir(parents=True)

@@ -25,7 +25,6 @@ from .article import Article, Compilation, Identity, Property, fields
 from .caller import Caller
 from .connector import Connector, CursorError, Listing, QuestionError, Record, RecordNotFound, gone
 from .connectors.files import QUESTIONS as FILES_QUESTIONS
-from .evidence import Evidence
 from .facts import (
     LIVE,
     REPLACED,
@@ -39,6 +38,7 @@ from .facts import (
     said_last,
     statuses,
 )
+from .gather import Evidence
 from .models import Answer, Choice, Decider, Decision, DecisionError, Question, Score, TokenCount, YesNo
 from .run import RUN_ID, AgentRun, Entry, Rewriter, Run, Usage
 from .search import Hit, Index
