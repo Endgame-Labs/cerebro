@@ -29,15 +29,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from cerebro import Cerebro, cli, mcp
+from cerebro import Cerebro, cli, mcp, runner
 from cerebro.agent import Agent, Budget
 from cerebro.budget import cancelling
 from cerebro.clock import stamp, system_clock
 from cerebro.connector import Record
 from cerebro.errors import CerebroError
-from cerebro.evidence import Evidence
 from cerebro.facts import Extracted, Fact
 from cerebro.fakes import FakeExtraction, ScriptedRun
+from cerebro.gather import Evidence
 from cerebro.run import STOPPED, AgentRun, Run, Usage, block_model_requests
 
 LEASES_BACK = threading.Event()  # set as a stop gives this process's leases back
@@ -53,8 +53,8 @@ def _let_go(workspace: Cerebro) -> int:
     return given
 
 
-_real_let_go = cli.let_go
-cli.let_go = _let_go
+_real_let_go = runner.let_go
+runner.let_go = _let_go
 if os.environ.get("SERVE_CHILD_JOIN"):
     cli.JOIN = float(os.environ["SERVE_CHILD_JOIN"])
 if os.environ.get("SERVE_CHILD_STOP_WAIT"):

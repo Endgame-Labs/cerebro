@@ -15,7 +15,9 @@ import pytest
 from cerebro.agent import Agent, AgentFileError, Budget, EvidenceLine, load_agent
 from cerebro.article import Article, Citation, Compilation, Identity, Property
 from cerebro.caller import Caller
-from cerebro.evidence import (
+from cerebro.facts import Fact, Quote
+from cerebro.file import File
+from cerebro.gather import (
     LEFT_OUT,
     SCRIPT_BYTES,
     SCRIPT_SECONDS,
@@ -36,8 +38,6 @@ from cerebro.evidence import (
     render,
     start,
 )
-from cerebro.facts import Fact, Quote
-from cerebro.file import File
 from cerebro.lookup import Lookup, QueryResult, ReadResult
 
 NOW = datetime(2026, 11, 16, 9, 0, tzinfo=UTC)
@@ -889,7 +889,7 @@ def test_a_cut_script_and_all_it_started_are_killed_even_when_the_keeper_is_too_
     import importlib
     import subprocess
 
-    monkeypatch.setattr(importlib.import_module("cerebro.evidence"), "KEEPER_WAIT", 0.0)  # as on a loaded machine: the keeper is killed before it sweeps
+    monkeypatch.setattr(importlib.import_module("cerebro.gather"), "KEEPER_WAIT", 0.0)  # as on a loaded machine: the keeper is killed before it sweeps
     loud = tmp_path / script_file(tmp_path, "loud.sh", "#!/bin/sh\n(while :; do sleep 1; done) &\n"
                                                         "while :; do echo 0123456789; done\n")
     try:
@@ -1024,8 +1024,8 @@ def test_another_agents_article_still_moves_the_digest_of_an_agent_that_reads_it
 
 
 def test_a_passage_kept_from_the_second_of_two_parts_under_one_heading_cites_what_that_part_cites() -> None:
-    from cerebro.evidence import KeepJudge, KeepScores
     from cerebro.fakes import MemoryStore
+    from cerebro.gather import KeepJudge, KeepScores
     from cerebro.lookup import StoreLookup
 
     class Zebra(KeepJudge):

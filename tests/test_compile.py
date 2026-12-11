@@ -558,8 +558,8 @@ def test_a_tool_the_file_names_reaches_the_run_bound_to_its_caller_and_the_works
 def test_each_gtm_template_file_that_writes_an_article_compiles(tmp_path: Path) -> None:
     from conftest import GTM
 
-    from cerebro.evidence import NotBuilt
     from cerebro.fakes import FakeExtraction, MemoryStore
+    from cerebro.gather import NotBuilt
     from cerebro.lookup import StoreLookup
 
     agents, refused = load_agents(GTM)
@@ -969,7 +969,7 @@ def test_what_subagents_returned_is_kept_as_material_that_no_query_read_search_l
     import json
 
     from cerebro.compile import material_key
-    from cerebro.evidence import gather
+    from cerebro.gather import gather
     from cerebro.reply import outside
     from cerebro.store import LOGS
 

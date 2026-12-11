@@ -13,8 +13,8 @@ from cerebro.article import Identity, Property, body
 from cerebro.caller import Caller
 from cerebro.compile import compile_article, targets
 from cerebro.connector import Record
-from cerebro.evidence import gather
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.gather import gather
 from cerebro.ground import unmarked
 from cerebro.lookup import StoreLookup
 

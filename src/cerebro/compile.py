@@ -67,7 +67,8 @@ from .clean import label, land_heading, underlined_as_atx, unlabeled
 from .clock import Clock, pinned, stamp, system_clock
 from .connector import Connector
 from .errors import CerebroError
-from .evidence import (
+from .facts import Fact
+from .gather import (
     CITE,
     GATHER,
     DecisionKeepJudge,
@@ -79,7 +80,6 @@ from .evidence import (
     digest,
     gather,
 )
-from .facts import Fact
 from .ground import FLOOR, Editor, Judge, Verdict, citation_of, fields_of, own_sides, quote_line, tallied, unmarked
 from .held import BUILDING, FIRST_RUN_KEY
 from .identity import in_working_set

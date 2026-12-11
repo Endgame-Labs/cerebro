@@ -29,8 +29,8 @@ from cerebro.connector import CursorError, QuestionError, RecordNotFound
 from cerebro.connectors import postgres
 from cerebro.connectors.database import CURSOR, DatabaseConnector, DatabaseError, Limits, QueryRefused
 from cerebro.connectors.postgres import DriverMissing, PostgresEngine, cell, check_postgres, driver
-from cerebro.evidence import SqlError, digest, gather
 from cerebro.fakes import FakeExtraction
+from cerebro.gather import SqlError, digest, gather
 from cerebro.lookup import Lookup
 from cerebro.secrets import MARK, FileSecrets, Mask, SecretsError, login_getter
 from cerebro.source import SourceError, SourceFile, load_sources, source_of

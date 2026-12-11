@@ -34,7 +34,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .errors import CerebroError
-from .secrets import secrets_dir
 from .shown import LINE_CAP, shell_path, shown, shown_path
 
 if TYPE_CHECKING:
@@ -78,6 +77,8 @@ class UntrustedWorkspace(TrustError):
 
 def trusted_path() -> Path:
     """The file that lists the workspace folders this person trusts, beside the secrets store's folder."""
+    from .secrets import secrets_dir
+
     return secrets_dir().parent / FILE
 
 

@@ -15,8 +15,8 @@ from cerebro.agent import load_agent
 from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.curate import run_curator
-from cerebro.evidence import gather
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.gather import gather
 from cerebro.lookup import StoreLookup, reads
 from cerebro.records import proposals
 from cerebro.reply import outside

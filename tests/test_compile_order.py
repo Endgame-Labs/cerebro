@@ -19,8 +19,8 @@ from cerebro import Cerebro, Record
 from cerebro.agent import Agent, Budget
 from cerebro.article import Identity, Property
 from cerebro.caller import Caller
-from cerebro.evidence import Evidence
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.gather import Evidence
 from cerebro.run import AgentRun, Run
 from cerebro.runner import compile_groups
 

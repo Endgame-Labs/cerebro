@@ -194,7 +194,7 @@ def _mapping(value: Any, key: str, example: str) -> dict[str, Any]:
     return {str(k): v for k, v in value.items()}
 
 
-def _kinds() -> dict[str, Any]:
+def _kinds() -> Mapping[str, Any]:
     from .connectors import KINDS  # the connectors import this module
 
     return KINDS

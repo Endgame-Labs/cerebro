@@ -20,9 +20,9 @@ from cerebro.connector import Connector, Listing, QuestionError, Record, one_lin
 from cerebro.connectors.files import FilesConnector
 from cerebro.connectors.salesforce import QUESTIONS
 from cerebro.curate import Curated, run_curator, working_set
-from cerebro.evidence import Evidence
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.fetch import MAX_BYTES, MAX_KEY, MAX_ROWS, MAX_TEXT, NOTE, fetch_tool
+from cerebro.gather import Evidence
 from cerebro.lookup import StoreLookup
 from cerebro.records import _slug
 from cerebro.run import AgentRun, Entry, Run, Usage

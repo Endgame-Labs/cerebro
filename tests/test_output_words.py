@@ -538,7 +538,7 @@ def test_a_sql_rows_footnote_in_an_articles_copy_says_no_section_brain_or_page(t
     from cerebro.agent import load_agent
     from cerebro.article import markdown
     from cerebro.connectors.database import DatabaseConnector
-    from cerebro.evidence import gather
+    from cerebro.gather import gather
     from cerebro.lookup import Lookup
     from cerebro.source import load_sources
 
@@ -625,7 +625,7 @@ def test_the_lines_show_prompt_and_a_dry_run_add_say_no_section_brain_or_page(tm
     from test_try_first import TIGHT_WRITER, Workspace, note, own_lines
 
     from cerebro import preview
-    from cerebro.evidence import INTRO
+    from cerebro.gather import INTRO
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     many = [note(f"b{i}", f"Detail number {i} of the week: " + "words " * 60) for i in range(60)]
@@ -673,11 +673,7 @@ SALES_KEPT: dict[str, dict[str, str]] = {
         "other accounts on this machine": "an operating system's account, not a sales one",
     },
     "connectors/__init__.py": {
-        "from .salesforce import": "the Salesforce connector's module",
-        "SalesforceConnector": "the Salesforce connector's class",
-        '"salesforce": SalesforceConnector': "a connector's kind name, the registry's key",
-        "linear, mcp_source, salesforce, slack": "the connectors' modules, each by its kind's name",
-        '"salesforce": salesforce': "a connector's kind name, the key of its module",
+        '"salesforce": ("salesforce", "SalesforceConnector")': "a connector's kind name, its module and its class",
     },
     "connectors/questions.py": {
         '"invoice", "invoices"': "a data list of machine senders that code matches addresses on",
@@ -689,13 +685,14 @@ SALES_KEPT: dict[str, dict[str, str]] = {
         '("accounts/article", "accounts/eval")': "the grounding eval's agent ids, which its saved cases name",
         '"Synthetic accounts, for an eval of grounding."': "what the grounding judge is given",
     },
-    "evidence.py": {
+    "gather.py": {
         '"vendor"': "a folder name code skips, as package managers name it",
         "VENDORED": "the name of that list of folders",
         "accounts/fireworks/": "a provider's own model path",
     },
     "facts.py": {"account write access to it, or run cerebro status once as an account that has":
-                 "an operating system's account, not a sales one"},
+                 "an operating system's account, not a sales one",
+                 "self.vendor_url": "Factoid's own field for a provider's default address"},
     "models.py": {"accounts/fireworks/": "a provider's own model path"},
     "private.py": {"other accounts on this": "an operating system's account, not a sales one"},
     "run.py": {"accounts/fireworks/": "a provider's own model path"},
@@ -1059,9 +1056,9 @@ def test_a_cut_reply_and_a_search_its_limit_cut_say_no_section_brain_or_page(tmp
     from cerebro.agent import load_agent
     from cerebro.article import Article
     from cerebro.connector import Record
-    from cerebro.evidence import gather
     from cerebro.facts import Fact
     from cerebro.fakes import FakeExtraction
+    from cerebro.gather import gather
     from cerebro.lookup import QueryResult, ReadResult, StoreLookup
     from cerebro.mcp import render_query, render_read
     from cerebro.search import EVERYTHING, FACT, Found
@@ -1298,8 +1295,8 @@ def test_a_facts_status_an_earlier_save_a_later_saying_an_older_store_and_a_reti
     from dataclasses import replace
 
     from cerebro.agent import load_agent
-    from cerebro.evidence import _item
     from cerebro.facts import Fact, Quote, earlier_save
+    from cerebro.gather import _item
     from cerebro.mcp import _fact_line
     from cerebro.project import load
     from cerebro.reply import _fact as replied

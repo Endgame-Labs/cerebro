@@ -36,7 +36,6 @@ def test_the_package_version_is_the_installed_one() -> None:
 
 
 def test_a_tree_with_no_package_record_says_dev(monkeypatch: pytest.MonkeyPatch) -> None:
-    import importlib
     import importlib.metadata
 
     import cerebro
@@ -45,14 +44,10 @@ def test_a_tree_with_no_package_record_says_dev(monkeypatch: pytest.MonkeyPatch)
     def missing(name: str) -> str:
         raise importlib.metadata.PackageNotFoundError(name)
 
+    monkeypatch.delattr(cerebro, "__version__")  # read again on its next use
     monkeypatch.setattr(importlib.metadata, "version", missing)
     monkeypatch.setattr(cli, "_build", lambda: "")
-    try:
-        importlib.reload(cerebro)
-        assert CliRunner().invoke(main, ["version"]).output == "cerebro dev\n"
-    finally:
-        monkeypatch.undo()
-        importlib.reload(cerebro)
+    assert CliRunner().invoke(main, ["version"]).output == "cerebro dev\n"
 
 
 def test_a_checkout_run_in_place_names_its_live_commit() -> None:

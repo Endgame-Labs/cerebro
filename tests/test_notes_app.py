@@ -16,6 +16,7 @@ from typing import Any
 
 import anyio
 import pytest
+from conftest import requests_logged
 from mcp import Client
 from mcp.types import Implementation
 from suites.app import *
@@ -320,7 +321,7 @@ def test_a_note_kept_in_one_local_client_is_revised_and_retracted_from_another(t
         assert workspace.store.record(record).body == "We ship on Monday."
         taken = over_mcp(workspace, "retract", {"id": record, "reason": "moved"}, client="claude-code")
         assert not taken.is_error and record in taken.structured_content["withdrew"]
-        rows = [row.data for row in workspace.store.rows("mcp-requests")]
+        rows = [row.data for row in requests_logged(workspace.store)]
         assert [(r["tool"], r["caller"], r["client"]) for r in rows] == [
             ("note", "mcp", "claude-desktop"), ("note", "mcp", "claude-code"), ("retract", "mcp", "claude-code")]
         assert record in rows[0]["resolved"]  # which client wrote which note
@@ -445,7 +446,7 @@ def test_a_request_log_row_of_an_apps_tool_keeps_names_and_sizes_and_the_six_kee
         kept = over_mcp(workspace, "note", {"text": text, "title": "Ship day"}, client="claude-code")
         over_mcp(workspace, "find", {"name": "Ship day"})
         over_mcp(workspace, "tell", {"text": "The launch moved to Monday.", "as": "fact"})
-        rows = [row.data for row in workspace.store.rows("mcp-requests")]
+        rows = [row.data for row in requests_logged(workspace.store)]
         assert rows[0] == {"at": "2026-11-17T09:00:00Z", "tool": "note", "caller": "mcp", "result": "hit",
                            "args": {"text": f"{len(text)} characters", "title": "8 characters",
                                     "collection": "0 characters", "id": "0 characters"},

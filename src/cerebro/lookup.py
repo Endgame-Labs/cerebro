@@ -837,7 +837,7 @@ class StoreLookup(Lookup):
         they would make, for a query that lists the collection with no filter and no matching: each marked `proposed`, with the
         proposal that would make it, who proposed it, and the keys it gives. None once the first run is
         decided, and none an article of the working set already is."""
-        from .held import stand_ins  # imported here: held reaches this module through evidence
+        from .held import stand_ins  # imported here: held reaches this module through gather
 
         if filters or where:
             return []

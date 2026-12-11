@@ -224,7 +224,7 @@ def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_fact
 
 def test_a_fact_shows_factoids_status_a_contradicted_one_the_fact_it_disagrees_with_and_a_retired_one_what_retired_it(
         tmp_path: Path) -> None:
-    from cerebro.evidence import _item
+    from cerebro.gather import _item
     from cerebro.ground import fields_of
 
     handler, models = on_factoid(tmp_path)
@@ -301,8 +301,8 @@ def test_taking_back_a_record_takes_back_the_fact_its_later_save_retired_so_none
 
 
 def test_a_fact_of_a_record_removed_at_its_source_reads_as_taken_back_there_on_its_day(tmp_path: Path) -> None:
-    from cerebro.evidence import _item
     from cerebro.facts import stated_on
+    from cerebro.gather import _item
     from cerebro.mcp import _fact_line
 
     handler, _ = on_factoid(tmp_path)
@@ -320,8 +320,8 @@ def test_a_fact_said_again_is_in_a_window_and_since_and_first_by_when_it_was_las
     from datetime import UTC, datetime
 
     from cerebro.caller import Caller
-    from cerebro.evidence import _item
     from cerebro.fakes import MemoryStore
+    from cerebro.gather import _item
     from cerebro.lookup import StoreLookup
 
     handler, models = on_factoid(tmp_path)
@@ -624,6 +624,13 @@ def test_factoid_reads_each_key_through_the_workspace_and_never_from_the_environ
                        "choose": "Bearer kept-typesafe"}
     assert models["choose"].name == "typesafe/jev-1.13.0" and set(asked) == {"fireworks", "typesafe"}
     assert (os.environ.get("FIREWORKS_API_KEY"), os.environ.get("TYPESAFE_API_KEY")) == (None, None)
+    from factoid.models import ModelError
+
+    for wrong, said in (("{not json", "FIREWORKS_HEADERS must be a JSON object of header names and values: "),
+                        ('["x-key"]', "FIREWORKS_HEADERS must be a JSON object of header names and values")):
+        monkeypatch.setenv("FIREWORKS_HEADERS", wrong)  # said in Factoid's own words, which name the variable
+        with pytest.raises(ModelError, match=f"^{re.escape(said)}"):
+            models["generate"].provider.headers()
 
 
 @pytest.mark.parametrize("named", ["rune", "rune-9", "accounts/acme/routers/rune"])

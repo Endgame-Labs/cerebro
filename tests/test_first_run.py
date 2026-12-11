@@ -23,7 +23,6 @@ from cerebro.budget import Priced
 from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.connector import Record
-from cerebro.evidence import Evidence
 from cerebro.fakes import FakeConnector, FakeExtraction, ScriptedRun
 from cerebro.first_run import (
     KEY,
@@ -36,6 +35,7 @@ from cerebro.first_run import (
     lines,
     run,
 )
+from cerebro.gather import Evidence
 from cerebro.preview import FIRST_BUILDS, stale
 from cerebro.records import NotAllowed, proposals
 from cerebro.run import AgentRun, Run

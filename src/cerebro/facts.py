@@ -799,7 +799,7 @@ def _keyed() -> Any:
     `Model` and `Provider` are its public types, and each call reads `model.provider` afresh. The swap copies every
     field the provider has, whatever Factoid adds to it, and takes the host and headers of the model's route."""
     from factoid import Model
-    from factoid.models import Provider
+    from factoid.models import ModelError, Provider
 
     @dataclass(frozen=True)
     class KeyedProvider(Provider):
@@ -810,9 +810,19 @@ def _keyed() -> Any:
         def api_key(self) -> str | None:
             return self.read().strip() or None
 
-        def base_url(self) -> str:
-            own = super().base_url()
+        def base_url(self) -> str:  # Factoid's own loads its key files into the environment first, as `ready` does
+            own = os.environ.get(self.base_url_env, "").strip().rstrip("/") or self.vendor_url
             return self.route.url(own) if self.route is not None else own
+
+        def extra_headers(self) -> dict[str, str]:  # from the environment alone, as the key and the address
+            wrong = f"{self.headers_env} must be a JSON object of header names and values"  # Factoid's own words
+            try:
+                given = json.loads(os.environ.get(self.headers_env, "").strip() or "{}")
+            except json.JSONDecodeError as error:
+                raise ModelError(f"{wrong}: {error}") from error
+            if not isinstance(given, dict):
+                raise ModelError(wrong)
+            return {str(k): str(v) for k, v in given.items()}
 
         def headers(self) -> dict[str, str]:
             return self.route.over(super().headers(), self.call) if self.route is not None else super().headers()
@@ -1097,7 +1107,7 @@ class FactoidExtraction(Extraction):
         self.data = self.root / STATE
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         self.model = model or DEFAULTS["extraction"]
-        self._models = factoid_models(self.model, key, gateway, decision, bridge)
+        self._key = key
         self._client, self._mask, self._app, self._opening = client, mask, None, threading.Lock()
         self._in_database = False  # whether Factoid keeps its data in the store's database, as `_made` finds
         self._lock_ahead, self._failed = threading.RLock(), False
@@ -1128,7 +1138,8 @@ class FactoidExtraction(Extraction):
         # its folder named on the settings, since one handed to Factoid makes it keep SQLite files whatever they name
         given = self.store.facts_settings()
         self._in_database = "store" in given
-        settings = type("WorkspaceSettings", (Settings,), {"models": self._models, "concurrency": at_once,
+        models = factoid_models(model, self._key, gateway, self.decision, bridge)
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": at_once,
                                                            "data_dir": str(self.data), **given})
         make_folder(self.data)
         # one app made at a time, since its files are made under the process's creation mask, and apart from `_lock`,
@@ -1262,10 +1273,10 @@ class FactoidExtraction(Extraction):
 
     def close(self) -> None:
         """Stop Factoid's worker threads, close its store and index, and drop this app from Factoid's list of apps."""
-        from factoid import runtime
-
         with _lock:
             if (app := self._app) is not None:
+                from factoid import runtime
+
                 runtime._global[:] = [other for other in runtime._global if other is not app]
                 app.close()
                 app.store.close()

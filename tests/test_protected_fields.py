@@ -11,8 +11,8 @@ import pytest
 from cerebro.article import PROTECTED, Article, Identity, Property, fields, markdown, protected
 from cerebro.caller import Caller
 from cerebro.compile import _Writes
-from cerebro.evidence import _front_text
 from cerebro.fakes import MemoryStore
+from cerebro.gather import _front_text
 from cerebro.store import SCHEMA_VERSION
 
 WRITER = Caller("things/writer", "agent")
@@ -143,7 +143,7 @@ def test_an_article_as_a_reply_gives_it_holds_no_models_claim_of_a_protected_fie
 
 
 def test_a_left_line_reads_why_an_article_left_by_the_systems_values() -> None:
-    from cerebro.evidence import _Gatherer, _values_of
+    from cerebro.gather import _Gatherer, _values_of
 
     article = _claimed()
     assert _values_of(article, "aliases") == [] and _values_of(article, "title") == []

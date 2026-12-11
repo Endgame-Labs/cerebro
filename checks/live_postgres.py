@@ -34,7 +34,7 @@ from live_gtm import sentences
 from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import passages
-from cerebro.evidence import CITE
+from cerebro.gather import CITE
 from cerebro.runner import PassResult
 from cerebro.store import LOGS
 

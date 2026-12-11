@@ -16,6 +16,7 @@ import anyio
 import httpx
 import pytest
 from click.testing import CliRunner
+from conftest import requests_logged
 from test_mcp import workspace_at
 from test_tokens import (
     HEADERS,
@@ -29,7 +30,7 @@ from test_tokens import (
     taken_port,
 )
 
-from cerebro import Caller, Cerebro, cli
+from cerebro import Caller, Cerebro, runner
 from cerebro.api import CODES, INTERNAL, Api
 from cerebro.cli import main
 from cerebro.mcp import OPERATIONS as SIX
@@ -155,9 +156,9 @@ def test_each_operation_gives_through_the_api_the_result_mcp_gives_and_the_token
             got.append(run(agent, "tell", {"text": "The review moved.", "target": "projects/apollo", "as": "fact"}))
             got.append(run(agent, "retract", {"id": got[-1]["record"], "reason": "not so"}))
         results[surface], callers[surface] = got, seen.seen
-        logged = [(row.data["tool"], row.data["caller"]) for row in workspace.store.rows("mcp-requests")]
+        logged = [(row.data["tool"], row.data["caller"]) for row in requests_logged(workspace.store)]
         assert logged == [(op, who.name) for op, who in seen.seen]
-        assert {row.data["surface"] for row in workspace.store.rows("mcp-requests")} == {surface}
+        assert {row.data["surface"] for row in requests_logged(workspace.store)} == {surface}
     assert results["api"] == results["mcp"]
     assert results["api"][0]["matches"] == ["projects/apollo"] and results["api"][3]["articles"]
     assert results["api"][5]["answers"] == {WAITING: "decided"} and results["api"][7]["withdrew"]
@@ -212,7 +213,7 @@ def test_a_bad_host_is_refused_before_the_token_is_read_and_runs_nothing(tmp_pat
     assert message == ("this server is not reached by the Host 'wiki.example': list each name it is reached by with "
                        "serve --allowed-host <name>")
     refusal(listing, 421, "host_refused")
-    assert reads == [] and counted.calls == [] and workspace.store.rows("mcp-requests") == []
+    assert reads == [] and counted.calls == [] and requests_logged(workspace.store) == []
 
 
 def test_a_bad_token_is_refused_before_any_of_the_body_is_read(tmp_path: Path,
@@ -230,7 +231,7 @@ def test_a_bad_token_is_refused_before_any_of_the_body_is_read(tmp_path: Path,
                                   "this token is not accepted"), strict=True):
         assert head.startswith("HTTP/1.1 401 ") and '"code": "unauthorized"' in head and says in head, head
         assert 'www-authenticate: bearer realm="cerebro"' in head.lower()
-    assert counted.calls == [] and workspace.store.rows("mcp-requests") == []
+    assert counted.calls == [] and requests_logged(workspace.store) == []
 
 
 def test_a_body_over_the_cap_is_refused_before_any_of_it_is_read_by_length_or_as_it_streams(
@@ -249,7 +250,7 @@ def test_a_body_over_the_cap_is_refused_before_any_of_it_is_read_by_length_or_as
     assert head.startswith("HTTP/1.1 413 ") and '"code": "too_large"' in head and token not in head
     assert "larger than 1048576 bytes" in refusal(streamed, 413, "too_large")
     assert streamed.request.headers["transfer-encoding"] == "chunked"
-    assert counted.calls == [] and workspace.store.rows("mcp-requests") == []
+    assert counted.calls == [] and requests_logged(workspace.store) == []
 
 
 def test_a_token_in_the_url_is_refused_with_400_on_every_route_and_reaches_no_log_or_reply(
@@ -276,7 +277,7 @@ def test_a_token_in_the_url_is_refused_with_400_on_every_route_and_reaches_no_lo
     for what, reply in replies.items():
         assert refusal(reply, 400, "token_in_url").startswith("a token was sent in this request's URL"), what
     assert mcp.status_code == 400 and mcp.text.startswith("a token was sent in this request's URL")
-    assert counted.calls == [] and workspace.store.rows("mcp-requests") == []
+    assert counted.calls == [] and requests_logged(workspace.store) == []
     out, err = capfd.readouterr()
     for place in [*(f"{r.status_code} {r.headers} {r.text}" for r in [*replies.values(), mcp]), out, err,
                   server_log(caplog), json.dumps(workspace.store.state("serve-tokens/used/agent-a"))]:
@@ -404,7 +405,7 @@ def test_serve_refuses_a_pattern_for_an_origin_in_one_line_from_the_flag_or_the_
     root = _workspace_folder(tmp_path)
     passes: list[Any] = []
     served: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: passes.append(kwargs))
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: passes.append(kwargs))
     monkeypatch.setattr("cerebro.mcp.serve", lambda *a, **k: served.append(a))
     taken_port(monkeypatch)
     refused = CliRunner().invoke(main, ["serve", "--allowed-origin", "*", "--workspace", str(root)])
@@ -421,7 +422,7 @@ def test_serve_hands_the_listed_origins_to_the_server_and_says_which(tmp_path: P
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
     root = _workspace_folder(tmp_path)
     served: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: None)
     monkeypatch.setattr("cerebro.mcp.serve", lambda *a, **k: served.append(a[1:]))
     taken_port(monkeypatch)
     flagged = CliRunner().invoke(main, ["serve", "--allowed-origin", APP, "--allowed-origin", "http://127.0.0.1:5173",
@@ -507,7 +508,7 @@ def test_an_unexpected_failure_answers_500_with_a_fixed_line_naming_no_message_p
                        "cerebro.", "mcp.py", "/Users/", "Error executing tool"):
             assert secret not in whole, secret
     assert planted in caplog.text  # the trace stays in the server's own output
-    assert [row.data["result"] for row in workspace.store.rows("mcp-requests")] == ["miss"] * 6
+    assert [row.data["result"] for row in requests_logged(workspace.store)] == ["miss"] * 6
 
 
 def test_the_api_itself_refuses_a_request_the_gate_named_no_caller_for_and_runs_nothing() -> None:
@@ -584,7 +585,7 @@ def test_a_token_planted_on_every_route_in_the_url_the_query_and_a_body_field_is
     seen |= {"standard output": out, "standard error": err, "every log line of the server": server_log(caplog)}
     for place, text in seen.items():
         assert token not in text and token[len(PREFIX):] not in text, place
-    assert len(workspace.store.rows("mcp-requests")) >= 9
+    assert len(requests_logged(workspace.store)) >= 9
 
 
 def test_a_body_nested_too_deep_or_holding_a_lone_surrogate_is_refused_on_both_surfaces_and_runs_nothing(

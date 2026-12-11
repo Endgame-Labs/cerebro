@@ -14,8 +14,8 @@ import yaml
 from cerebro import Cerebro, evals, prompts, scaffold
 from cerebro.agent import load_agent, refuse_unknown_kinds
 from cerebro.apps import collect, load_app
-from cerebro.evidence import BUILTIN
 from cerebro.fakes import ScriptedRun
+from cerebro.gather import BUILTIN
 
 PY = Path(__file__).resolve().parents[1]
 NOTES = PY / "apps" / "notes"
