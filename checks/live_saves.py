@@ -39,7 +39,7 @@ from cerebro import Caller, scaffold
 from cerebro.app import Cerebro
 from cerebro.article import MARK, Identity, passages
 from cerebro.clock import stamp
-from cerebro.evidence import CITE
+from cerebro.gather import CITE
 from cerebro.ground import split_sentences, unmarked
 from cerebro.held import pass_first_run
 from cerebro.runner import PassResult

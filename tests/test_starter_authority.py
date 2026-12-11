@@ -18,8 +18,8 @@ from cerebro.agent import Agent, Budget, load_agent
 from cerebro.article import Identity
 from cerebro.caller import Caller
 from cerebro.cli import main
-from cerebro.evidence import Evidence
 from cerebro.fakes import FakeExtraction, ScriptedRun
+from cerebro.gather import Evidence
 from cerebro.identity import redirects
 from cerebro.records import proposals
 from cerebro.run import Run

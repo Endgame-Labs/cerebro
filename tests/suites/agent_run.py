@@ -14,7 +14,7 @@ import pytest
 from cerebro.agent import Agent, Budget
 from cerebro.apps import ToolError
 from cerebro.article import Citation
-from cerebro.evidence import Evidence
+from cerebro.gather import Evidence
 from cerebro.run import ROLES, RUN_ID, AgentRun, Entry
 
 AGENT = Agent(id="reports/weekly", path=Path("agents/reports/weekly.md"), role="writer", target="reports/weekly",

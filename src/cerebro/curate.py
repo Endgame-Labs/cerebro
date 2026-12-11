@@ -46,9 +46,9 @@ from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, keep_judge, run_agent, unmirrored
 from .connector import Connector
 from .errors import CerebroError
-from .evidence import Evidence, Item, KeepJudge, Starter, digest, gather
 from .facts import SAVED, Extraction, _utc
 from .fetch import askable, fetch_tool
+from .gather import Evidence, Item, KeepJudge, Starter, digest, gather
 from .held import (
     FIRST_RUN_KEY,
     passed_first_run,

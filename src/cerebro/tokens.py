@@ -58,7 +58,7 @@ import secrets
 import sys
 from collections.abc import Awaitable, Callable, Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote_plus
 
 import anyio.to_thread
@@ -66,7 +66,9 @@ import anyio.to_thread
 from .caller import Caller
 from .clock import Clock, stamp
 from .errors import CerebroError
-from .store import Store, StoreBusy, StoreError, StoreUnwritable
+
+if TYPE_CHECKING:
+    from .store import Store
 
 __all__ = ["API", "BODY_CAP", "CALLER_KEY", "HEALTH", "HIDDEN", "LOG", "LOOPBACK_NAMES", "MASKED", "ONCE", "PREFIX",
            "SETTINGS_KEYS",
@@ -341,6 +343,8 @@ class Tokens:
         """The live token an `Authorization: Bearer` header carries, or None. Every live hash is compared, in
         constant time, so how long a check takes says nothing of how near a guess came. A match stamps its use,
         saved at most once a minute: every check reads the live tokens, so a revoke holds at once."""
+        from .store import StoreBusy, StoreUnwritable
+
         scheme, _, presented = (authorization or "").strip().partition(" ")
         presented = presented.strip()
         if scheme.lower() != "bearer" or not presented.startswith(PREFIX):
@@ -405,6 +409,8 @@ class Gate:
             await _plain(send, status, line, headers)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        from .store import StoreError
+
         if scope["type"] == "lifespan":
             await self.app(scope, receive, send)
             return

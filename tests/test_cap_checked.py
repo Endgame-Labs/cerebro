@@ -14,9 +14,9 @@ import pytest
 
 from cerebro import Record
 from cerebro.budget import LOG, BudgetSpent, Caps, Held, Ledger, Metered
-from cerebro.evidence import DecisionKeepJudge, Passage, estimate_tokens
 from cerebro.facts import Extracted
 from cerebro.fakes import FakeExtraction
+from cerebro.gather import DecisionKeepJudge, Passage, estimate_tokens
 from cerebro.models import DEFAULTS, Answer, Decision, ModelSpec, Score, TokenCount, cost
 from cerebro.rerank import DecisionReranker
 from cerebro.run import RewriteFailed
@@ -260,8 +260,8 @@ def _grounding_road(tmp_path: Path, decider: Any, store: Any) -> None:
     from cerebro.agent import Agent
     from cerebro.article import Citation
     from cerebro.compile import _Grounding
-    from cerebro.evidence import Evidence
     from cerebro.fakes import MemoryStore
+    from cerebro.gather import Evidence
     from cerebro.lookup import StoreLookup
 
     agent = Agent(id="things/a", path=tmp_path / "a.md", role="writer", target="things/a", prompt="Write it.")

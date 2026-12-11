@@ -22,7 +22,9 @@ import click
 import pytest
 from click.testing import CliRunner
 
+from cerebro import scaffold
 from cerebro.cli import main
+from cerebro.connectors import KINDS
 
 
 def _commands(group: click.Group = main, path: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
@@ -84,6 +86,37 @@ def test_no_arguments_print_the_help_on_standard_output_and_exit_0() -> None:
     assert bare.stdout == invoke("--help").stdout and bare.stderr == ""
     assert bare.stdout.startswith("Usage: cerebro [OPTIONS] [COMMAND] [ARGS]...\n")
 
+
+def test_a_command_loads_only_what_it_runs(tmp_path: Path) -> None:
+    """`cerebro --help` and `cerebro version` load the command line alone: no store, no connector and no HTTP client.
+    `admit` and `review`, in a workspace with no source and no kind of fact of its own, load no connector, no
+    Factoid, no Markdown parser and no MCP layer."""
+    scaffold.init(tmp_path / "w")
+    (tmp_path / "w" / "sources" / "local.yaml").unlink()
+    kinds = sorted(module.__name__ for module in KINDS.values())
+    script = ("import sys\nfrom cerebro.cli import main\n"
+              "def run(*args):\n    try:\n        main(list(args))\n    except SystemExit:\n        pass\n"
+              "run('--help')\nrun('version')\n"
+              "print(sorted(set(sys.modules) & {'cerebro.store', 'cerebro.connectors', 'httpx', 'urllib.request', "
+              "'zoneinfo'}))\n"
+              "import cerebro.secrets\ncerebro.secrets._default_backend = type('NoKeychain', (), {'priority': 0})\n"
+              "run('admit', 'things/alder')\nrun('review')\n"
+              f"print(sorted(set(sys.modules) & {{'factoid', 'markdown_it', 'mcp', *{kinds!r}}}))")
+    # the update check on, as a person runs it: version reads the kept check, and only status and serve ask GitHub
+    on = {k: v for k, v in os.environ.items() if k != "CEREBRO_NO_UPDATE_CHECK"}
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True,
+                          cwd=tmp_path / "w", env=on)
+    assert done.stdout.splitlines()[-4:] == ["[]", "things/alder is a new article in the working set.",
+                                             "Nothing is awaiting review.", "[]"], done.stdout + done.stderr
+
+
+def test_import_cerebro_offers_its_public_names_and_its_modules() -> None:
+    """The package loads a name when first asked for, yet `help(cerebro)` lists its classes and `cerebro.store`
+    reaches the module, as each did when the package loaded them all."""
+    script = ("import cerebro\nprint(cerebro.store.Store.__name__, 'Cerebro' in dir(cerebro), "
+              "any(hasattr(cerebro, name) for name in ('no_such_name', '', 'store.Store')))")
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    assert done.stdout.split() == ["Store", "True", "False"], done.stderr
 
 # -- --plain and --workspace at any place on a command's line
 

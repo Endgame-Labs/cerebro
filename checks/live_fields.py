@@ -136,8 +136,8 @@ def stand_in(root: Path) -> Cerebro:
     """The stand-ins: the fake facts layer, and agent runs that write one cited line and, for a deal, set each field
     its facts give, as a model reading "The stage of Harrow Mills renewal is Negotiation." would, and drop each field
     its evidence says is retired."""
-    from cerebro.evidence import render
     from cerebro.fakes import FakeExtraction, ScriptedRun
+    from cerebro.gather import render
 
     def cited(prompt: str) -> str:
         ids = re.findall(r"^- \[\^([^\]\s]+)\]", prompt.split("<evidence>")[-1], re.MULTILINE)

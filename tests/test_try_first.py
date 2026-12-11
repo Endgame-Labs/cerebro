@@ -24,8 +24,8 @@ from cerebro.agent import Agent, Budget
 from cerebro.article import Identity
 from cerebro.budget import Stopped, cancelling
 from cerebro.cli import main
-from cerebro.evidence import Evidence
 from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, ScriptedRun
+from cerebro.gather import Evidence
 from cerebro.models import Decision, TokenCount
 from cerebro.preview import NOT_KNOWN, UNREAD_SOURCES, UNTOLD
 from cerebro.run import AgentRun, Run, instructions, opening

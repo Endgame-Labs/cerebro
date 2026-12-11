@@ -160,7 +160,7 @@ def test_a_read_of_an_article_500_others_link_to_asks_the_store_as_often_in_a_wo
 def test_an_agent_file_finds_what_links_to_the_article_it_writes_and_to_the_ones_it_links(
         store: Store, tmp_path: Path) -> None:
     from cerebro.agent import load_agent
-    from cerebro.evidence import gather
+    from cerebro.gather import gather
 
     make(store, "labs/optics")
     make(store, "people/ada", linked=["labs/optics"])

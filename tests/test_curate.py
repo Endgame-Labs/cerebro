@@ -18,8 +18,8 @@ from cerebro.caller import Caller
 from cerebro.clock import stamp
 from cerebro.connector import Record
 from cerebro.curate import Curated, run_curator
-from cerebro.evidence import gather, render
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
+from cerebro.gather import gather, render
 from cerebro.identity import redirects
 from cerebro.lookup import StoreLookup
 from cerebro.records import TOLD, Decision, Proposal, decide, proposals, propose, tell

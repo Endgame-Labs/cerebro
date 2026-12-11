@@ -28,7 +28,7 @@ from live_gtm import sentences
 from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import passages
-from cerebro.evidence import CITE
+from cerebro.gather import CITE
 from cerebro.runner import PassResult
 
 DEALS = [("North", 12500, "open"), ("North", 4000, "won"), ("South", 30000, "open"), ("East", 7250, "open"),

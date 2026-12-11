@@ -703,7 +703,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
     """Cut text into sentences, each `text[start:end]` with no white space at either end. One ends at a line break,
     or at a period, an exclamation or a question mark before white space or the end, with any closing quote or
     bracket after it. A period after an abbreviation or an initial ends nothing."""
-    from .ground import abbreviated  # grounding imports this module through evidence: its rule loads here
+    from .ground import abbreviated  # grounding imports this module through gather: its rule loads here
     out: list[tuple[int, int]] = []
     start = 0
     for match in SENTENCE_END.finditer(text):

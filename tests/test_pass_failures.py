@@ -17,7 +17,7 @@ from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from cerebro import Cerebro, PassResult, cli, first_run
+from cerebro import Cerebro, PassResult, cli, first_run, runner
 from cerebro.cli import main
 from cerebro.fakes import FakeExtraction
 from cerebro.run import AgentRun, PydanticRun, Run, Usage
@@ -375,7 +375,7 @@ def test_a_first_run_exits_by_how_its_run_settles(
         kept: dict[str, str], still_fails: bool, want_exit: int) -> None:
     from types import SimpleNamespace
 
-    monkeypatch.setattr(cli, "failing", lambda workspace, what: still_fails)
+    monkeypatch.setattr(runner, "failing", lambda workspace, what: still_fails)
     workspace = SimpleNamespace(root=tmp_path, agents=CURATORS)
     out = SimpleNamespace(applied=[], quit=False, result=result, lines=[], ending=[])
     try:

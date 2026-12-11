@@ -45,7 +45,6 @@ from .compile import Compiled, _workspace, compile_article, fixed
 from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line, tls
 from .connectors import CONNECTORS
 from .connectors.mcp_oauth import LiveToken, Login, SignInError, is_login
-from .connectors.mcp_source import McpSource
 from .connectors.mcp_source_client import Credentials, McpClient, reach
 from .curate import (
     Curated,
@@ -59,10 +58,10 @@ from .curate import (
     working_set,
 )
 from .errors import CerebroError
-from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .facts import EMBED, Extraction, FactoidExtraction, bridged, decides_apart, kind_notices
 from .facts import STATE as FACTS_STATE
 from .gateway import NO_KEY, Gateway, read_providers
+from .gather import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .ground import TALLY
 from .judge import JudgeDecider
 from .lookup import (
@@ -477,7 +476,8 @@ class Cerebro:
             self.mcp_open: Callable[..., McpClient] = McpClient  # how an MCP session opens, from a `Reach`, likewise
             self._mcp: dict[str, McpClient] = {}
             self._mcp_lock = threading.Lock()
-            sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
+            sources = load_sources(self.root, {kind: lambda source, root, kind=kind: CONNECTORS[kind].build(
+                source, root, app=self) for kind in KINDS})  # a kind's module loads when a source of it is built
             self._logins.update(logins_of(sources.files, store_names(self.root)[1]))
             if self.every is not None:
                 self.every.refresh()  # read again with each source's own parse
@@ -652,8 +652,10 @@ class Cerebro:
             sessions, self._mcp = list(self._mcp.values()), {}
         for session in sessions:
             session.close()
+        mcp = sys.modules.get(f"{__package__}.connectors.mcp_source")  # not loaded: no MCP source was built
         for connector in self.connectors.values():
-            if isinstance(connector.inner if isinstance(connector, Masked) else connector, McpSource):
+            if mcp is not None and isinstance(connector.inner if isinstance(connector, Masked) else connector,
+                                              mcp.McpSource):
                 connector.close()
         if self._http is not None and self._own_http:
             self._http.close()
@@ -757,7 +759,7 @@ class Cerebro:
         return masked_error(error, mask)
 
     def start_script(self, launch: Launch) -> Finished:
-        """Run a `script` evidence line's script, as `evidence.start` does, and mask what it is given on its input
+        """Run a `script` evidence line's script, as `gather.start` does, and mask what it is given on its input
         and what it printed of every value the secrets store holds, read or not, so a script that reads a key from a
         file hands no model its value. A test sets `script_start` to stand in for the process."""
         mask = self.mask_every()
@@ -1286,21 +1288,23 @@ class Cerebro:
         return outside(self.masked(self._call(caller, name, args)))
 
     def _call(self, caller: Caller, name: str, args: dict[str, Any]) -> Any:
-        from pydantic import ValidationError  # pydantic and the MCP layer load only once a tool is called
-
-        from .mcp import QueryArguments, TellArguments
+        from pydantic import ValidationError  # pydantic loads only once a tool is called
 
         try:
             if name == "find":
                 _takes(name, args, "name", need=("name",))
                 return self.find(caller, args["name"])
             if name == "query":
+                from .mcp import QueryArguments  # the MCP layer loads only for the operations whose arguments it shapes
+
                 shaped = QueryArguments.model_validate(args).model_dump_one_level()
                 return self.query(caller, shaped["source"], shaped["filters"], **shaped["options"])
             if name == "read":
                 _takes(name, args, "ids", "matching", need=("ids",))
                 return self.read(caller, args["ids"], args.get("matching"))
             if name == "tell":
+                from .mcp import TellArguments
+
                 told = TellArguments.model_validate(args).model_dump_one_level()
                 return self.tell(caller, told["text"], told["target"], told["lane"], told["kind"])
             if name == "decide":
