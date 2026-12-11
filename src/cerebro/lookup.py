@@ -642,7 +642,7 @@ class StoreLookup(Lookup):
             result.warnings.append(f"offset {offset} is past the {result.count} matches: pass a smaller offset")
         result.items = result.items[offset:None if limit is None else offset + limit]
         shown = [f for item in result.items for f in _facts_in(item)]
-        result.stale, result.own_side = self._stale(shown), own_side(self.store, shown)
+        result.stale, result.own_side = self.stale(shown), own_side(self.store, shown)
         return result
 
     def _facts_only(self, caller: Caller, kind: str) -> bool:
@@ -650,7 +650,7 @@ class StoreLookup(Lookup):
         the kind gave its text to agents."""
         return caller.kind == "agent" and kind in self.kinds and kind not in LOGS and kind not in self.agent_text
 
-    def _stale(self, facts: list[Fact]) -> dict[str, str]:
+    def stale(self, facts: list[Fact]) -> dict[str, str]:
         """The line an expire of its document puts under each of `facts`, by fact id, as `expiry` reads it."""
         return {id: mark.line() for id, mark in marks(self.store, self.extraction, facts).items()} if facts else {}
 
@@ -1148,7 +1148,7 @@ class StoreLookup(Lookup):
             elif not retracted:
                 result.missing.append(id)
         every = result.facts + [f for fs in result.since_written.values() for f in fs]
-        result.stale = self._stale(every)
+        result.stale = self.stale(every)
         result.own_side = own_side(self.store, every)
         self._what_stands_on(result)
         for article in result.articles:

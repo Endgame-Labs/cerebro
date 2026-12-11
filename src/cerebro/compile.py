@@ -673,7 +673,7 @@ class _Grounding:
             texts = {c.id: scrub(item.text) for entry in entries for item in entry.items if item.text in entry.lines
                      for c in item.citations}
             cited = {id: facts[id] for id in ids if id in facts}
-            stale = self.lookup._stale(list(cited.values()))  # the line a read shows under each, as a reader sees it
+            stale = self.lookup.stale(list(cited.values()))  # the line a read shows under each, as a reader sees it
             sides = own_sides(self.lookup.store.record, cited.values())
             return {id: fields_of(id, citable.get(id), cited.get(id), texts.get(id, ""), stale.get(id, ""),
                                   sides.get(cited[id].record) if id in cited else None) or {"text": ""}
