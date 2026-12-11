@@ -492,7 +492,8 @@ def test_a_body_within_the_cap_reaches_the_app_whole_and_the_app_still_hears_the
     assert heard == [{"type": "http.request", "body": b"abcd", "more_body": False}, {"type": "http.disconnect"}]
 
 
-def test_a_store_that_does_not_open_as_a_token_is_checked_is_refused_with_503_and_the_stores_line() -> None:
+def test_a_store_that_does_not_open_as_a_token_is_checked_is_refused_with_503_and_its_line_said_once_on_the_server(
+        capsys: pytest.CaptureFixture[str]) -> None:
     from cerebro.api import CODES
     from cerebro.store import StoreError
 
@@ -513,12 +514,14 @@ def test_a_store_that_does_not_open_as_a_token_is_checked_is_refused_with_503_an
     async def send(message: dict[str, Any]) -> None:
         sent.append(message)
 
+    gate, said = Gate(app, Down()), "the workspace's store doesn't open right now: try again soon"  # type: ignore[arg-type]
     for path in ("/mcp", "/api/v1/read"):
-        anyio.run(Gate(app, Down()), {"type": "http", "path": path, "method": "POST",  # type: ignore[arg-type]
-                                      "headers": [HOST, AUTH]}, receive, send)
+        anyio.run(gate, {"type": "http", "path": path, "method": "POST", "headers": [HOST, AUTH]}, receive, send)
     bodies = [m["body"] for m in sent if m["type"] == "http.response.body"]
     assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [503, 503] and reached == []
-    assert bodies[0].decode() == line + "\n" and json.loads(bodies[1])["error"] == {"code": "unavailable", "message": line}
+    assert bodies[0].decode() == said + "\n" and json.loads(bodies[1])["error"] == {"code": "unavailable", "message": said}
+    assert not [body for body in bodies if b"PostgreSQL" in body]  # the store's own line is the server's alone
+    assert capsys.readouterr().err == f"cerebro: {line}\n"  # once, though two requests met it
     assert CODES["unavailable"] == 503  # the code the JSON API lists, with its status
 
 

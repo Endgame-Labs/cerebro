@@ -55,6 +55,7 @@ import ipaddress
 import json
 import re
 import secrets
+import sys
 from collections.abc import Awaitable, Callable, Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -103,6 +104,7 @@ TOO_SLOW = b"this request's body did not arrive whole in time: send it again at 
 NOT_A_LENGTH = b"this request's Content-Length is not a number of bytes: send a valid one\n"
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "::1")  # the Host names a server accepts when none are listed
 OTHERS = b"this session was opened with another token: open a session of your own with initialize\n"
+CLOSED = b"the workspace's store doesn't open right now: try again soon\n"
 WATCH = 2.0  # seconds between the checks that a running request's token is live: a revoke ends a stream within 5
 SESSIONS = 10_000  # the sessions whose token the gate remembers, newest kept
 API = "/api"  # the JSON API's routes sit under this path, and its refusals are JSON
@@ -390,6 +392,7 @@ class Gate:
         self.hosts = frozenset(_host_name(name) for name in hosts)
         self.origins = frozenset(origins)
         self.sessions: dict[str, str] = {}  # a session id, and the hash of the token that opened it
+        self.said = ""  # the line of a store that doesn't open, said once on the server's output until it opens again
 
     async def _refuse(self, send: Send, api: bool, status: int, code: str, line: bytes,
                       headers: Iterable[tuple[bytes, bytes]] = ()) -> None:
@@ -451,9 +454,13 @@ class Gate:
         given = headers.get(b"authorization", b"").decode("latin-1")
         try:
             token = await anyio.to_thread.run_sync(self.tokens.check, given) if given else None
-        except StoreError as error:  # a store that doesn't open, as while its database restarts
-            await self._refuse(send, api, 503, "unavailable", f"{error}\n".encode())
+        except StoreError as error:  # a store that doesn't open, as while its database restarts: its line is the server's
+            if (line := masked(" ".join(str(error).split()))) != self.said:
+                self.said = line
+                print(f"cerebro: {line}", file=sys.stderr, flush=True)
+            await self._refuse(send, api, 503, "unavailable", CLOSED)
             return
+        self.said = ""
         if token is None:
             await self._refuse(send, api, 401, "unauthorized", REFUSED if given else NEEDS,
                                [(b"www-authenticate", (REALM + (', error="invalid_token"' if given else "")).encode())])
