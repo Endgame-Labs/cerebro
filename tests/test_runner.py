@@ -1035,10 +1035,19 @@ def test_a_pass_whose_leases_were_not_given_back_leaves_them_to_the_next_pass_of
 
 
 def test_a_pass_whose_store_stops_opening_as_it_compiles_fails_once_in_the_stores_line_and_the_next_pass_runs(
-        tmp_path: Path) -> None:
+        tmp_path: Path, monkeypatch: Any) -> None:
+    from cerebro import runner
     from cerebro.store import StoreError
 
     cerebro, down, other, said = workspace(tmp_path, extraction=FakeExtraction()), [], threading.Event(), threading.Event()
+    waited, real = threading.Event(), runner.wait
+
+    def wait(*args: Any, **kwargs: Any) -> Any:  # the pass waits on its compiles once the store's line is said
+        if said.is_set():
+            waited.set()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "wait", wait)
     (tmp_path / "agents" / "reports" / "daily.md").write_text(
         (tmp_path / "agents" / "reports" / "weekly.md").read_text())  # two articles to compile, side by side
     cerebro.agents_read()
@@ -1051,8 +1060,7 @@ def test_a_pass_whose_store_stops_opening_as_it_compiles_fails_once_in_the_store
             down.append(True)
             raise StoreError(line)
         other.set()
-        said.wait(10)
-        threading.Event().wait(0.5)  # still under way as the store's line is said
+        waited.wait(10)  # still under way until the pass waits on it
         raise StoreError(line)
 
     def cursor() -> int:
