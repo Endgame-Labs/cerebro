@@ -1355,9 +1355,9 @@ class Counts:
             return None
         store = self.workspace.store
         try:
-            if (now := store.cursor()) < last[0] or store.state(STORE_MARK) != last[1]:
+            changed, at = store.changed_since(last[0])  # the store's cursor with what moved, in one read
+            if at < last[0] or store.state(STORE_MARK) != last[1]:
                 return None
-            changed, at = store.changed_since(last[0]) if now != last[0] else ([], now)
         except NotImplementedError:
             return None
         return set(changed), at

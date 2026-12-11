@@ -626,7 +626,8 @@ class Store:
 
     def changed_since(self, cursor: int) -> tuple[list[tuple[str, str]], int]:
         """What was written after `cursor`, as (kind, id) pairs, each once in the order of its last write, and the
-        cursor to pass next. Kinds are `article`, `record`, `log`, and `state`."""
+        cursor to pass next: the store's own, which is below `cursor` when the store went back, as a restore takes it.
+        Kinds are `article`, `record`, `log`, and `state`."""
         raise NotImplementedError
 
     # -- backing the store up, for cerebro upgrade
@@ -1758,7 +1759,7 @@ class SQLiteStore(Store):
             rows = db.execute("select kind, id from changes where seq > ? group by kind, id order by max(seq)",
                               (cursor,)).fetchall()
             later = db.execute("select coalesce(max(seq), 0) from changes").fetchone()[0]
-        return [(kind, id) for kind, id in rows], max(int(later), cursor)
+        return [(kind, id) for kind, id in rows], int(later)
 
 
 # The search index's tables, made when an index first opens a store, beside the store's own. A row's text sits in

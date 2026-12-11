@@ -721,7 +721,7 @@ class PostgresStore(Store):
             "select coalesce(json_agg(json_build_array(kind, id) order by last), '[]'), (select coalesce(max(seq), 0) "
             "from changes) from (select kind, id, max(seq) as last from changes where seq > %s group by kind, id) c",
             (cursor,))[0]
-        return [(kind, id) for kind, id in rows], max(int(later), cursor)
+        return [(kind, id) for kind, id in rows], int(later)
 
     # -- backing up, for cerebro upgrade: a copy of each schema in the same database, named for the label
     def backup(self, label: str) -> str:
