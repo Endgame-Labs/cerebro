@@ -248,15 +248,19 @@ def test_a_ctrl_c_while_close_waits_for_a_tells_facts_starts_no_model_call_and_k
 
 
 class Held(FakeExtraction):
-    """The fake facts layer, whose extraction of a told record waits for `go`, after it sets `started`."""
+    """The fake facts layer, whose extraction of a told record waits for `go`, after it sets `started`, or with
+    `meanwhile`, runs it, as another process's act that lands while the extraction runs."""
 
     def __init__(self) -> None:
         super().__init__()
         self.started, self.go, self.calls = threading.Event(), threading.Event(), []
+        self.meanwhile: Any = None
 
     def extract(self, record: Record) -> Extracted:
         self.calls.append(record.id)
-        if record.source == TOLD and not self.go.is_set():
+        if record.source == TOLD and self.meanwhile is not None:
+            self.meanwhile(record.id)
+        elif record.source == TOLD and not self.go.is_set():
             self.started.set()
             assert self.go.wait(10)
         return super().extract(record)
@@ -303,12 +307,10 @@ class Superseded(Held):
 def test_a_record_taken_back_while_its_facts_were_extracted_keeps_no_fact_whatever_its_status(tmp_path: Path) -> None:
     layer = Superseded()
     workspace = in_memory(tmp_path, layer)
+    layer.meanwhile = lambda id: workspace.retract(YOU, id, "said in error")
     workspace.tell(YOU, SAID, "projects/harbor", "fact")
-    assert layer.started.wait(10)
-    id = told(workspace)
-    workspace.retract(YOU, id, "said in error")
-    layer.go.set()
     told_landed(workspace.store)
+    id = told(workspace)
     assert reads(workspace.store, layer, "projects/harbor") == []
     assert [f.status for f in layer.by_record[id]] == ["retracted"]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
@@ -441,12 +443,10 @@ def test_a_record_taken_back_mid_extraction_whose_facts_cannot_be_retracted_then
         tmp_path: Path) -> None:
     layer = RetractFails(RuntimeError("the facts layer is down"), 1)
     workspace = in_memory(tmp_path, layer)
+    layer.meanwhile = lambda id: workspace.retract(YOU, id, "said in error")
     workspace.tell(YOU, SAID, "projects/harbor", "fact")
-    assert layer.started.wait(10)
-    id = told(workspace)
-    workspace.retract(YOU, id, "said in error")
-    layer.go.set()
     told_landed(workspace.store)
+    id = told(workspace)
     assert workspace.store.state(CLAIMED)
     assert [f.status for f in layer.facts(record=id, latest=False)] == ["replaced"]  # withdrawn, not yet retracted
     workspace.run_once(agents=False)
