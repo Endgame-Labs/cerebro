@@ -598,6 +598,7 @@ class SlackConnector(Connector):
         self.depth = source.depth()
         self.notices: list[str] = []
         self._waited = 0.0
+        self._gave: tuple[str, tuple[Any, Any]] | None = None  # the cursor last given, and what it holds, unchanged
         self._directory: _Directory | None = None
         self.scopes: list[str] | None = None  # the token's scopes, as the last answer's X-OAuth-Scopes lists them
         config = json.dumps([self.channels, self.drop_bots, source.extract], sort_keys=True)
@@ -1075,9 +1076,14 @@ class SlackConnector(Connector):
     # -- the cursor
     def _encode(self, state: dict[str, Any] | None, progress: dict[str, Any] | None) -> str:
         text = json.dumps({"s": state, "p": progress}, sort_keys=True, separators=(",", ":"))
-        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
+        cursor = _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
+        self._gave = (cursor, (state, progress))
+        return cursor
 
     def _decode(self, cursor: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        gave, self._gave = self._gave, None  # given once, as the one who reads it changes it
+        if gave is not None and gave[0] == cursor:
+            return gave[1]
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError
