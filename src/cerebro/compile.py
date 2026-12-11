@@ -79,11 +79,12 @@ from .evidence import (
     digest,
     gather,
 )
+from .expiry import marks
 from .facts import Fact
 from .ground import FLOOR, Editor, Judge, Verdict, citation_of, fields_of, own_sides, quote_line, tallied, unmarked
 from .held import BUILDING, FIRST_RUN_KEY
 from .identity import in_working_set
-from .lookup import LINKED, MAX_READ, Lookup
+from .lookup import LINKED, Lookup
 from .models import Decider, ModelSpec, read_model
 from .records import RETRACTS, decided_by_caller, proposals, retracted_records, was_retracted
 from .reply import outside
@@ -652,16 +653,6 @@ class _Grounding:
                    and not extraction.facts(source=f.source, record=f.record, latest=False)}
         return gone | {f.id for f in out if f.record in by_caller or (f.source, f.record) in removed}
 
-    def stale(self, facts: Mapping[str, Fact]) -> dict[str, str]:
-        """The line a read shows under each of `facts` whose document a person marked out of date, or flagged, by id,
-        so the judge is told what a reader is told."""
-        if not facts:
-            return {}
-        ids = list(facts)
-        return {id: line for start in range(0, len(ids), MAX_READ)
-                for id, line in (getattr(self.lookup.read(Caller("compile", "agent"), ids[start:start + MAX_READ]),
-                                         "stale", {}) or {}).items()}
-
     def editor(self, agent: Agent, reads: Callable[[], list[Evidence]]) -> Editor:
         """An editor for one run of `agent`, held to the agent file's `min_grounding` or the workspace's. `reads`
         gives what the run has read when the editor is asked, so what it read by its tools is found too."""
@@ -683,7 +674,9 @@ class _Grounding:
             texts = {c.id: scrub(item.text) for entry in entries for item in entry.items if item.text in entry.lines
                      for c in item.citations}
             cited = {id: facts[id] for id in ids if id in facts}
-            stale, sides = self.stale(cited), own_sides(self.lookup.store.record, cited.values())
+            # the line a read shows under each whose document a person marked out of date, or flagged, as for a reader
+            stale = {id: mark.line() for id, mark in marks(self.lookup.store, self.lookup.extraction, cited.values()).items()}
+            sides = own_sides(self.lookup.store.record, cited.values())
             return {id: fields_of(id, citable.get(id), cited.get(id), texts.get(id, ""), stale.get(id, ""),
                                   sides.get(cited[id].record) if id in cited else None) or {"text": ""}
                     for id in ids if id in citable or id in cited} | dict.fromkeys(

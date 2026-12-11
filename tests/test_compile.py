@@ -755,18 +755,6 @@ def test_an_agent_files_min_grounding_takes_the_place_of_the_workspaces_and_the_
         assert ("[^unsupported]" in with_marks(compiled.article)) == marked, (floor, own)
 
 
-def test_grounding_reads_more_than_twenty_cited_facts_in_more_than_one_call(tmp_path: Path) -> None:
-    from cerebro.compile import _Grounding
-    from cerebro.lookup import MAX_READ
-
-    _, _, _, common = setup(tmp_path)
-    grounding = _Grounding("reports/weekly", lookup=common["lookup"], root=tmp_path, ledger=None,
-                           clock=lambda: datetime(2026, 11, 17, tzinfo=UTC), decider=None, decision=None, zone=UTC,
-                           floor=0.6)
-    many = [f"fact_{n:02d}" for n in range(MAX_READ + 1)]
-    assert grounding.stale(dict.fromkeys(many)) == {}  # type: ignore[arg-type]
-
-
 def _held_grounding(tmp_path: Path, decider: Any, cap: float) -> tuple[Any, Any]:
     from datetime import UTC, datetime
 
