@@ -1765,7 +1765,8 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
             count = counts[name]  # done, total, with text, read and facts of its source, for its row while it runs
             failures = len(result.failed)
             if reads := reach.reads(record):
-                heard.turn(name, record.id)
+                if "extraction" not in result.stopped:  # one that waits for the cap takes no turn
+                    heard.turn(name, record.id)
                 if result.on is not None:
                     result.step("distill", "count", name, total=count[1], done=count[0],
                                 text=f"{_n(count[4], 'fact')} • {count[2]:,} with text")
@@ -1807,6 +1808,7 @@ def _extract_all(workspace: Cerebro, sources: list[_Listed], result: PassResult,
         _keep_extracted(workspace, listed, read[name], aged[name], failed[name])
         if counts[name][0] < counts[name][1]:
             row_ends(name, left.get(name, 0))
+        result.unread[name] += left.get(name, 0)  # each waits for the next pass, as one the cap holds does
     return landed
 
 
