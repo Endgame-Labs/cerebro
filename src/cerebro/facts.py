@@ -1095,6 +1095,9 @@ class FactoidExtraction(Extraction):
         self._client, self._mask, self._app, self._opening = client, mask, None, threading.Lock()
         self._in_database = False  # whether Factoid keeps its data in the store's database, as `_made` finds
         self._lock_ahead, self._failed = threading.RLock(), False
+        # each opening of Factoid's store and index, the calls that began on it and are under way, and the store and
+        # index of each earlier one, closed once no call that began on it or before it is under way
+        self._opened, self._calls, self._retired = 0, Counter[int](), {}
         self._flying: dict[str, threading.Event] = {}  # each request under way, by its key in Factoid's call log
 
     @property
@@ -1151,20 +1154,21 @@ class FactoidExtraction(Extraction):
     @contextmanager
     def _in(self) -> Iterator[Any]:
         """Factoid's app made active, its store and index opened afresh first when a call in it failed, whatever
-        failed, so a database that dropped its connections is reached again by the next call. A failure the
+        failed, so a database that dropped its connections is reached again by the next call, and those it replaced
+        closed once the last call that began on them ends. A failure the
         workspace's store can name, as a lost connection, is said in the store's line, any other in one of its own. An
         app that does not open says its own line, and marks no call failed."""
         self.open()
-        if self._failed:
-            fresh = self.store.facts_settings()
-            with _lock:
+        with _lock:
+            if self._failed:
+                fresh, held = self.store.facts_settings(), []
                 if "store" in fresh:
-                    self.app.store, held = fresh["store"].open(self.root), self.app.store
-                    held.close()
+                    self.app.store, held = fresh["store"].open(self.root), [*held, self.app.store]
                 if "search" in fresh:
-                    self.app.index, held = fresh["search"], self.app.index
-                    held.close()
-            self._failed = False
+                    self.app.index, held = fresh["search"], [*held, self.app.index]
+                self._retired[self._opened], self._opened, self._failed = held, self._opened + 1, False
+            mine = self._opened
+            self._calls[mine] += 1
         try:
             with _active(self.app) as app:
                 yield app
@@ -1175,6 +1179,13 @@ class FactoidExtraction(Extraction):
             self._failed = True
             self.store.cursor()  # a store whose database dropped its connection raises its own line here
             raise Dropped(f"a facts call failed ({' '.join(str(error).split())})", self.store.docs_url) from error
+        finally:
+            with _lock:
+                self._calls[mine] -= 1
+                # a call reads whichever store is open as it goes, so one that began earlier may hold a later one
+                for opened in [n for n in self._retired if not any(self._calls[m] for m in self._calls if m <= n)]:
+                    for held in self._retired.pop(opened):
+                        held.close()
 
     def _checked(self, post: Callable[..., Any]) -> Callable[..., Any]:
         """Factoid's client's `_post`, through which every model call goes, made to run the hooks of a call asked
