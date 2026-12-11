@@ -23,9 +23,10 @@ and Factoid's decision model reads it to give each fact its kind; an optional `g
 A kind's name is its class name in snake case, and is what an agent file filters on. A fact keeps the kind it was
 given: a record takes the kinds defined now when it is extracted again, and `kind_notices` says so.
 
-Calling Factoid: every call into it runs inside `_active`, under one lock, since Factoid keeps one active app for
-the whole process. Each model call reads its key as Cerebro reads keys, goes to the host the gateway names, and is
-held to a few tries and a time. What the calls spent comes back with the facts, for the ledger.
+Calling Factoid: every call into it runs inside `_active`, its workspace's app made active on its own thread, so two
+workspaces in one process never mix and a read never waits for a record's intake. Each model call reads its key as
+Cerebro reads keys, goes to the host the gateway names, and is held to a few tries and a time. What the calls spent
+comes back with the facts, for the ledger.
 
 Factoid keeps its data under the workspace's `.cerebro/factoid/`, and that holds each record's text: in its store,
 its chunk index and its log of model calls. A workspace's store may keep Factoid's store and index beside its own, as
@@ -1043,20 +1044,22 @@ def _factoids_own(error: Exception) -> bool:
 #: Where Factoid keeps its store, its index and its log of model calls, under the workspace folder.
 STATE = Path(".cerebro") / "factoid"
 
-# Factoid has one active app per process, and its worker threads read the last one made. Every call into Factoid
-# holds this lock, with its workspace's app made active first, so two workspaces in one process never mix.
+# Factoid falls back to the last app made on a thread that has none active. This lock holds while its list of apps
+# changes.
 _lock = threading.RLock()
 
 
 @contextmanager
 def _active(app: Any) -> Iterator[Any]:
-    """Make `app` Factoid's active app, and hold the lock while the caller works in it. The app moves to the end of
-    Factoid's list of apps rather than being added again, so the list does not grow with each call."""
+    """Make `app` Factoid's active app on this thread, and on the threads of Factoid's pool it starts, while the
+    caller works in it. The app moves to the end of Factoid's list of apps rather than being added again, so the list
+    does not grow with each call."""
     from factoid import runtime
 
     with _lock:
         runtime._global[:] = [other for other in runtime._global if other is not app]
-        runtime.use(app)
+        runtime._global.append(app)
+    with runtime.active(app):
         yield app
 
 
