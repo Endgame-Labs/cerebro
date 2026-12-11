@@ -888,6 +888,8 @@ def _guided_init(folder: Path | None, printer: Any, asking: bool = True, store: 
 STORE_LOGIN = ("store     add a {} connection string to secrets: run cerebro secrets set {} --workspace {} and provide "
                "the connection string when prompted")
 STORE_KEPT = "{} connection verified, connection string added to secrets store"
+DAYS_NOT_KEPT = ("next      --preview-days {} was not kept, since the first run waits for {} to open: run cerebro init {} "
+                 "at a terminal to set its connection string and give the days again")
 FIRST_WAITS = ("next      first run requires a {} connection string added to secrets: run cerebro secrets set {} "
                "--workspace {} and provide the connection string when prompted, then run cerebro serve --once")
 
@@ -1234,6 +1236,8 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     except click.ClickException as error:
         refused, piped = _refusal(error, done.root), False
         refused.show()
+        if days is not None:
+            _echo(DAYS_NOT_KEPT.format(days, waits[0], shell_path(done.root)), cap=None)
     if days is not None and refused is None:  # its first run begins once the store opens: serve --once carries it on
         from . import first_run
 

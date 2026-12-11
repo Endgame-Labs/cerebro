@@ -4,6 +4,7 @@ cap, and a late curator. Fakes only: each curator's calls are scripted, and a ru
 
 from __future__ import annotations
 
+import threading
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -71,26 +72,27 @@ class Script(AgentRun):
     counted as run."""
 
     def __init__(self, calls: dict[str, list[tuple[str, dict[str, Any]]]] | None = None, spend: int = 0) -> None:
-        import threading
-
         self.calls = dict(calls or {})
         self.spend = spend
         self.store: Any = None  # the workspace's, once open: each curator's run carries out the yeses there
         self.ran: list[str] = []
         self.shown: dict[str, list[str]] = {}  # the keys of the items each agent was last shown
-        self.replied = threading.Event()
-        self.started = threading.Event()  # another curator's run of the round is under way
+        # by round, so one round's reply never lets the next round's runs go before the things curator replies
+        self.replied: dict[Any, threading.Event] = {}
+        self.started: dict[Any, threading.Event] = {}  # another curator's run of the round is under way
 
     def run(self, agent: Agent, evidence: list[Evidence], tools: list[Any], budget: Budget) -> Run:
         from cerebro.budget import METER, RoundCut
 
         turn = METER.get()
         if turn is not None and self.spend:
+            replied = self.replied.setdefault(turn.meter, threading.Event())
+            started = self.started.setdefault(turn.meter, threading.Event())
             if agent.id != "things/curator":  # the round's first by id here: the others wait for its reply
-                self.started.set()
-                self.replied.wait(5)
-            elif "topics/curator" in self.calls and not self.replied.is_set():  # its first reply waits for the other
-                self.started.wait(5)  # curator's run to start, else the round might start none beside it
+                started.set()
+                replied.wait(5)
+            elif "topics/curator" in self.calls and not replied.is_set():  # its first reply waits for the other
+                started.wait(5)  # curator's run to start, else the round might start none beside it
             try:
                 turn.before()
             except RoundCut as error:  # cut before its call: no model call, nothing spent
@@ -112,7 +114,7 @@ class Script(AgentRun):
         done.usage = replace(done.usage, input_tokens=self.spend)
         if turn is not None and self.spend:
             turn.add(1e9, done.usage)  # its reply's whole spend, past any cap a test sets, counted as it comes
-            self.replied.set()
+            self.replied[turn.meter].set()
         return replace(done, id=f"run_{uuid.uuid4().hex[:8]}")
 
 
