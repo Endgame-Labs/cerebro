@@ -1430,13 +1430,14 @@ class _NotApplied(CerebroError):
 
 class _HeldFacts:
     """The facts layer as a decide or a tell sees it while its write lands: reads go to `inner`, and a fact it
-    withdraws reads as withdrawn and is held in `withdrawn`, to be withdrawn once the store has kept the whole write,
-    since the store's undo does not reach the facts layer. `rows` holds each retract the write filed, as it is filed
+    withdraws reads as withdrawn and is held in `withdrawn`, as is a record it withdraws, as (source, id), to be
+    withdrawn in turn once the store has kept the whole write, since the store's undo does not reach the facts layer
+    and no other writer waits on the facts layer's writes. `rows` holds each retract the write filed, as it is filed
     once its facts are withdrawn."""
 
     def __init__(self, inner: Any):
         self.inner = inner
-        self.withdrawn: list[str] = []
+        self.withdrawn: list[str | tuple[str, str]] = []
         self.rows: list[Proposal] = []
 
     def __getattr__(self, name: str) -> Any:
@@ -1450,6 +1451,10 @@ class _HeldFacts:
 
     def retract(self, fact_id: str) -> None:
         self.withdrawn.append(fact_id)
+
+    def withdraw(self, source: str, record: str) -> list[str]:
+        self.withdrawn.append((source, record))
+        return []
 
 
 def _landing(extraction: Any, row: Proposal) -> Proposal:
@@ -1467,11 +1472,11 @@ def _release(store: Store, held: _HeldFacts) -> dict[str, Exception]:
     kept: dict[str, Exception] = {}
     for fact in held.withdrawn:
         try:
-            held.inner.retract(fact)
+            held.inner.withdraw(*fact) if isinstance(fact, tuple) else held.inner.retract(fact)
         except Exception as error:  # noqa: BLE001 - the store kept the write: the rest go on
-            kept[fact] = error
+            kept[fact[1] if isinstance(fact, tuple) else fact] = error
     for row in held.rows:
-        if not kept.keys() & set(row.applied.get("withdrew", [])):
+        if not kept.keys() & {row.target, *row.applied.get("withdrew", [])}:
             propose(store, row)
     return kept
 
@@ -1480,7 +1485,7 @@ def _released(store: Store, held: _HeldFacts | None) -> None:
     """`_release` for a tell, which says so when a fact stayed, as `retract` does."""
     kept = _release(store, held) if held is not None else {}
     for fact, error in kept.items():
-        row = next(r for r in held.rows if fact in r.applied.get("withdrew", []))  # type: ignore[union-attr]
+        row = next(r for r in held.rows if fact in {r.target, *r.applied.get("withdrew", [])})  # type: ignore[union-attr]
         raise CerebroError(_partway(row.target, row.kind, error)) from error
 
 
