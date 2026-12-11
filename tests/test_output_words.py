@@ -1047,6 +1047,7 @@ def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no
 
     class Server:  # a connection each of whose statements `answer` answers, for a server that is not there
         broken, fileno, close = False, quiet.fileno, lambda self: None
+        info = SimpleNamespace(transaction_status=psycopg.pq.TransactionStatus.IDLE)
 
         def answer(self, sql: str) -> list[Any]:
             return [(None, {"application": APPLICATION, "layout": LAYOUT, "workspace": "wiki-1"})]
