@@ -425,7 +425,9 @@ def environment_mask() -> Mask:
         with contextlib.suppress(ValueError):  # not JSON: Factoid refuses it in a line that never quotes it
             headers = json.loads(os.environ.get(f"{name.upper().replace('-', '_')}_HEADERS") or "{}")
             if isinstance(headers, dict):
-                mask.add(*(str(value) for header, value in headers.items() if SECRET_HEADER.search(str(header))))
+                # each word longer than the shortest value masked, as the token after a scheme word such as Bearer
+                mask.add(*(part for header, value in headers.items() if SECRET_HEADER.search(str(header))
+                           for part in (str(value), *(w for w in str(value).split() if len(w) > MIN_SCRUB_LENGTH))))
     return mask
 
 

@@ -124,6 +124,7 @@ def test_a_told_key_never_read_is_masked_in_the_record_its_facts_an_agents_query
     ("FIREWORKS_API_KEY", KEY, False), ("CLAUDE_CODE_OAUTH_TOKEN", KEY, False), ("WIKI_TOKEN", KEY, False),
     *(("FIREWORKS_HEADERS", json.dumps({name: KEY}), False)
       for name in ("Authorization", "x-api-key", "cf-aig-authorization", "Helicone-Auth")),
+    ("FIREWORKS_HEADERS", json.dumps({"Authorization": f"Bearer {KEY}"}), False),  # its token, bare
     ("FIREWORKS_HEADERS", json.dumps({"X-Title": KEY}), True), ("OTHER_HEADERS", json.dumps({"x-api-key": KEY}), True)])
 def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record_and_a_header_that_holds_none_is_kept(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str, kept: bool) -> None:
