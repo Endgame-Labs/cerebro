@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -181,6 +182,10 @@ def test_one_pass_on_the_real_pieces_compiles_an_article_an_outside_agent_reads_
         assert served["articles"][0]["compiled_at"] and "facts_since_written" not in served["articles"][0]
         assert about.structured_content["facts"][0]["text"] == "Vega leads the review."
         assert [a["id"] for a in query.structured_content["items"]] == ["reports/weekly"]
+        for _ in range(100):  # the log's rows land after the answers they log
+            if len(workspace.store.rows("mcp-requests")) >= 5:
+                break
+            time.sleep(0.02)
         logged = [(row.data["tool"], row.data["result"], row.data["caller"]) for row in workspace.store.rows("mcp-requests")]
         assert logged == [("find", "hit", "mcp"), ("query", "hit", "mcp"), ("read", "hit", "mcp"),
                           ("read", "hit", "mcp"), ("query", "hit", "mcp")]

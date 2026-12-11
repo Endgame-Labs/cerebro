@@ -1061,34 +1061,19 @@ def unwritable_line(path: Path | None, error: sqlite3.Error) -> str:
 
 
 class _Later:
-    """Log rows written after the answer they log, so a row never holds a reply: at once when the store is free, else,
-    in order, on a thread that writes on the store's `writer` and waits `seconds` at most for another process's write.
-    Rows that still cannot land are dropped, and the count is said in one line on standard error, the server's own
-    output."""
+    """Log rows written after the answer they log, so a row never holds a reply: in order, on a thread that writes
+    on the store's `writer` while rows wait, and waits `seconds` at most for another process's write. Rows that still
+    cannot land are dropped, and the count is said in one line on standard error, the server's own output."""
 
     def __init__(self, store: Store, seconds: float):
         self.store, self.seconds = store, seconds
         self.rows: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue()
-        self.lock, self.waiting, self.dropped = threading.Lock(), 0, 0
+        self.lock, self.dropped = threading.Lock(), 0
         self.thread: threading.Thread | None = None
 
     def append(self, log: str, data: dict[str, Any]) -> None:
         data = self.store.logged(log, data)  # in the caller's thread, so the writer's thread keeps it as it is
         with self.lock:
-            now = not self.waiting
-        if now:  # outside the lock, so a write that waits on the store never holds another thread's row
-            try:
-                with self.store.brief_wait(0):
-                    self.store._append(log, data)
-                return
-            except StoreBusy:
-                pass
-            except StoreError as error:
-                with self.lock:
-                    self._drop(1, str(error))
-                return
-        with self.lock:
-            self.waiting += 1
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._write, name="cerebro-log-rows", daemon=True)
                 self.thread.start()
@@ -1115,15 +1100,17 @@ class _Later:
             except Exception as error:  # noqa: BLE001 - a row is never worth the answers after it
                 with self.lock:
                     self._drop(len(rows), f"another process held the store past {self.seconds:g} seconds"
-                               if isinstance(error, StoreBusy) else f"{type(error).__name__}: {error}")
-            with self.lock:
-                self.waiting -= len(rows)
+                               if isinstance(error, StoreBusy) else str(error) if isinstance(error, StoreError)
+                               else f"{type(error).__name__}: {error}")
             for _ in batch:
                 self.rows.task_done()
-            if len(rows) < len(batch):
-                if own is not None and own is not self.store:
-                    own.close()
-                return
+            with self.lock:  # the lock `append` puts under, so no row is left with no thread to write it
+                if len(rows) == len(batch) and not self.rows.empty():
+                    continue
+                self.thread = None
+            if own is not None and own is not self.store:
+                own.close()
+            return
 
     def finish(self) -> None:
         """Let rows still waiting land in their wait, as the process ends."""

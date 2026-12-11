@@ -466,16 +466,13 @@ def test_a_token_check_beside_another_writer_of_a_store_that_is_not_sqlite_answe
         _at_once(lambda: Tokens(store, lambda: datetime.datetime(2026, 11, 2, tzinfo=datetime.UTC)).check(f"Bearer {made.token}"))
 
 
-def test_a_request_log_row_on_a_store_that_is_not_sqlite_lands_masked_after_the_answer_once_the_store_is_free() -> None:
+def test_a_request_log_row_lands_masked_after_the_answer_even_on_a_free_store() -> None:
     store = HeldStore()
     store.scrub = lambda text: text.replace("sk-123456", "[secret]")
-    with store.beside.other:
-        _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find", "args": {"name": "sk-123456"}}))
-        assert store.rows("mcp-requests") == []
-    for _ in range(100):
-        if store.rows("mcp-requests"):
-            break
-        time.sleep(0.02)
+    written = store._append
+    store._append = lambda log, data: (time.sleep(1.5), written(log, data))[1]  # type: ignore[method-assign]
+    # a read waits for the write under way, so the row is read once it lands
+    _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find", "args": {"name": "sk-123456"}}))
     assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find", "args": {"name": "[secret]"}}]
 
 
@@ -486,7 +483,12 @@ def test_a_request_log_row_a_store_refuses_is_dropped_and_said_and_the_answer_go
             raise StoreError("the connection to the store was lost: the next try connects again")
 
     append_later(Refusing(), "mcp-requests", {"tool": "find"})
-    assert "1 request log row dropped so far: the connection to the store was lost" in capsys.readouterr().err
+    said = ""
+    for _ in range(100):  # said by the thread that writes the rows, after the answer
+        if "dropped" in (said := said + capsys.readouterr().err):
+            break
+        time.sleep(0.02)
+    assert "1 request log row dropped so far: the connection to the store was lost" in said
 
 
 def test_a_store_that_gives_its_own_search_index_is_searched_with_it(tmp_path: Path) -> None:
@@ -512,4 +514,8 @@ def test_a_request_log_row_written_inside_another_threads_exclusive_block_holds_
     time.sleep(0.05)
     _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find"}))
     first.join(1)
+    for _ in range(100):  # the rows land after the answers they log
+        if len(store.rows("mcp-requests")) == 2:
+            break
+        time.sleep(0.02)
     assert not first.is_alive() and len(store.rows("mcp-requests")) == 2
