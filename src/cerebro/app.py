@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import html
+import json
 import os
 import re
 import sys
@@ -135,6 +136,7 @@ from .store import (
     SchemaError,
     Store,
     behind_line,
+    landed,
     login_parts,
     open_store,
     release,
@@ -409,10 +411,16 @@ def _decisions(name: str, entries: Any) -> list[str | Decision] | None:
 
 
 def environment_mask() -> Mask:
-    """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, and of
-    every token by its shape: what masks a line even when no workspace opens."""
+    """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, of each
+    value of the headers Factoid adds to a provider's requests from its `<PROVIDER>_HEADERS`, and of every token by
+    its shape: what masks a line even when no workspace opens. Every such variable is read, whatever provider it
+    names, so Factoid's own list is not loaded for a command that reads no facts."""
     mask = Mask()
     mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
+    for name, given in os.environ.items():
+        with contextlib.suppress(ValueError):  # not JSON: Factoid refuses it in a line that never quotes it
+            if name.endswith("_HEADERS") and isinstance(headers := json.loads(given or "{}"), dict):
+                mask.add(*(str(value) for value in headers.values()))
     return mask
 
 
@@ -647,6 +655,7 @@ class Cerebro:
         the HTTP client if one was opened here."""
         if self._own_extraction and self.extraction is not None:
             self.extraction.close()  # type: ignore[attr-defined]
+        landed(self.store)  # the request log rows still being written land before the store closes
         self.store.close()
         with self._mcp_lock:
             sessions, self._mcp = list(self._mcp.values()), {}

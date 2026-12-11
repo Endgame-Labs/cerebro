@@ -48,16 +48,16 @@ from cerebro.trust import trust
 # Each command's and each MCP tool's budget, as (opens of the workspace's store, calls on it, calls on Factoid's store,
 # its opens included). A tool's calls are counted once its server is up. Lower a budget when a change saves calls.
 BUDGETS = {
-    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 39),
-    "archive": (1, 14, 0), "compile": (1, 96, 39), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
+    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 17),
+    "archive": (1, 14, 0), "compile": (1, 96, 17), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
     "completion zsh": (0, 0, 0), "connect": (3, 12, 0), "distill": (1, 46, 2), "eval": (1, 4, 0),
     "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (1, 11, 1), "prompts eject": (1, 2, 0),
     "prompts list": (1, 2, 0), "review": (1, 24, 1), "secrets list": (1, 4, 0), "secrets set": (1, 2, 0),
-    "secrets unset": (1, 4, 0), "serve": (1, 164, 44), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
-    "status": (1, 46, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
-    "tools": (1, 12, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
-    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 12, 0), "mcp tell": (0, 28, 26),
-    "mcp query matching": (0, 20, 0), "mcp decide": (0, 22, 1), "mcp retract": (0, 17, 32), "mcp admit": (0, 19, 0),
+    "secrets unset": (1, 4, 0), "serve": (1, 164, 20), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
+    "status": (1, 45, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
+    "tools": (1, 9, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
+    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 9, 0), "mcp tell": (0, 28, 30),
+    "mcp query matching": (0, 20, 0), "mcp decide": (0, 22, 1), "mcp retract": (0, 17, 26), "mcp admit": (0, 19, 0),
     "mcp edit": (0, 17, 0), "mcp archive": (0, 18, 0), "mcp merge": (0, 22, 0), "mcp split": (0, 24, 0),
 }
 
@@ -89,7 +89,7 @@ TOOL_ARGS: dict[str, dict[str, Any]] = {
 
 # The methods that read and keep nothing: each of the others is a statement on a hosted store.
 LOCAL = {"close", "scrubbing", "masked", "titled", "valued", "landed", "logged", "brief_wait", "writer",
-         "search_index", "from_settings", "exists"}
+         "search_index", "from_settings", "exists", "ahead"}
 COUNTED = sorted(name for name, value in vars(Store).items()
                  if callable(value) and not name.startswith("__") and name not in LOCAL)
 INDEXED = sorted({name for kind in (Index, DurableIndex) for name in vars(kind) if not name.startswith("_")})
@@ -153,11 +153,13 @@ def _counted_store() -> MemoryStore:
 @pytest.fixture(autouse=True)
 def factoid_counted(monkeypatch: pytest.MonkeyPatch) -> None:
     """Factoid as it ships, on its own files, with its model client stood in for, each call on its store and its index
-    counted. A transaction counts once, and the calls of its store that open one count once each."""
+    counted. A transaction counts once, and the calls of its store that open one count once each, but for
+    `entities_named`, whose two queries count as two."""
     monkeypatch.setattr("cerebro.app.FactoidExtraction",
                         lambda *args, **kwargs: FactoidExtraction(*args, client=ScriptedModels(), **kwargs))
     for name, value in vars(factoid.store.Store).items():
-        if callable(value) and name != "close" and (name == "__init__" or not name.startswith("_")):
+        if callable(value) and name not in ("close", "entities_named") and (
+                name == "__init__" or not name.startswith("_")):
             monkeypatch.setattr(factoid.store.Store, name, _counting(f"factoid {name}", value))
     for name in FACTOID_INDEXED:
         monkeypatch.setattr(factoid.search.LocalIndex, name,
@@ -184,8 +186,11 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
                                             body="The review moved.\n\nVega leads it.\n\nThe budget is set."))
         for id, title in (("projects/apollo", "Apollo"), ("projects/vega", "Vega")):
             workspace.store.create(Identity(id, "projects", title))
-        workspace.store.write_compilation(Compilation("projects/apollo", "Overview", "It moved.",
-                                                      by="projects/article", at="2026-11-02T09:00:00Z"))
+        for id in ("projects/apollo", "projects/vega"):  # two graded articles, as status counts their grounding
+            workspace.store.write_compilation(Compilation(id, "Overview", "It moved.", by="projects/article",
+                                                          at="2026-11-02T09:00:00Z"))
+            workspace.store.append("agent-runs", {"agent": "projects/article", "article": id, "status": "done",
+                                                  "grounding": {"weak": 1}})
         propose(workspace.store, Proposal("p_0a1f", "article.archive", "projects/vega",
                                           Caller("projects/curator", "agent"), "2026-11-03T09:00:00Z", reason="x"))
     yield root

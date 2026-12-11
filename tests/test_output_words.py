@@ -691,7 +691,8 @@ SALES_KEPT: dict[str, dict[str, str]] = {
         "accounts/fireworks/": "a provider's own model path",
     },
     "facts.py": {"account write access to it, or run cerebro status once as an account that has":
-                 "an operating system's account, not a sales one"},
+                 "an operating system's account, not a sales one",
+                 "self.vendor_url": "Factoid's own field for a provider's default address"},
     "models.py": {"accounts/fireworks/": "a provider's own model path"},
     "private.py": {"other accounts on this": "an operating system's account, not a sales one"},
     "run.py": {"accounts/fireworks/": "a provider's own model path"},

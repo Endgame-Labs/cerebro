@@ -10,6 +10,7 @@ from typing import Any
 
 import anyio
 import pytest
+from conftest import requests_logged
 from mcp import Client
 
 from cerebro import Caller, Cerebro, Record
@@ -366,7 +367,7 @@ def test_query_with_matching_and_no_from_passes_through_mcp_and_reads_well(tmp_p
         f"  - fact {fact['Apollo']} [2026-11-03T09:00:00Z, notes: memo-0] The Apollo budget is short by a third.",
         "- article projects/orion: Orion (size: 5; stage: closed) [matched in Overview]",
         f"- fact {fact['Vega']} [2026-11-03T09:00:00Z, notes: memo-5] The Vega budget review waits on finance."]
-    logged = store.rows("mcp-requests")[-1].data
+    logged = requests_logged(store)[-1].data
     assert logged["args"] == {"matching": "budget", "limit": 3} and logged["result"] == "hit"
     assert logged["resolved"] == ["projects/apollo", "projects/orion", fact["Vega"]]
 

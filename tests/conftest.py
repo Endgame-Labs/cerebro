@@ -20,6 +20,7 @@ import pytest
 from cerebro.fakes import FakeConnector
 from cerebro.models import PROVIDERS
 from cerebro.run import block_model_requests
+from cerebro.store import LogRow, Store, landed
 
 block_model_requests()
 
@@ -307,3 +308,9 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(socket.socket, name, refuse)
     for name in ("create_connection", "getaddrinfo", "gethostbyname", "gethostbyname_ex"):
         monkeypatch.setattr(socket, name, refuse)
+
+
+def requests_logged(store: Store) -> list[LogRow]:
+    """The request log's rows, once those this process writes after their answers have landed."""
+    landed(store)
+    return store.rows("mcp-requests")

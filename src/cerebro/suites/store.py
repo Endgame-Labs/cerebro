@@ -246,6 +246,7 @@ def test_what_changed_after_a_cursor_names_each_kind_and_id_once(store: Store) -
                        ("state", "cursor:notes")]
     assert later == store.cursor() > mark
     assert store.changed_since(later) == ([], later)
+    assert store.changed_since(later + 5) == ([], later)  # a cursor from before the store went back, as a restore does
 
 
 def test_a_fields_time_is_kept_in_utc_and_a_time_with_no_offset_is_refused(store: Store) -> None:

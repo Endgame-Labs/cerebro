@@ -1355,9 +1355,9 @@ class Counts:
             return None
         store = self.workspace.store
         try:
-            if (now := store.cursor()) < last[0] or store.state(STORE_MARK) != last[1]:
+            changed, at = store.changed_since(last[0])  # the store's cursor with what moved, in one read
+            if at < last[0] or store.state(STORE_MARK) != last[1]:
                 return None
-            changed, at = store.changed_since(last[0]) if now != last[0] else ([], now)
         except NotImplementedError:
             return None
         return set(changed), at
@@ -1736,7 +1736,7 @@ def take_port(host: str | None, port: int) -> Taken:
 
 def _listening(family: int, where: Any) -> socket.socket:
     """One listening socket on `where`, inheritable, so the server it is handed answers on it."""
-    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock = socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)  # asyncio sets TCP_NODELAY only for this proto
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as uvicorn binds: a port in TIME_WAIT is free
         if family == socket.AF_INET6:

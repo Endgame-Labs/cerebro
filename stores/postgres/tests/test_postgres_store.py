@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Self
 
+import anyio
 import psycopg
 import pytest
 from cerebro_store_postgres import PostgresStore
@@ -22,9 +23,12 @@ from cerebro_store_postgres.schema import APPLICATION
 from cerebro_store_postgres.store import WRITE, refused
 from click.testing import CliRunner
 from factoid.stores import Postgres
+from mcp import Client
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from cerebro import Cerebro, Record
+from cerebro.article import Identity
 from cerebro.cli import main
 from cerebro.search import DurableIndex
 from cerebro.secrets import open_secrets
@@ -262,8 +266,10 @@ def test_a_new_database_behind_a_pooler_that_shares_its_session_is_refused_befor
         assert db.execute("select to_regnamespace('cerebro')").fetchone() == (None,)
 
 
-def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_one_and_one_for_each_read_in_it(
-        dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.fixture
+def traced(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[tuple[list[Any], Callable[[], int]]]:
+    """The connections stores open from here on, and the times they waited for the server: each query, sync or flush
+    one sent, a flush right after a sync in the same wait."""
     from cerebro_store_postgres import store as module
 
     if sys.platform != "linux":
@@ -277,13 +283,20 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
         return conn
 
     def waits() -> int:
-        """The times a connection waited for the server: each query, sync or flush it sent, a flush right after a sync
-        in the same wait."""
         for conn in opened:
             conn.pgconn.untrace()  # writes out what it traced
             conn.pgconn.trace(out.fileno())
         sent = re.findall(r"\tF\t\d+\t(\w+)", log.read_text())
         return sum(m in ("Query", "Sync") or m == "Flush" and sent[i - 1] != "Sync" for i, m in enumerate(sent))
+
+    monkeypatch.setattr(module, "connected", traced)
+    with log.open("w") as out:
+        yield opened, waits
+
+
+def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_one_and_one_for_each_read_in_it(
+        dsn: str, traced: tuple[list[Any], Callable[[], int]]) -> None:
+    opened, waits = traced
 
     def cost(call: Callable[[], object]) -> int:
         before = waits()
@@ -291,10 +304,9 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
         return waits() - before
 
     PostgresStore(dsn, "wiki-1").close()  # made: the open below finds its tables
-    monkeypatch.setattr(module, "connected", traced)
-    out = log.open("w")
+    made, before = len(opened), waits()
     store = PostgresStore(dsn, "wiki-1")
-    assert (len(opened), waits()) == (1, 1)
+    assert (len(opened) - made, waits() - before) == (1, 1)
     make(store, "things/a", stage="open")
     store.write_compilation(Compilation("things/a", "Summary", "It moved.", by="things/article"))
     store.keep(Record(id="r_1", source="notes", revision="1", fields={}))
@@ -312,6 +324,15 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
              "search": lambda: index.search("articles", "moved", 5), "ids": lambda: index.ids("articles", {}),
              "synced": lambda: index.synced("articles"), "facts_settings": store.facts_settings}
     assert {name: cost(read) for name, read in reads.items()} == dict.fromkeys(reads, 1)
+    ahead = [reads[name] for name in ("article", "linking_to", "records", "latest", "state")]
+    alone = [read() for read in ahead]
+
+    def together() -> list[object]:
+        with store.ahead(*ahead):
+            return [read() for read in ahead]
+
+    assert cost(together) == 1
+    assert together() == alone
     assert cost(lambda: store.set_state("n", 1)) == 2  # begin and the lock; the row, its change and the commit
     assert store.states(key for key in ("n", "n", "m")) == {"n": 1, "m": None}
 
@@ -322,8 +343,22 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
             store.append("proposals", {"id": "p_1"})
 
     assert cost(nested) == 6  # the lock, each nested write's end, the read, the row's seq, the commit
-    assert len(opened) == 1
-    out.close()
+
+    def whole() -> None:
+        with store.whole_write():
+            store.set_state("a", 2)
+            store.state("a")
+            store.append("proposals", {"id": "p_2"})
+
+    assert cost(whole) == 4  # the lock, the read, the row's seq, the commit
+    assert len(opened) == made + 1
+
+
+def test_a_read_sent_ahead_is_asked_again_once_a_write_in_the_block_lands(store: PostgresStore) -> None:
+    store.set_state("n", 1)
+    with store.ahead(lambda: store.state("n")):
+        store.set_state("n", 2)
+        assert store.state("n") == 2
 
 
 def test_a_thread_reads_on_a_connection_of_its_own_while_another_thread_writes(store: PostgresStore) -> None:
@@ -661,6 +696,18 @@ def test_a_nested_write_the_server_refuses_is_undone_alone_and_the_write_around_
     assert (store.state("a"), store.state("c"), store.drops()) == (1, 1, {})
 
 
+def test_a_nested_write_the_server_refuses_in_a_whole_write_undoes_all_of_it(store: PostgresStore, dsn: str) -> None:
+    with psycopg.connect(dsn, autocommit=True) as db:
+        db.execute("create function cerebro.refuse() returns trigger language plpgsql as $$ begin raise exception "
+                   "'refused'; end $$; create trigger refuse before insert on cerebro.drops for each row execute "
+                   "function cerebro.refuse()")
+    with pytest.raises(StoreError, match="^refused$"), store.whole_write():
+        store.set_state("a", 1)
+        store.keep_drops("doc", {"dropped": 1})
+        store.set_state("c", 1)
+    assert (store.state("a"), store.state("c"), store.drops()) == (None, None, {})
+
+
 def test_a_write_that_stops_with_a_refused_statement_unread_hands_the_next_call_a_sound_connection(
         wired: PostgresStore, wires: list[Wire]) -> None:
     with pytest.raises(RuntimeError), wired.exclusive():
@@ -753,6 +800,35 @@ def test_a_failed_facts_call_leaves_each_call_under_way_its_store_until_it_ends_
         go.set()
         reader.join()
         assert read and held() == before  # the read under way ended on its store, which then closed
+
+
+def test_a_read_a_query_of_facts_and_an_admit_over_mcp_each_wait_on_the_server_no_more_than_their_budget(
+        tmp_path: Path, dsn: str, traced: tuple[list[Any], Callable[[], int]]) -> None:
+    from cerebro.fakes import FakeConnector, FakeExtraction
+    from cerebro.mcp import server
+
+    _, waits = traced
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="Birch closes the gate.",
+                  keys={"code": ["A"]})
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    calls = {"read": {"ids": ["things/a"]}, "query": {"from": "facts", "about": "things/a"},
+             "admit": {"article": "things/b", "frontmatter": {"title": "B"}, "reason": "x"}}
+    with Cerebro(tmp_path, store=PostgresStore(dsn, "wiki-1"), extraction=FakeExtraction(), trusted=True,
+                 connectors=[FakeConnector("notes", [note])]) as workspace:
+        workspace.run_once()
+        workspace.store.create(Identity("things/a", "things", "A", {"code": ["A"]}))
+
+        async def each() -> dict[str, int]:
+            spent = {}
+            async with Client(server(workspace, log=False)) as client:
+                for tool, args in calls.items():
+                    before = waits()
+                    assert not (await client.call_tool(tool, args)).is_error
+                    spent[tool] = waits() - before
+            return spent
+
+        # read and query send their reads ahead together, and admit's nested writes take no savepoint
+        assert anyio.run(each) == {"read": 3, "query": 8, "admit": 16}
 
 
 def test_an_open_mcp_session_says_dropped_connections_in_one_line_and_its_next_call_connects_again(

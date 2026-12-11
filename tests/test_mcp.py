@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+from conftest import requests_logged
 from mcp import Client
 from mcp.types import Implementation
 from starlette.testclient import TestClient
@@ -107,7 +108,7 @@ def test_a_reply_holds_the_data_and_text_for_a_model_and_every_call_is_logged(tm
     assert "facts of projects/apollo" not in text and "facts" not in read.structured_content  # evidence brings them
     assert refused.is_error and "\n" not in refused.content[0].text
     assert "window selects a log's lines or facts by time" in refused.content[0].text
-    rows = [row.data for row in workspace.store.rows("mcp-requests")]
+    rows = [row.data for row in requests_logged(workspace.store)]
     assert [(r["tool"], r["result"], r["caller"]) for r in rows] == [
         ("query", "hit", "mcp"), ("find", "miss", "mcp"), ("read", "hit", "mcp"), ("query", "miss", "mcp")]
     assert rows[0] == {"at": "2026-11-17T12:00:00Z", "tool": "query", "caller": "mcp", "result": "hit",
@@ -130,7 +131,7 @@ def test_order_by_orders_a_collection_newest_first_by_its_field_and_refuses_a_fi
                                                         "- projects/apollo: Apollo (stage: open)"]
     assert not refused.is_error and "warning: no article of projects has a field size to order by, so they come in " \
         "the default order: check its name, or order by one they hold, such as due, stage" in refused.content[0].text
-    assert workspace.store.rows("mcp-requests")[0].data["args"] == {"from": "projects", "order_by": "due"}
+    assert requests_logged(workspace.store)[0].data["args"] == {"from": "projects", "order_by": "due"}
 
 
 def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib(tmp_path: Path) -> None:
@@ -140,7 +141,7 @@ def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib
 
     workspace = workspace_at(tmp_path / "workspace")
     over_mcp(workspace, calls)
-    cut, zero = (row.data["args"] for row in workspace.store.rows("mcp-requests"))
+    cut, zero = (row.data["args"] for row in requests_logged(workspace.store))
     assert cut["name"].endswith("… (1800 bytes)") and len(cut["name"].split("…")[0].encode()) == 1024
     assert zero == {"from": "projects", "limit": 0}
 
@@ -276,7 +277,7 @@ def test_the_request_log_bounds_keys_lists_and_rows_and_can_be_turned_off(tmp_pa
 
     workspace = workspace_at(tmp_path / "workspace")
     over_mcp(workspace, calls)
-    rows = [row.data for row in workspace.store.rows("mcp-requests")]
+    rows = [row.data for row in requests_logged(workspace.store)]
     assert all(len(json.dumps(row)) <= 16 * 1024 for row in rows)
     assert rows[1]["result"] == "miss"
     assert request_log_on({}) and request_log_on({"CEREBRO_NO_REQUEST_LOG": "0"})
@@ -285,7 +286,7 @@ def test_the_request_log_bounds_keys_lists_and_rows_and_can_be_turned_off(tmp_pa
         request_log_on({"CEREBRO_NO_REQUEST_LOG": "yes"})
     quiet = workspace_at(tmp_path / "quiet")
     over_mcp(quiet, lambda client: client.call_tool("find", {"name": "Apollo"}), log=False)
-    assert quiet.store.rows("mcp-requests") == []
+    assert requests_logged(quiet.store) == []
 
 
 def test_after_an_article_too_large_for_a_reply_the_next_still_comes_back_whole() -> None:
@@ -313,7 +314,7 @@ def test_a_miss_a_curator_should_hear_of_carries_signal_admit(tmp_path: Path) ->
         await client.call_tool("read", {"ids": ["projects/apollo"]})
 
     over_mcp(workspace, calls)
-    assert [row.data.get("signal") for row in workspace.store.rows("mcp-requests")] == [
+    assert [row.data.get("signal") for row in requests_logged(workspace.store)] == [
         "admit", "admit", None, None, "admit", None]
 
 
@@ -342,7 +343,7 @@ def test_a_client_that_names_itself_as_a_curator_is_the_local_caller_and_decides
     assert not decided.is_error and not found.is_error
     row = workspace.store.rows("proposals")[-1].data
     assert (row["status"], row["decided_by"]["name"]) == ("accepted", "mcp")
-    assert [row.data["caller"] for row in workspace.store.rows("mcp-requests")] == ["mcp", "mcp"]
+    assert [row.data["caller"] for row in requests_logged(workspace.store)] == ["mcp", "mcp"]
 
 
 def test_a_read_of_a_retracted_record_says_it_was_retracted_and_nothing_else(tmp_path: Path) -> None:
@@ -405,7 +406,7 @@ def test_a_request_over_http_that_the_gate_named_no_caller_for_is_refused_and_ne
         assert "carries no token" in str(error)
     else:
         raise AssertionError("served")
-    assert workspace.store.rows("mcp-requests") == []
+    assert requests_logged(workspace.store) == []
 
 
 # -- what a client is told when it connects ---------------------------------------------------------------------------
