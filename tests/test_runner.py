@@ -960,6 +960,20 @@ def test_a_lease_is_renewed_while_its_run_goes_on_and_given_back_when_it_ends(mo
         pass
 
 
+def test_a_readers_renewal_that_lands_once_it_lets_go_holds_nothing() -> None:
+    from types import SimpleNamespace
+
+    from cerebro import runner
+    from cerebro.store import SQLiteStore
+
+    reader = runner.Reader(SimpleNamespace(store=SQLiteStore(), clock=lambda: ON))
+    reader.hold()
+    reader.done.set()  # it lets go, while its keeper's renewal is still under way
+    reader.hold(keep=False)
+    reader.hold()  # the renewal lands
+    assert reader.workspace.store.state(runner.READERS) == {}
+
+
 def test_a_lease_renewal_that_fails_is_said_in_one_line_and_a_busy_store_is_not(
         tmp_path: Path, monkeypatch: Any, caplog: pytest.LogCaptureFixture) -> None:
     import threading
