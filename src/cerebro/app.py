@@ -45,7 +45,6 @@ from .compile import Compiled, _workspace, compile_article, fixed
 from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line, tls
 from .connectors import CONNECTORS
 from .connectors.mcp_oauth import LiveToken, Login, SignInError, is_login
-from .connectors.mcp_source import McpSource
 from .connectors.mcp_source_client import Credentials, McpClient, reach
 from .curate import (
     Curated,
@@ -477,7 +476,8 @@ class Cerebro:
             self.mcp_open: Callable[..., McpClient] = McpClient  # how an MCP session opens, from a `Reach`, likewise
             self._mcp: dict[str, McpClient] = {}
             self._mcp_lock = threading.Lock()
-            sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
+            sources = load_sources(self.root, {kind: lambda source, root, kind=kind: CONNECTORS[kind].build(
+                source, root, app=self) for kind in KINDS})  # a kind's module loads when a source of it is built
             self._logins.update(logins_of(sources.files, store_names(self.root)[1]))
             if self.every is not None:
                 self.every.refresh()  # read again with each source's own parse
@@ -652,8 +652,10 @@ class Cerebro:
             sessions, self._mcp = list(self._mcp.values()), {}
         for session in sessions:
             session.close()
+        mcp = sys.modules.get(f"{__package__}.connectors.mcp_source")  # not loaded: no MCP source was built
         for connector in self.connectors.values():
-            if isinstance(connector.inner if isinstance(connector, Masked) else connector, McpSource):
+            if mcp is not None and isinstance(connector.inner if isinstance(connector, Masked) else connector,
+                                              mcp.McpSource):
                 connector.close()
         if self._http is not None and self._own_http:
             self._http.close()

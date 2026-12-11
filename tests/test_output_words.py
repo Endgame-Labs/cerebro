@@ -673,11 +673,7 @@ SALES_KEPT: dict[str, dict[str, str]] = {
         "other accounts on this machine": "an operating system's account, not a sales one",
     },
     "connectors/__init__.py": {
-        "from .salesforce import": "the Salesforce connector's module",
-        "SalesforceConnector": "the Salesforce connector's class",
-        '"salesforce": SalesforceConnector': "a connector's kind name, the registry's key",
-        "linear, mcp_source, salesforce, slack": "the connectors' modules, each by its kind's name",
-        '"salesforce": salesforce': "a connector's kind name, the key of its module",
+        '"salesforce": ("salesforce", "SalesforceConnector")': "a connector's kind name, its module and its class",
     },
     "connectors/questions.py": {
         '"invoice", "invoices"': "a data list of machine senders that code matches addresses on",

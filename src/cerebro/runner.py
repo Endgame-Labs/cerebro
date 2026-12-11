@@ -99,7 +99,6 @@ from .compile import (
     unmirrored,
 )
 from .connector import Connector, CursorError, Record, RecordNotFound
-from .connectors.files import FilesConnector
 from .curate import (
     FIRST_RUN_KEY,
     close_moot,
@@ -1069,6 +1068,8 @@ def _checked(workspace: Cerebro, name: str, connector: Connector, finished: bool
     that left a file still being written, once that file has settled."""
     now = workspace.clock()
     due = now + _refresh(workspace, name)
+    from .connectors.files import FilesConnector  # here: a command that loads the runner but runs no pass reads no file
+
     inner = getattr(connector, "inner", connector)
     if isinstance(inner, FilesConnector) and inner.unsettled_until is not None:
         due, finished = min(due, inner.unsettled_until), False
@@ -1111,6 +1112,8 @@ def _list(workspace: Cerebro, result: PassResult, scheduled: bool = False, only:
     is given unlisted, with no request, so the pass reads on what it left unread. Otherwise every source is checked now,
     as `serve --once` does, or the one named `only`. A check that stopped on an error, a rate limit among them, is
     tried again after its window, never at the next pass."""
+    from .connectors.files import FilesConnector  # here, as in `_checked`
+
     out = []
     now, settle = workspace.clock(), read_schedule(workspace.settings).settle
     for name, connector in workspace.connectors.items():
