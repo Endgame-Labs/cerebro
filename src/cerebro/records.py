@@ -571,6 +571,7 @@ def retract(store: Store, extraction: Extraction | None, caller: Caller, id: str
     id = (id or "").strip()
     if not id:
         raise InputError("retract needs an id: pass a fact's fact_ id, a record's r_ id, or an accepted proposal's p_ id")
+    told_landed(store, record=id)  # its facts under way here come out first, so it withdraws them whatever the timing
     row = _proposal(store, id)
     if row is not None and row.kind == "record.expire":
         return _take_back_expire(store, caller, row, reason, stamp(clock()))
@@ -1108,7 +1109,8 @@ def _keep(store: Store, record: Record, filed: Callable[[], None] | None = None)
             store.set_state(RETRY, [*(store.state(RETRY) or []), record.id])
 
 
-_AFTER: dict[threading.Thread, Store] = {}  # the extractions of the tells this process answered, under way, by store
+_AFTER: dict[threading.Thread, tuple[Store, str]] = {}  # the extractions of the tells this process answered, under
+# way, with their store and record
 _AFTER_LOCK = threading.Lock()
 
 
@@ -1135,15 +1137,16 @@ def _extract_after(store: Store, extraction: Extraction | None, record: Record, 
 
     thread = threading.Thread(target=extract, name="cerebro-tell-facts")
     with _AFTER_LOCK:
-        _AFTER[thread] = store
+        _AFTER[thread] = (store, record.id)
     thread.start()
 
 
-def told_landed(store: Store, within: float | None = None) -> bool:
-    """Wait for the facts of the tells this process answered on `store` to come out, `within` seconds at most, and
-    give whether they all did."""
+def told_landed(store: Store, within: float | None = None, record: str | None = None) -> bool:
+    """Wait for the facts of the tells this process answered on `store`, or of its one told `record`, to come out,
+    `within` seconds at most, and give whether they all did."""
     with _AFTER_LOCK:
-        threads = [thread for thread, kept in _AFTER.items() if kept is store]
+        threads = [thread for thread, (kept, id) in _AFTER.items() if kept is store and record in (None, id)
+                   and thread is not threading.current_thread()]
     ends = None if within is None else time.monotonic() + within
     for thread in threads:
         thread.join(None if ends is None else max(0.0, ends - time.monotonic()))
