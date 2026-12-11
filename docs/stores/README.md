@@ -116,7 +116,7 @@ Every store must also follow these rules:
 - **Raise `StoreError` for an article that isn't there** when `_write_compilation` or `_set_field` writes to it, and for a taken id in `_create`.
 - **Make `exclusive()` block every other writer,** in this process and in every other process that uses the store. If the block raises, nothing in it is written. Blocks nest, and a nested block that raises is undone even when the outer block catches the error. A read inside a block must see the block's writes, since `keep(unique=...)` reads `records` and calls `_keep` inside one.
 - **Share the state and `exclusive()` with every process that uses the store,** on this machine or another. `cerebro serve` and each run hold a lease in the state, and `cerebro upgrade` refuses while one is held.
-- **Record every write for `changed_since`,** with the kind `article`, `record`, `log` or `state`.
+- **Record every write for `changed_since`,** with the kind `article`, `record`, `log` or `state`. Return your own cursor with what changed, even when it is below the one passed, as after a restore.
 - **Sort `_query` results by `order_key`:** a list by its least item, numbers before text, and an article with no value last.
 
 Import only from `cerebro.store`. Its `__all__` is the store contract, numbered by `CONTRACT`. It holds `Store`, `SQLiteStore` to build on, the data your store keeps (`Article`, `Compilation`, `Identity`, `Property`, `Record`, `LogRow`, `Where`), `DurableIndex` and `Hit` for a search index of your own, and the errors Cerebro reads (`StoreError`, `SchemaError`, `StoreBusy`, `StoreLost`, `StoreUnwritable`). Raise `StoreLost` when your connection drops under a call, as `StoreLost("lost the connection to the database (reason)", self.docs_url)`, and Cerebro adds how to try again. It also holds these helpers:
@@ -143,7 +143,7 @@ Each of these has a default that works. Override one when your store can do bett
 | `exists(root, **keys)` | Returns True | Return False when the store doesn't exist yet, without creating it, so a check of whether a workspace is trusted creates nothing. `cerebro trust` itself creates the store |
 | `brief_wait(seconds)` | Writes wait as long as they always do | Cap how long this thread's writes wait, then raise `StoreBusy`, so a read never waits behind a run |
 | `states(keys)` | Reads each key with `state` | Read them all at once, such as in one query, since `cerebro status` reads many |
-| `ahead(*reads)` | Each read asks the store itself | Send the queries the reads make together, such as in one pipeline, and answer each read in the block from them once, since `read` makes several |
+| `ahead(*reads)` | Each read asks the store itself | Send the queries the reads make together, such as in one pipeline, and answer each read in the block from them once, since `read` makes several. A read after a write in the block must see the write |
 | `whole_write()` | Runs `exclusive()` | Skip each nested write's own undo point, so the block's writes go out together and only a read waits. A nested write that fails then undoes the whole block |
 | `writer()` | Returns this store | Return a second connection, for the thread that logs requests after it answers them |
 | `search_index()` | An index in memory, built again at each start | Return a `DurableIndex` your store keeps |
