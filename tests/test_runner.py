@@ -960,6 +960,43 @@ def test_a_lease_is_renewed_while_its_run_goes_on_and_given_back_when_it_ends(mo
         pass
 
 
+def test_a_readers_renewal_that_lands_once_it_lets_go_holds_nothing() -> None:
+    from types import SimpleNamespace
+
+    from cerebro import runner
+    from cerebro.store import SQLiteStore
+
+    reader = runner.Reader(SimpleNamespace(store=SQLiteStore(), clock=lambda: ON))
+    reader.hold()
+    reader.done.set()  # it lets go, while its keeper's renewal is still under way
+    reader.hold(keep=False)
+    reader.hold()  # the renewal lands
+    assert reader.workspace.store.state(runner.READERS) == {}
+
+
+def test_a_lease_renewal_that_fails_is_said_in_one_line_and_a_busy_store_is_not(
+        tmp_path: Path, monkeypatch: Any, caplog: pytest.LogCaptureFixture) -> None:
+    import threading
+    from types import SimpleNamespace
+
+    from cerebro import runner
+    from cerebro.store import StoreBusy
+
+    failures, tried = [StoreBusy("busy"), OSError("the disk is full")], threading.Event()
+
+    def renew(*args: Any) -> None:
+        if failures:
+            raise failures.pop(0)
+        tried.set()
+
+    monkeypatch.setattr(runner, "RENEW", 0.01)
+    monkeypatch.setattr(runner, "_renew", renew)
+    with runner.hold(workspace(tmp_path), SimpleNamespace(id="reports/weekly")):
+        assert tried.wait(2)
+    assert [(r.getMessage(), r.exc_info) for r in caplog.records] == [
+        ("renewing the leases of a run failed: the disk is full", None)]
+
+
 def test_a_pass_leaves_the_sources_to_a_pass_in_another_process_that_lists_them(tmp_path: Path) -> None:
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
     extraction = FakeExtraction()

@@ -28,7 +28,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from cerebro.cli import main
 from cerebro.search import DurableIndex
 from cerebro.secrets import open_secrets
-from cerebro.store import SchemaError, Store, StoreBusy, StoreError, open_store, store_exists
+from cerebro.store import SchemaError, Store, StoreBusy, StoreError, busy_line, open_store, store_exists
 from cerebro.suites.index import *
 from cerebro.suites.store import *
 
@@ -143,6 +143,35 @@ def test_the_drivers_common_failures_each_read_as_one_plain_line_and_any_other_a
               "required for [secret])"))):
         error = psycopg.OperationalError(f"connection failed: {driver}" + tried.format(driver))
         assert str(refused(error, dsn)) == said
+
+
+def test_a_statement_the_server_ends_on_a_sound_connection_is_said_in_a_line_with_the_password_masked(
+        wired: PostgresStore, wires: list[Wire], monkeypatch: pytest.MonkeyPatch) -> None:
+    def cancel(*args: object) -> None:  # as a role's statement_timeout ends a call, quoting the password
+        raise psycopg.errors.QueryCanceled("canceling statement due to statement timeout for hunter2-k3y")
+
+    monkeypatch.setattr(wired, "dsn", make_conninfo(wired.dsn, password="hunter2-k3y"))
+    for wire in wires:
+        wire.execute = cancel
+    with pytest.raises(StoreError, match=r"^canceling statement due to statement timeout for \[secret\]$"):
+        wired.state("n")
+
+
+def test_a_nul_which_postgres_text_cannot_hold_lands_as_the_replacement_character(store: PostgresStore) -> None:
+    from cerebro.article import Identity
+
+    store.create(Identity("things/alder", "things", "Alder\x00 Gate"))
+    assert store.article("things/alder").identity.title == "Alder\ufffd Gate"
+
+
+def test_a_write_to_a_read_only_database_is_refused_in_a_plain_line(dsn: str) -> None:
+    PostgresStore(dsn, "wiki-1").close()
+    with psycopg.connect(dsn, autocommit=True) as db:  # as a hosted database whose disk is full turns read-only
+        db.execute(sql.SQL("alter database {} set default_transaction_read_only = on").format(
+            sql.Identifier(conninfo_to_dict(dsn)["dbname"])))
+    with PostgresStore(dsn, "wiki-1") as store, pytest.raises(
+            StoreError, match="^cannot execute [A-Z]+ in a read-only transaction$"):
+        store.set_state("n", 1)
 
 
 def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the_password_masked(
@@ -412,6 +441,29 @@ def test_a_burst_of_calls_holds_four_connections_at_most_and_each_call_waits_its
     assert wired.states(f"n{n}" for n in range(12)) == {f"n{n}": n for n in range(12)}
 
 
+def test_a_call_that_waits_its_threads_wait_for_a_connection_says_the_store_is_busy(
+        dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from cerebro_store_postgres import store as module
+
+    monkeypatch.setattr(module, "CONNECTIONS", 1)
+    said: list[str] = []
+
+    def read() -> None:
+        try:
+            with store.brief_wait(0):
+                store.state("n")
+        except StoreBusy as busy:
+            said.append(str(busy))
+
+    with PostgresStore(dsn, "wiki-1") as store, store.exclusive():  # the one connection is in a call
+        reader = threading.Thread(target=read)
+        reader.start()
+        reader.join(2)
+    assert said == [busy_line(None)]
+
+
 def test_a_store_whose_connections_are_past_the_first_1024_files_of_its_process_reads_as_any_other(dsn: str) -> None:
     resource = pytest.importorskip("resource")
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -603,10 +655,29 @@ def test_a_nested_write_the_server_refuses_is_undone_alone_and_the_write_around_
                    "function cerebro.refuse()")
     with store.exclusive():
         store.set_state("a", 1)
-        with pytest.raises(psycopg.errors.RaiseException):
+        with pytest.raises(StoreError, match="^refused$"):
             store.keep_drops("doc", {"dropped": 1})
         store.set_state("c", 1)
     assert (store.state("a"), store.state("c"), store.drops()) == (1, 1, {})
+
+
+def test_a_write_that_stops_with_a_refused_statement_unread_hands_the_next_call_a_sound_connection(
+        wired: PostgresStore, wires: list[Wire]) -> None:
+    with pytest.raises(RuntimeError), wired.exclusive():
+        next(wire for wire in wires if not wire.closed).execute(  # refused after the write stops, so never read
+            "do $$ begin perform pg_sleep(0.5); raise exception 'refused'; end $$")
+        raise RuntimeError("the write stops")
+    assert wired.state("n") is None
+
+
+@pytest.mark.timeout(10)  # a statement left part sent waits forever
+def test_a_nested_write_larger_than_the_sockets_buffer_lands(wired: PostgresStore, wires: list[Wire]) -> None:
+    for wire in (wire for wire in wires if not wire.closed):  # as over a cold network link: a little at a time
+        with socket.socket(fileno=os.dup(wire.pgconn.socket)) as sent:
+            sent.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16_384)
+    with wired.exclusive():
+        wired.set_state("cursor:things", "x" * 1_000_000)
+    assert wired.state("cursor:things") == "x" * 1_000_000
 
 
 def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afresh_and_each_close_closes_them(

@@ -931,8 +931,11 @@ def _renewing(store: Store, id: str, token: str, clock: Clock) -> Iterator[None]
                     claims = store.state(CLAIMED) or {}
                     if (claims.get(id) or {}).get("by") == token:
                         store.set_state(CLAIMED, {**claims, id: _holder(token, clock())})
-            except Exception:
-                logging.getLogger(__name__).exception("renewing the claim on a told record failed")
+            except StoreBusy:  # another process is writing: the claim outlasts a missed renewal
+                pass
+            except Exception as error:  # noqa: BLE001 - said in one line, and the next renewal goes on
+                said = (store.scrubbing() or str)(str(error))
+                logging.getLogger(__name__).error("renewing the claim on a told record failed: %s", said)
 
     keeper = threading.Thread(target=renew, name="cerebro-tell-claim", daemon=True)
     keeper.start()

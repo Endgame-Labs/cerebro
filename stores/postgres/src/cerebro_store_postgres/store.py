@@ -25,6 +25,7 @@ from typing import Any
 import psycopg
 from psycopg import errors, pq, sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.types.string import StrDumperUnknown
 
 from cerebro.store import (
     OPEN_WAIT,
@@ -62,6 +63,10 @@ CONNECTIONS = 4  # the most a store holds at once: it bounds what a hosted datab
 # never hangs: in seconds, but tcp_user_timeout in milliseconds, as libpq reads them. `lively` adds them.
 LIVENESS = {"connect_timeout": 10, "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
             "keepalives_count": 3, "tcp_user_timeout": 60_000}
+# Each session's setup, in its first statement: the store's schema, and probes from the server, so one whose client
+# went quiet mid-write, as a laptop asleep does, ends in about two minutes and lets go of the write lock.
+SESSION = ("set search_path to cerebro; set tcp_keepalives_idle = 60; set tcp_keepalives_interval = 10; "
+           "set tcp_keepalives_count = 6")
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
 
 
@@ -70,7 +75,11 @@ class NoServer(StoreError):
     string."""
 
 
-def refused(error: psycopg.Error, dsn: str) -> StoreError:
+class Refused(StoreError):
+    """A statement the server refused or ended on a sound connection, in the server's own words."""
+
+
+def refused(error: psycopg.Error | Refused, dsn: str) -> StoreError:
     """What a person is told of a database that does not open, in one line with the connection string masked: the
     driver's common failures in plain words, which match only a server's English messages, and any other as the driver
     says its last try, less the statement it points into. One that does not read as a connection string, which the
@@ -115,11 +124,28 @@ def lively(dsn: str, **more: Any) -> str:
     return make_conninfo(dsn, **{k: v for k, v in (LIVENESS | more).items() if k in unset and k not in given})
 
 
+class _Text(StrDumperUnknown):
+    """Text as the driver sends it, with U+FFFD in place of each NUL, which a PostgreSQL text holds none of."""
+
+    def dump(self, obj: str) -> Any:
+        return super().dump(obj.replace("\x00", "\ufffd"))
+
+
+_NUL = re.compile(r"(?<!\\)((?:\\\\)*)\\u0000")  # a NUL's escape in JSON: after no backslash, or after pairs
+
+
+def as_json(value: Any, **options: Any) -> str:
+    """`value` as JSON for a body, with U+FFFD in place of each NUL, as `_Text` sends text."""
+    return _NUL.sub(r"\1\\ufffd", json.dumps(value, **options))
+
+
 def connected(dsn: str) -> psycopg.Connection[Any]:
     try:
-        return psycopg.connect(lively(dsn, application_name=APPLICATION), autocommit=True, prepare_threshold=None)
+        conn = psycopg.connect(lively(dsn, application_name=APPLICATION), autocommit=True, prepare_threshold=None)
     except psycopg.Error as error:
         raise refused(error, dsn) from None
+    conn.adapters.register_dumper(str, _Text)
+    return conn
 
 
 class PostgresStore(Store):
@@ -137,7 +163,7 @@ class PostgresStore(Store):
         self._idle, self._slots = [connected(dsn)], threading.BoundedSemaphore(CONNECTIONS)
         try:
             self._stamp()
-        except psycopg.Error as error:
+        except (psycopg.Error, Refused) as error:
             self.close()
             raise refused(error, dsn) from None
         except BaseException:
@@ -209,13 +235,13 @@ class PostgresStore(Store):
             "select to_regclass('cerebro.' || quote_ident(%s)) is not null", (named[1],))[0][0])
 
     def _stamped(self) -> dict[str, str] | None:
-        """The stamp, read as the search path is set, in one round trip: None where no table holds one."""
+        """The stamp, read as the session is set up, in one round trip: None where no table holds one."""
         with self._connection() as db:
             try:
                 return db.execute("select set_config('search_path', 'cerebro', false), coalesce(json_object_agg(key, "
-                                  "value), '{}') from cerebro.meta").fetchone()[1]
-            except errors.UndefinedTable:  # one statement: the path it set was undone with it
-                db.execute("set search_path to cerebro")
+                                  f"value), '{{}}') from cerebro.meta; {SESSION}").fetchone()[1]
+            except errors.UndefinedTable:  # one batch: the setup it ran was undone with it
+                db.execute(SESSION)
                 return None
 
     def _meta(self) -> dict[str, str] | None:
@@ -248,16 +274,17 @@ class PostgresStore(Store):
         """The `vector` type made in `public`, where Factoid's index looks: Factoid makes it on a path that starts with
         the role's own schema, which for a role named cerebro is this store's, and a restore drops that schema."""
         where = "select extnamespace::regnamespace::text from pg_extension where extname = 'vector'"
-        try:
-            with self._connection() as db:
+        with self._connection() as db:
+            try:
                 if (found := db.execute(where).fetchone()) is None:
                     db.execute("create extension if not exists vector schema public")
                     found = db.execute(where).fetchone()
-                schema = found[0]
-        except psycopg.Error as error:
-            raise owner_runs(f"the {self.title} database has no vector extension, which search needs "
-                             f"({error_line(error, self.dsn)})", "create extension vector schema public") from None
-        if schema != "public":
+            except psycopg.Error as error:
+                if db.broken:
+                    raise
+                raise owner_runs(f"the {self.title} database has no vector extension, which search needs "
+                                 f"({error_line(error, self.dsn)})", "create extension vector schema public") from None
+        if (schema := found[0]) != "public":
             raise owner_runs(f"the vector extension is in the schema {schema}, where search can't find it",
                              "alter extension vector set schema public")
 
@@ -319,7 +346,7 @@ class PostgresStore(Store):
         db.execute(f"savepoint nested_{depth}")
         try:
             yield
-            self._inside.pipeline.sync()
+            self._sync()
         except BaseException:
             if not db.broken:
                 self._drain()
@@ -333,7 +360,17 @@ class PostgresStore(Store):
         follows goes through. What the sync says is moot, since the write is undone."""
         if self._inside.pipeline.status == pq.PipelineStatus.ABORTED:
             with suppress(psycopg.Error):
-                self._inside.pipeline.sync()
+                self._sync()
+
+    def _sync(self) -> None:
+        db = self._inside.conn
+        # psycopg's sync may wait to read before the write is sent whole, with the server waiting for the rest
+        with selectors.DefaultSelector() as waiting:
+            waiting.register(db, selectors.EVENT_READ | selectors.EVENT_WRITE)
+            while db.pgconn.flush():
+                if any(events & selectors.EVENT_READ for _, events in waiting.select()):
+                    db.pgconn.consume_input()
+        self._inside.pipeline.sync()
 
     def _take_lock(self, db: psycopg.Connection[Any]) -> None:
         """Wait for the write lock as long as this thread's wait, then say the store is busy. Its answer is read before
@@ -363,12 +400,13 @@ class PostgresStore(Store):
     @contextmanager
     def _connection(self) -> Iterator[psycopg.Connection[Any]]:
         """The connection this thread's call is on: inside another call, that one's, else an idle one, else a new one,
-        once fewer than `CONNECTIONS` are in calls. One the server ended while it was idle, as a restart or a hosted
-        database's pause does, is closed and replaced before a call takes it. A drop under way is said in one line and
-        nothing is tried again, so a write it cut off is never applied twice."""
+        once fewer than `CONNECTIONS` are in calls: a call that waits its thread's wait for that says the store is busy.
+        One the server ended while it was idle, as a restart or a hosted database's pause does, is closed and replaced
+        before a call takes it. A drop under way is said in one line and nothing is tried again, so a write it cut off
+        is never applied twice."""
         conn = getattr(self._inside, "conn", None)
-        if taken := conn is None:
-            self._slots.acquire()
+        if (taken := conn is None) and not self._slots.acquire(timeout=getattr(self._waits, "seconds", WAIT)):
+            raise StoreBusy(busy_line(None))
         try:
             if taken:
                 with self._lock:
@@ -378,7 +416,7 @@ class PostgresStore(Store):
                     conn = None
                 if conn is None:
                     conn = connected(self.dsn)
-                    conn.execute("set search_path to cerebro")
+                    conn.execute(SESSION)
                 self._inside.conn, self._inside.depth = conn, 0
             yield conn
         except errors.UndefinedTable as error:
@@ -387,7 +425,7 @@ class PostgresStore(Store):
             raise self._missing(error) from None
         except psycopg.Error as error:  # through a pooler, a drop can arrive as another error on a broken connection
             if not conn.broken:
-                raise
+                raise Refused(error_line(Exception(error.diag.message_primary or error), self.dsn)) from None
             raise StoreLost(f"lost the connection to the {self.title} database ({error_line(error, self.dsn)})",
                             self.docs_url) from None
         finally:
@@ -395,7 +433,8 @@ class PostgresStore(Store):
                 self._inside.conn = None
                 if conn is not None:
                     with self._lock:
-                        if self._closed or conn.broken:
+                        # one a write left in its transaction, as one whose undo the server skipped, is never handed on
+                        if self._closed or conn.broken or conn.info.transaction_status != pq.TransactionStatus.IDLE:
                             conn.close()
                         else:
                             self._idle.append(conn)
@@ -424,7 +463,7 @@ class PostgresStore(Store):
                 raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
             db.execute("insert into articles values (%s, %s, %s, %s, %s)", (
                 identity.id, identity.collection, identity.title.casefold(), self._names(identity),
-                json.dumps(asdict(identity))))
+                as_json(asdict(identity))))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -435,7 +474,7 @@ class PostgresStore(Store):
                 raise StoreError(f"article {identity.id} is in {collection}, and its collection cannot change: "
                                  "create an article in the other collection")
             db.execute("update articles set title = %s, names = %s, body = %s where id = %s", (
-                identity.title.casefold(), self._names(identity), json.dumps(asdict(identity)), identity.id))
+                identity.title.casefold(), self._names(identity), as_json(asdict(identity)), identity.id))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -452,7 +491,7 @@ class PostgresStore(Store):
             db.execute(
                 "insert into compilations values (%s, %s, (select coalesce(max(position), -1) + 1 from compilations "
                 "where article_id = %s), %s) on conflict (article_id, heading) do update set body = excluded.body",
-                (compilation.article, compilation.heading, compilation.article, json.dumps(asdict(compilation))))
+                (compilation.article, compilation.heading, compilation.article, as_json(asdict(compilation))))
             self._changed(db, "article", compilation.article)
 
     def delete_compilation(self, article: str, heading: str) -> None:
@@ -466,7 +505,7 @@ class PostgresStore(Store):
         with self._tx() as db:
             collection = self._collection(db, article)
             db.execute("insert into properties values (%s, %s, %s) on conflict (article_id, field) do update set "
-                       "body = excluded.body", (article, name, json.dumps(body)))
+                       "body = excluded.body", (article, name, as_json(body)))
             self._reindex(db, collection, article, name, body["value"])
             self._changed(db, "article", article)
 
@@ -569,7 +608,7 @@ class PostgresStore(Store):
             seq = self._changed(db, "record", record.id).fetchone()[0]
             db.execute("insert into records values (%s, %s, %s, %s) on conflict (id) do update set source = "
                        "excluded.source, seq = excluded.seq, body = excluded.body",
-                       (record.id, record.source, seq, json.dumps(asdict(record), default=str)))
+                       (record.id, record.source, seq, as_json(asdict(record), default=str)))
 
     def record(self, id: str) -> Record | None:
         row = self._all("select body from records where id = %s", (id,))
@@ -581,7 +620,7 @@ class PostgresStore(Store):
 
     # -- records a source listed and a pass has not read yet
     def _keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
-        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(record), default=str)) for record in records]
+        rows = [(source, record.id, utc_text(record.at), as_json(asdict(record), default=str)) for record in records]
         with self._tx() as db:
             if drop:
                 db.execute("delete from unread where source = %s and id = any(%s)", (source, list(drop)))
@@ -602,7 +641,7 @@ class PostgresStore(Store):
     def _append(self, log: str, data: dict[str, Any]) -> LogRow:
         with self._tx() as db:
             seq = db.execute("insert into logs (log, body) values (%s, %s) returning seq",
-                             (log, json.dumps(data))).fetchone()[0]
+                             (log, as_json(data))).fetchone()[0]
             self._changed(db, "log", log)
         return LogRow(log, seq, data)
 
@@ -658,7 +697,7 @@ class PostgresStore(Store):
     def _set_state(self, key: str, value: Any) -> None:
         with self._tx() as db:
             db.execute("insert into state values (%s, %s) on conflict (key) do update set value = excluded.value",
-                       (key, json.dumps(value)))
+                       (key, as_json(value)))
             self._changed(db, "state", key)
 
     # -- what the facts layer dropped
@@ -668,7 +707,7 @@ class PostgresStore(Store):
                 db.execute("delete from drops where document = %s", (document,))
             else:
                 db.execute("insert into drops values (%s, %s) on conflict (document) do update set body = "
-                           "excluded.body", (document, json.dumps(drops)))
+                           "excluded.body", (document, as_json(drops)))
 
     def drops(self) -> dict[str, dict[str, Any]]:
         return {document: body for document, body in self._all("select document, body from drops")}

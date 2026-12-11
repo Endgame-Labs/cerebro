@@ -396,18 +396,20 @@ class Reader:
     what it has open. `ready` is asked before each call it answers."""
 
     def __init__(self, workspace: Cerebro):
-        self.workspace, self.token, self.until = workspace, uuid.uuid4().hex, ""
+        self.workspace, self.token, self.until, self.done = workspace, uuid.uuid4().hex, "", threading.Event()
 
     def hold(self, keep: bool = True, wait: float = OPEN_WAIT) -> None:
         """Take or renew the lease for `LEASE` seconds, or with `keep` false let it go, waiting at most `wait` seconds
-        for another process's write. A store this user cannot write holds it for good: no upgrade runs on it."""
+        for another process's write. A store this user cannot write holds it for good: no upgrade runs on it. Once
+        `done` is set, as its holder lets go, a renewal that lands holds nothing."""
         now, token = self.workspace.clock(), self.token
         until = stamp(now + timedelta(seconds=LEASE))
         try:
             with self.workspace.store.brief_wait(wait):
                 update_state(self.workspace.store, READERS, lambda held: {
                     key: value for key, value in (held or {}).items() if key != token and value["until"] > stamp(now)}
-                    | ({token: _held_by(self.workspace, token, now + timedelta(seconds=LEASE))} if keep else {}))
+                    | ({token: _held_by(self.workspace, token, now + timedelta(seconds=LEASE))}
+                       if keep and not self.done.is_set() else {}))
             self.until = until if keep else ""
         except StoreUnwritable:
             self.until = "9999" if keep else ""
@@ -430,16 +432,16 @@ def held_open(workspace: Cerebro) -> Iterator[Reader]:
     """Hold this process among `READERS` while the block runs, as `Reader` says: taken at once with a short wait, then
     renewed every `RENEW` seconds. One that ends without letting go lapses after `LEASE` seconds, or at once once its
     holder file is free, as a lease does."""
-    reader, done = Reader(workspace), threading.Event()
+    reader = Reader(workspace)
 
     def keep() -> None:
-        while not done.wait(RENEW if reader.until else 1.0):  # one not taken yet is tried each second
+        while not reader.done.wait(RENEW if reader.until else 1.0):  # one not taken yet is tried each second
             try:
                 reader.hold()
             except StoreBusy:
                 pass
-            except Exception:
-                logging.getLogger(__name__).error("renewing a reader's lease failed", exc_info=workspace.safe_error())
+            except Exception:  # noqa: BLE001 - said in one line, and the next renewal goes on
+                logging.getLogger(__name__).error("renewing a reader's lease failed: %s", workspace.safe_error())
 
     with contextlib.suppress(StoreBusy):  # the first call takes it, or is refused
         reader.ready()
@@ -450,8 +452,8 @@ def held_open(workspace: Cerebro) -> Iterator[Reader]:
         yield reader
     finally:
         workspace.reader = None
-        done.set()
-        keeper.join()
+        reader.done.set()
+        keeper.join(timeout=5)
         with contextlib.suppress(StoreBusy):
             reader.hold(keep=False)
 
@@ -977,8 +979,10 @@ def _holding(workspace: Cerebro, agents: list[Agent], token: str) -> Iterator[No
         while not stop.wait(RENEW):
             try:
                 _renew(workspace, agents, token)
-            except Exception:
-                logging.getLogger(__name__).error("renewing the leases of a run failed", exc_info=workspace.safe_error())
+            except StoreBusy:  # another process is writing: the lease outlasts a missed renewal
+                pass
+            except Exception:  # noqa: BLE001 - said in one line, and the next renewal goes on
+                logging.getLogger(__name__).error("renewing the leases of a run failed: %s", workspace.safe_error())
 
     keeper = threading.Thread(target=keep, name="cerebro-leases", daemon=True)
     if agents:

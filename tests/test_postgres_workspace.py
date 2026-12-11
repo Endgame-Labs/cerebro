@@ -92,3 +92,21 @@ def test_a_workspace_on_postgres_runs_end_to_end_and_upgrades_and_reverts_with_i
     assert reverted.output.startswith("revert    upgrade from 0.1.0 to"), reverted.output
     assert tables(database, copies) == []
     assert tables(database, "select value from cerebro.state where key = 'cerebro:release'") == [("0.1.0",)]
+
+
+def test_a_record_whose_body_holds_a_nul_lands_on_postgres_with_its_facts(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database: str) -> None:
+    from cerebro_store_postgres import PostgresStore
+
+    from cerebro import Record
+    from cerebro.fakes import FakeConnector
+
+    monkeypatch.setattr("cerebro.app.FactoidExtraction", functools.partial(FactoidExtraction, client=ScriptedModels()))
+    for variable in ("FIREWORKS_API_KEY", "TYPESAFE_API_KEY"):  # stand-ins: the scripted models read neither
+        monkeypatch.setenv(variable, "stand-in-key")
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    note = Record(id="n1", source="notes", revision="1", at="2026-11-10T09:00:00Z", body="Birch closes\x00 the gate.")
+    with Cerebro(tmp_path, store=PostgresStore(database, "wiki-1"), connectors=[FakeConnector("notes", [note])],
+                 clock=lambda: datetime(2026, 11, 18, 9, tzinfo=UTC)) as workspace:
+        passed = workspace.run_once()
+    assert (passed.failed, passed.extracted > 0) == ({}, True)
