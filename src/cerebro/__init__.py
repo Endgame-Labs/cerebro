@@ -1,29 +1,29 @@
 """Cerebro: a wiki your agents write and keep current, built from your sources."""
 
-from importlib import metadata as _metadata
+import importlib
+import sys
+import types
+from typing import Any
 
-from .agent import Agent, AgentFileError, Budget, EvidenceLine
-from .app import Cerebro
-from .apps import App, agent_tool, apps_in, evidence, load_app, mcp_tool
-from .article import Article, Citation, Compilation, Identity, Property
-from .caller import Caller
-from .connector import Connector, Listing, Record
-from .errors import CerebroError
-from .facts import Extraction, Fact, Quote
-from .file import File
-from .lookup import Lookup
-from .records import Decision, Proposal
-from .run import AgentRun, Entry, Run, Usage
-from .runner import PassResult
-from .search import Hit, Index
-from .store import SQLiteIndex, SQLiteStore, Store, Where
-from .workspace import Workspace
-
-try:
-    __version__ = _metadata.version("cerebro-core")
-except _metadata.PackageNotFoundError:  # run from a tree with no package record, the version is dev
-    __version__ = "dev"
-
+_FROM = {
+    "agent": ("Agent", "AgentFileError", "Budget", "EvidenceLine"),
+    "app": ("Cerebro",),
+    "apps": ("App", "agent_tool", "apps_in", "evidence", "load_app", "mcp_tool"),
+    "article": ("Article", "Citation", "Compilation", "Identity", "Property"),
+    "caller": ("Caller",),
+    "connector": ("Connector", "Listing", "Record"),
+    "errors": ("CerebroError",),
+    "facts": ("Extraction", "Fact", "Quote"),
+    "file": ("File",),
+    "lookup": ("Lookup",),
+    "records": ("Decision", "Proposal"),
+    "run": ("AgentRun", "Entry", "Run", "Usage"),
+    "runner": ("PassResult",),
+    "search": ("Hit", "Index"),
+    "store": ("SQLiteIndex", "SQLiteStore", "Store", "Where"),
+    "workspace": ("Workspace",),
+}
+_MODULE = {name: module for module, names in _FROM.items() for name in names}
 __all__ = [
     "Agent",
     "AgentFileError",
@@ -66,3 +66,29 @@ __all__ = [
     "load_app",
     "mcp_tool",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """A name of the package's, loaded from its module when first asked for, so a command imports only what it runs."""
+    if name == "__version__":
+        from importlib import metadata
+
+        try:
+            value = metadata.version("cerebro-core")
+        except metadata.PackageNotFoundError:  # run from a tree with no package record, the version is dev
+            value = "dev"
+    elif name in _MODULE:
+        value = getattr(importlib.import_module(f".{_MODULE[name]}", __name__), name)
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value
+
+
+class _Package(types.ModuleType):
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name != "evidence":  # the name is the apps' mark: the submodule of that name, loaded later, is not it
+            super().__setattr__(name, value)
+
+
+sys.modules[__name__].__class__ = _Package

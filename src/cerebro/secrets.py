@@ -32,13 +32,15 @@ from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from html.entities import codepoint2name
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, quote_plus
 
 from .errors import CerebroError
-from .models import ModelSpec
 from .shown import shell_path
-from .source import SourceFile
+
+if TYPE_CHECKING:
+    from .models import ModelSpec
+    from .source import SourceFile
 from .tokens import hide_tokens
 
 __all__ = [

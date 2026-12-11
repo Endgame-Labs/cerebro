@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
 import shutil
 import stat
 from collections.abc import Callable, Iterable, Mapping
@@ -33,17 +32,10 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
-from .agent import FRONT, ID, AgentFileError, load_agent, read_yaml
-from .budget import read_caps
 from .errors import CerebroError
-from .facts import facts_decision
 from .models import ModelSpec, read_models, setup
 from .private import FOLDER, make_folder, open_to_others
-from .project import check_settings, zone_of
-from .secrets import STORE_ENV, mark_new
 from .shown import shell_path
-from .source import EXTRACTS, SourceError, read_source
-from .trust import acting, trust
 
 __all__ = [
     "IGNORED",
@@ -277,6 +269,8 @@ def org_guess(email: str) -> tuple[str, str]:
 
 def _scalar(text: str) -> str:
     """text as a YAML scalar, quoted only where YAML would read it as something else."""
+    from .agent import read_yaml
+
     plain, problem = read_yaml(f"v: {text}")
     return text if not problem and isinstance(plain, dict) and plain.get("v") == text else json.dumps(text)
 
@@ -321,6 +315,8 @@ def has_curator(template: str | None) -> bool:
 def workspace_id(root: Path) -> str:
     """A new id for the workspace in `root`: its folder's name as letters, digits and dashes, then six random hex
     digits, so two workspaces whose folders share a name never share an id."""
+    import secrets
+
     name = re.sub(r"[^A-Za-z0-9_-]+", "-", root.name).strip("-_").lower()[:48] or "workspace"
     return f"{name}-{secrets.token_hex(3)}"
 
@@ -350,6 +346,10 @@ def check_answers(extraction_usd: float | None, compilation_usd: float | None, t
 def _settings(extraction_usd: float | None, compilation_usd: float | None, timezone: str | None,
               workspace_id: str | None = None, provider: str = "fireworks", store: str | None = None) -> str:
     """The settings text, each answer checked by the rule Cerebro loads it by, so a refusal names its flag."""
+    from .agent import read_yaml
+    from .budget import read_caps
+    from .project import check_settings, zone_of
+
     for flag, check in (("--extraction-daily-usd",
                          lambda: read_caps({"budget": {"extraction_daily_usd": extraction_usd}})),
                         ("--compilation-daily-usd",
@@ -401,6 +401,8 @@ def set_identity(path: Path, key: str, value: str | list[str], comment: str = ""
     matter where there is none. A file with no front matter gets one; a missing file is made with the front matter
     and `body` under it. A form this cannot keep, such as `identity:` written on one line, is refused with
     ScaffoldError, and nothing is written."""
+    from .agent import FRONT, read_yaml
+
     if path.is_symlink():
         raise ScaffoldError(f"{path.name} is a link, so it was not written: write identity.{key} in it by hand")
     shown_value = "[" + ", ".join(value) + "]" if isinstance(value, list) else json.dumps(value, ensure_ascii=False)
@@ -446,6 +448,8 @@ def set_model(root: Path, job: str, spec: ModelSpec) -> None:
     """Set the model of one job in `settings.yaml`, on its line under `models:` as init writes it, `  job: { provider,
     model, effort }`, and keep every other line as it was. A file whose line for the job is in another form is
     refused with ScaffoldError, and nothing is written."""
+    from .agent import read_yaml
+
     path = root / "settings.yaml"
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines(keepends=True)
@@ -520,15 +524,15 @@ def server_name(root: Path) -> str:
     return slug if re.match(r"cerebro(-|$)", slug, re.IGNORECASE) else f"cerebro-{slug}"
 
 
-CARRIED = ("XDG_CONFIG_HOME", STORE_ENV)  # where the trust record and secrets are: a client starts cerebro without them
-
-
 def mcp_entry(root: Path, command: str, environ: Mapping[str, str]) -> dict[str, Any]:
     """The entry that adds the workspace to an MCP client: its server name, the command, its arguments, and the
-    variables of `CARRIED` that `environ` sets, never a secret. The guided init writes it into a client's config where
-    the person says so."""
+    variables that say where the trust record and secrets are, which a client starts cerebro without, where `environ`
+    sets them, never a secret. The guided init writes it into a client's config where the person says so."""
+    from .secrets import STORE_ENV
+
+    carried = ("XDG_CONFIG_HOME", STORE_ENV)
     return {"name": server_name(root), "command": command, "args": ["mcp", "--workspace", str(Path(root).resolve())],
-            "env": {name: environ[name] for name in CARRIED if environ.get(name)}}
+            "env": {name: environ[name] for name in carried if environ.get(name)}}
 
 
 def _gitignore(path: Path) -> list[str]:
@@ -557,6 +561,11 @@ def init(root: Path, *, template: str | None = None, extraction_usd: float | Non
     `org` names the team or organization in `workspace.md`; with none, an address's domain gives a placeholder,
     marked as one, and with no address the folder's name stands. `provider` picks the models, as `models.setup`
     has them, and `store` names the store settings.yaml keeps the workspace in, by its name."""
+    from .agent import read_yaml
+    from .facts import facts_decision
+    from .secrets import mark_new
+    from .trust import acting, trust
+
     root = check_init(root, template=template)
     name, org, email = check_text("name", name), check_text("team or organization", org), check_email(email)
     if (name or email) and os.path.lexists(root / "profile.md"):
@@ -686,6 +695,8 @@ def _write_new(path: Path, text: str, label: str, listing: str) -> None:
 
 def _listed_by(root: Path, id: str) -> list[str]:
     """For a subagent, a line that says where to list it, unless its composer lists it already."""
+    from .agent import AgentFileError, load_agent
+
     collection, name = id.split("/")[0], id.split("/")[-1]
     composer = root / "agents" / collection / "article.md"
     try:
@@ -699,6 +710,8 @@ def _listed_by(root: Path, id: str) -> list[str]:
 
 def new_agent(root: Path, id: str) -> NewFile:
     """Write `agents/<id>.md` from the skeleton its role takes, and check it loads."""
+    from .agent import ID, AgentFileError, load_agent
+
     root = _workspace(root)
     if not ID.fullmatch(id):
         raise ScaffoldError(f"agent id {id!r} is not lower case words joined by - and /: write one such as "
@@ -727,6 +740,8 @@ def new_agent(root: Path, id: str) -> NewFile:
 def new_source(root: Path, name: str, globs: Iterable[str] = (), extract: str = "facts") -> NewFile:
     """Write `sources/<name>.yaml`, a folder of files read one record per file, and check it reads. With no glob it
     reads `<name>/**/*.md`."""
+    from .source import EXTRACTS, SourceError, read_source
+
     root = _workspace(root)
     if not NAME.fullmatch(name):
         raise ScaffoldError(f"source name {name!r} is not lower case words joined by -: write one such as "

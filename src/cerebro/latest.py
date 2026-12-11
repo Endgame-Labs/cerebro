@@ -18,11 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from . import __version__
 from .private import make_folder, write_file
-from .secrets import secrets_dir
 
 OFF = "CEREBRO_NO_UPDATE_CHECK"
 URL = "https://api.github.com/repos/Endgame-Labs/cerebro/releases/latest"
@@ -37,12 +34,16 @@ def off() -> bool:
 
 
 def cache() -> Path:
+    from .secrets import secrets_dir
+
     return secrets_dir().parent / "latest.json"
 
 
 def fetch() -> str:
     """The latest release's version, its tag with no leading v. A tag that is not a version is no answer, so nothing
     else of the reply, such as a link, is ever kept or printed."""
+    import httpx
+
     reply = httpx.get(URL, headers={"User-Agent": f"cerebro/{__version__}"}, timeout=TIMEOUT)
     reply.raise_for_status()
     version = str(reply.json()["tag_name"]).removeprefix("v")

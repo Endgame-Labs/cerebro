@@ -23,7 +23,7 @@ import uvicorn.server
 from click.testing import CliRunner
 from test_mcp import workspace_at
 
-from cerebro import Caller, Cerebro, cli
+from cerebro import Caller, Cerebro, runner
 from cerebro.cli import main
 from cerebro.mcp import http_server
 from cerebro.mcp import serve as serve_mcp
@@ -573,7 +573,7 @@ def test_serve_on_an_address_not_loopback_with_no_token_is_refused_before_anythi
     root.mkdir()
     (root / "settings.yaml").write_text("{}\n")
     passes: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: passes.append(kwargs))
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: passes.append(kwargs))
     refused = CliRunner().invoke(main, ["serve", "--host", "0.0.0.0", "--workspace", str(root)])
     assert refused.exit_code == 1
     assert refused.output.splitlines()[-1] == (
@@ -592,7 +592,7 @@ def test_serve_on_another_address_with_a_token_says_it_does_not_end_tls(tmp_path
     (root / "settings.yaml").write_text("{}\n")
     CliRunner().invoke(main, ["tokens", "new", "agent-a", "--workspace", str(root)])
     served: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: None)
     taken_port(monkeypatch)
     monkeypatch.setattr("cerebro.mcp.serve", lambda workspace, port, host, allowed, **k: served.append((port, host,
                                                                                                     allowed)))
@@ -800,7 +800,7 @@ def test_serve_refuses_a_pattern_for_a_host_name_in_one_line_before_anything_is_
     root.mkdir()
     (root / "settings.yaml").write_text("{}\n")
     passes: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: passes.append(kwargs))
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: passes.append(kwargs))
     refused = CliRunner().invoke(main, ["serve", "--allowed-host", "*", "--workspace", str(root)])
     assert refused.exit_code == 1 and refused.output.splitlines()[-1] == (
         "Error: --allowed-host '*' is a pattern, and a host name is matched exactly: list each name this workspace is "
@@ -872,7 +872,7 @@ def taken_port(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _serve_stub(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     served: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: None)
     taken_port(monkeypatch)
     monkeypatch.setattr("cerebro.mcp.serve", lambda workspace, port, host="127.0.0.1", allowed=None, **k: served.append(
         (port, host, allowed)))

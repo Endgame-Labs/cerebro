@@ -1164,7 +1164,7 @@ def test_a_run_by_hand_is_recorded_before_it_gives_back_its_lease(
         seen.append(opened().run_once(scheduled=True).compiled)  # another process's pass, in that moment
         real(workspace, agent, began, article)
 
-    monkeypatch.setattr(cli, "ran_by_hand", window)
+    monkeypatch.setattr(runner, "ran_by_hand", window)
     space.clock.at = DAY + timedelta(minutes=5)
     assert space.cli(monkeypatch, "agents", "run", "things/article").exit_code == 0
     assert seen == [[]] and run.day() == {"things/a": 1, "things/b": 1}

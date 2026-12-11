@@ -85,6 +85,16 @@ def test_no_arguments_print_the_help_on_standard_output_and_exit_0() -> None:
     assert bare.stdout.startswith("Usage: cerebro [OPTIONS] [COMMAND] [ARGS]...\n")
 
 
+def test_help_and_version_start_without_loading_the_engine(tmp_path: Path) -> None:
+    """`cerebro --help` and `cerebro version` load the command line alone: no store, no connector and no HTTP client,
+    so either starts in a fraction of the time a command that opens a workspace takes."""
+    script = ("import sys\nfrom cerebro.cli import main\nfor args in (['--help'], ['version']):\n"
+             "    try:\n        main(args)\n    except SystemExit:\n        pass\n"
+             "print(sorted(set(sys.modules) & {'cerebro.store', 'cerebro.connectors', 'httpx'}))")
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True, cwd=tmp_path)
+    assert done.stdout.splitlines()[-1] == "[]"
+
+
 # -- --plain and --workspace at any place on a command's line
 
 def _placed(path: tuple[str, ...], given: list[str]) -> list[list[str]]:
