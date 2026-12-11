@@ -1000,6 +1000,8 @@ def test_a_lease_renewal_that_fails_is_said_in_one_line_and_a_busy_store_is_not(
 
 def test_a_pass_whose_leases_were_not_given_back_leaves_them_to_the_next_pass_of_its_own_process(
         tmp_path: Path, monkeypatch: Any) -> None:
+    from types import SimpleNamespace
+
     from cerebro import runner
     from cerebro.store import StoreBusy
 
@@ -1021,10 +1023,15 @@ def test_a_pass_whose_leases_were_not_given_back_leaves_them_to_the_next_pass_of
     again = cerebro.run_once()
     assert again.listed == {"notes": 0} and "sources" not in again.skipped  # listed again, with none new
     assert not [line for line in again.notices if "took over" in line]
+    two = [SimpleNamespace(id="reports/a"), SimpleNamespace(id="reports/b")]  # a release that fails at the first
+    assert [runner._lease(cerebro, agent, "first") for agent in two] == ["", ""]  # type: ignore[arg-type]
+    with pytest.raises(StoreBusy):
+        busy(cerebro, two, "first")
+    assert [runner._lease(cerebro, agent, "next") for agent in two] == ["", ""]  # type: ignore[arg-type]
     monkeypatch.setattr(runner, "_release", busy)
     with pytest.raises(StoreBusy):
         cerebro.run_once()
-    assert runner.let_go(cerebro) == 1 and cerebro.store.state("lease:#sources") is None  # given back at a stop
+    assert runner.let_go(cerebro) == 3 and cerebro.store.state("lease:#sources") is None  # the two held, and the left
 
 
 def test_a_pass_whose_store_stops_opening_as_it_compiles_fails_once_in_the_stores_line_and_the_next_pass_runs(

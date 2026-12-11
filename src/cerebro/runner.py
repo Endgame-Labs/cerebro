@@ -943,9 +943,10 @@ def _free(file: os.PathLike[str]) -> bool:
 
 
 def _release(workspace: Cerebro, agents: list[Agent], token: str) -> None:
-    for agent in agents:
-        _TAKEN.pop((f"lease:{agent.id}", token), None)  # given up first, so one whose release fails is taken back
+    for agent in agents:  # each given up first, so those a failed release leaves are taken back
+        _TAKEN.pop((f"lease:{agent.id}", token), None)
         _LEFT[(f"lease:{agent.id}", token)] = None
+    for agent in agents:
         with workspace.store.exclusive():
             if (workspace.store.state(f"lease:{agent.id}") or {}).get("by") == token:
                 workspace.store.set_state(f"lease:{agent.id}", None)
