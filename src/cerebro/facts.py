@@ -1159,16 +1159,21 @@ class FactoidExtraction(Extraction):
         workspace's store can name, as a lost connection, is said in the store's line, any other in one of its own. An
         app that does not open says its own line, and marks no call failed."""
         self.open()
+        asked, new = self._failed, {}
+        if asked:  # opened outside `_lock`, which every workspace's calls take, since it may wait on the network
+            fresh = self.store.facts_settings()
+            new = ({"store": fresh["store"].open(self.root)} if "store" in fresh else {}) | (
+                {"index": fresh["search"]} if "search" in fresh else {})
         with _lock:
-            if self._failed:
-                fresh, held = self.store.facts_settings(), []
-                if "store" in fresh:
-                    self.app.store, held = fresh["store"].open(self.root), [*held, self.app.store]
-                if "search" in fresh:
-                    self.app.index, held = fresh["search"], [*held, self.app.index]
-                self._retired[self._opened], self._opened, self._failed = held, self._opened + 1, False
+            if asked and self._failed:
+                self._retired[self._opened] = [getattr(self.app, name) for name in new]
+                for name, opened in new.items():
+                    setattr(self.app, name, opened)
+                self._opened, self._failed, new = self._opened + 1, False, {}
             mine = self._opened
             self._calls[mine] += 1
+        for spare in new.values():  # another call opened them afresh first
+            spare.close()
         try:
             with _active(self.app) as app:
                 yield app
@@ -1182,8 +1187,10 @@ class FactoidExtraction(Extraction):
         finally:
             with _lock:
                 self._calls[mine] -= 1
+                if not self._calls[mine]:
+                    del self._calls[mine]
                 # a call reads whichever store is open as it goes, so one that began earlier may hold a later one
-                for opened in [n for n in self._retired if not any(self._calls[m] for m in self._calls if m <= n)]:
+                for opened in [n for n in self._retired if not any(m <= n for m in self._calls)]:
                     for held in self._retired.pop(opened):
                         held.close()
 
