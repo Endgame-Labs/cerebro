@@ -805,9 +805,12 @@ def _keyed() -> Any:
         def api_key(self) -> str | None:
             return self.read().strip() or None
 
-        def base_url(self) -> str:
-            own = super().base_url()
+        def base_url(self) -> str:  # Factoid's own loads its key files into the environment first, as `ready` does
+            own = os.environ.get(self.base_url_env, "").strip().rstrip("/") or self.vendor_url
             return self.route.url(own) if self.route is not None else own
+
+        def extra_headers(self) -> dict[str, str]:  # from the environment alone, as the key and the address
+            return {str(k): str(v) for k, v in json.loads(os.environ.get(self.headers_env, "").strip() or "{}").items()}
 
         def headers(self) -> dict[str, str]:
             return self.route.over(super().headers(), self.call) if self.route is not None else super().headers()

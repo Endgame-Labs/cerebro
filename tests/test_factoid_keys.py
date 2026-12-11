@@ -38,6 +38,7 @@ def factoid_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(factoid.models, "_keys_loaded", False)
     monkeypatch.setenv(SENTINEL, "")
     monkeypatch.delenv(SENTINEL)  # so the test ends with the variable gone, whatever a call loaded
+    monkeypatch.setenv("FIREWORKS_API_KEY", "stand-in")  # so the call is made, and builds its address and headers
     return home
 
 
