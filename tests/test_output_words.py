@@ -1031,6 +1031,7 @@ def test_a_busy_or_closed_stores_line_and_the_search_behind_note_say_no_section_
 def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no_section_brain_or_page(
         monkeypatch: pytest.MonkeyPatch) -> None:
     import socket
+    from contextlib import nullcontext
     from types import SimpleNamespace
 
     psycopg = pytest.importorskip("psycopg")
@@ -1043,22 +1044,21 @@ def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no
     quiet, far = socket.socketpair()  # a socket the server never writes to
 
     class Server:  # a connection each of whose statements `answer` answers, for a server that is not there
-        broken, fileno, close = False, quiet.fileno, lambda self: None
+        broken, fileno, close, pipeline = False, quiet.fileno, lambda self: None, lambda self: nullcontext()
         info = SimpleNamespace(transaction_status=psycopg.pq.TransactionStatus.IDLE)
+        pgconn = SimpleNamespace(pipeline_status=0)
 
         def answer(self, sql: str) -> list[Any]:
-            return [(None, {"application": APPLICATION, "layout": LAYOUT, "workspace": "wiki-1"})]
+            return [({"application": APPLICATION, "layout": LAYOUT, "workspace": "wiki-1"},)]
 
         def execute(self, sql: str, params: Any = ()) -> Any:
-            rows = self.answer(sql)
+            rows = [] if sql == module.PATH else self.answer(sql)
             return SimpleNamespace(fetchone=lambda: rows[0], fetchall=lambda: rows)
 
     def failing(sql: str) -> None:
         raise psycopg.OperationalError("server closed the connection unexpectedly")
 
-    def missing(sql: str, stands: bool | None) -> list[Any]:  # a table that stands, found from a session that lost
-        if "to_regclass" in sql:  # the schema, or one gone
-            return [(stands,)]
+    def missing(sql: str) -> list[Any]:
         raise psycopg.errors.UndefinedTable('relation "state" does not exist')
 
     def lost(sql: str) -> None:
@@ -1069,8 +1069,7 @@ def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no
     monkeypatch.setattr(module, "connected", lambda dsn: server)
     store = module.PostgresStore("postgresql://u:pw-0123456@db.example/wiki", "wiki-1")
     for answer, call in ((failing, store.facts_settings), (lambda sql: [("extensions",)], store.facts_settings),
-                         (lambda sql: missing(sql, True), lambda: store.state("n")),
-                         (lambda sql: missing(sql, None), lambda: store.state("n"))):
+                         (missing, lambda: store.state("n"))):
         server.answer = answer
         with pytest.raises(Exception) as refused:
             call()
@@ -1083,7 +1082,7 @@ def test_the_postgres_stores_lost_connection_lost_tables_and_vector_lines_say_no
         for error in (dropped.value, Dropped("a facts call failed (a timeout)", docs)):
             lines += [str(error), _failed_pass(SimpleNamespace(mask_every=lambda: str), error)]
     quiet.close(), far.close()
-    assert len(lines) == 12 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
+    assert len(lines) == 11 and not [line for line in lines if words.search(line) or WORDS.search(line)], lines
 
 
 def test_a_cut_reply_and_a_search_its_limit_cut_say_no_section_brain_or_page(tmp_path: Path) -> None:

@@ -3,7 +3,9 @@
 A workspace names it in `settings.yaml` as `store: { class: postgres }`, and keeps the connection string in its
 secrets store as `postgres`, never in a file. Each write takes one transaction-level advisory lock first, so writes from
 every process apply one at a time, as on SQLite, and each `seq` is drawn under that lock: a lower one always commits
-first, which `changed_since` and the ledger rely on. Reads take no lock.
+first, which `changed_since` and the ledger rely on. Reads take no lock. Each transaction sets the schema it searches,
+and a session sets nothing a statement needs, so a pooler in transaction mode, which may run each transaction on
+another server connection, loses nothing.
 """
 
 from __future__ import annotations
@@ -13,7 +15,6 @@ import json
 import math
 import os
 import re
-import secrets
 import selectors
 import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
@@ -58,15 +59,15 @@ from cerebro.store import (
 from .schema import APPLICATION, LAYOUT, SCHEMAS, TABLES, copied
 
 WAIT = 30.0  # seconds a write waits for another process's before it says the store is busy
-CONNECTIONS = 4  # the most a store holds at once: it bounds what a hosted database or a session pooler sees
+CONNECTIONS = 4  # the most a store holds at once: it bounds what a hosted database or a pooler sees
 # A connection gives up on a server that does not answer, so one that died without a word fails in about a minute and
 # never hangs: in seconds, but tcp_user_timeout in milliseconds, as libpq reads them. `lively` adds them.
 LIVENESS = {"connect_timeout": 10, "keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10,
             "keepalives_count": 3, "tcp_user_timeout": 60_000}
-# Each session's setup, in its first statement: the store's schema, and probes from the server, so one whose client
-# went quiet mid-write, as a laptop asleep does, ends in about two minutes and lets go of the write lock.
-SESSION = ("set search_path to cerebro; set tcp_keepalives_idle = 60; set tcp_keepalives_interval = 10; "
-           "set tcp_keepalives_count = 6")
+# Each session's setup, in its first statement: probes from the server, so one whose client went quiet mid-write, as a
+# laptop asleep does, ends in about two minutes and lets go of the write lock.
+SESSION = "set tcp_keepalives_idle = 60; set tcp_keepalives_interval = 10; set tcp_keepalives_count = 6"
+PATH = "select set_config('search_path', 'cerebro', true)"  # the store's schema, for the transaction it runs in
 WRITE = int.from_bytes(hashlib.sha256(b"cerebro:write").digest()[:8], "big", signed=True)  # the write lock's key
 
 
@@ -184,10 +185,8 @@ class PostgresStore(Store):
         """Make the tables in a new database, and refuse one that holds another program's, another layout or another
         workspace. A store made already is only read, so an open never waits behind another process's write."""
         made = {"application": APPLICATION, "layout": LAYOUT, "workspace": self.workspace}
-        if (found := self._stamped()) == made:
+        if self._stamped() == made:
             return
-        if found is None:
-            self._unshared()
         with self.brief_wait(OPEN_WAIT), self._tx() as db:
             db.execute("create schema if not exists cerebro")
             if (meta := self._meta()) is None:
@@ -205,41 +204,12 @@ class PostgresStore(Store):
                 raise SchemaError(f"the store's database holds the workspace {meta.get('workspace')}, not this one, "
                                   f"{self.workspace}: give each workspace a database of its own")
 
-    def _unshared(self) -> None:
-        """Refuse a pooler that hands this connection's session to another client, as one in transaction mode does:
-        tables made in one session would not be found from the next. A pooler may not hand it on, so this can pass."""
-        mark = secrets.token_hex(8)
-        self._all("select set_config('cerebro.session', %s, false)", (mark,))
-        with connected(self.dsn) as other:
-            if other.execute("select current_setting('cerebro.session', true)").fetchone()[0] == mark:
-                raise self._pooled()
-
-    def _pooled(self) -> SchemaError:
-        return SchemaError(f"the {self.title} store can't find its tables, likely because the connection string goes "
-                           "through a pooler in transaction mode: use the database's direct address, see "
-                           f"{self.docs_url}#connection-poolers")
-
-    def _missing(self, error: psycopg.Error) -> SchemaError:
-        """A table the store did not find: it stands in its schema, so the session lost its search path, or it is
-        gone."""
-        if self._stands(error):
-            return self._pooled()
-        return SchemaError(f"the {self.title} store is missing one of its tables ({str(error).partition(chr(10))[0]}): "
-                           f"see {self.docs_url}#troubleshooting")
-
-    def _stands(self, error: BaseException) -> bool:
-        """Whether the table `error` says does not exist stands in the schema cerebro, read from a server's English
-        message."""
-        named = re.search(r'relation "([^"]+)" does not exist', str(error))
-        return named is not None and bool(self._all(
-            "select to_regclass('cerebro.' || quote_ident(%s)) is not null", (named[1],))[0][0])
-
     def _stamped(self) -> dict[str, str] | None:
         """The stamp, read as the session is set up, in one round trip: None where no table holds one."""
         with self._connection() as db:
             try:
-                return db.execute("select set_config('search_path', 'cerebro', false), coalesce(json_object_agg(key, "
-                                  f"value), '{{}}') from cerebro.meta; {SESSION}").fetchone()[1]
+                return db.execute(f"select coalesce(json_object_agg(key, value), '{{}}') from cerebro.meta; {SESSION}"
+                                  ).fetchone()[0]
             except errors.UndefinedTable:  # one batch: the setup it ran was undone with it
                 db.execute(SESSION)
                 return None
@@ -322,6 +292,7 @@ class PostgresStore(Store):
         try:
             with db.pipeline() as self._inside.pipeline:
                 db.execute("begin")
+                db.execute(PATH)
                 try:
                     self._take_lock(db)
                     yield
@@ -408,6 +379,7 @@ class PostgresStore(Store):
             self._inside.planned = None
         with self._connection() as db:
             with db.pipeline():  # its end reads every answer: a fetch inside it would wait once more
+                db.execute(PATH)  # the pipeline runs as one transaction
                 sent = [((sql, repr(params)), db.execute(sql, params)) for sql, params in planned]
             answers: dict[tuple[str, str], list[Any]] = {}
             for key, cursor in sent:
@@ -437,7 +409,12 @@ class PostgresStore(Store):
         if waiting := (getattr(self._inside, "answers", None) or {}).get((sql, repr(params))):
             return waiting.pop(0)
         with self._connection() as db:
-            return db.execute(sql, params).fetchall()
+            if db.pgconn.pipeline_status:  # inside a write, which set the path
+                return db.execute(sql, params).fetchall()
+            with db.pipeline():  # one transaction, which the path holds for
+                db.execute(PATH)
+                read = db.execute(sql, params)
+            return read.fetchall()
 
     @contextmanager
     def _connection(self) -> Iterator[psycopg.Connection[Any]]:
@@ -462,9 +439,8 @@ class PostgresStore(Store):
                 self._inside.conn, self._inside.depth = conn, 0
             yield conn
         except errors.UndefinedTable as error:
-            if self._inside.depth:  # said once the write is rolled back, where the session can be asked
-                raise
-            raise self._missing(error) from None
+            raise SchemaError(f"the {self.title} store is missing one of its tables ({str(error).partition(chr(10))[0]})"
+                              f": see {self.docs_url}#troubleshooting") from None
         except psycopg.Error as error:  # through a pooler, a drop can arrive as another error on a broken connection
             if not conn.broken:
                 raise Refused(error_line(Exception(error.diag.message_primary or error), self.dsn)) from None
