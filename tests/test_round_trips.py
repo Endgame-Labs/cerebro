@@ -60,7 +60,7 @@ BUDGETS = {
     "mcp query matching": (0, 20, 0), "mcp decide": (0, 22, 1), "mcp retract": (0, 17, 32), "mcp admit": (0, 19, 0),
     "mcp edit": (0, 17, 0), "mcp archive": (0, 18, 0), "mcp merge": (0, 22, 0), "mcp split": (0, 24, 0),
 }
-TOLD_FACTS = (0, 31, 37)  # mcp tell's calls once its facts, which come out after it answers, are in
+TOLD_FACTS = (0, 32, 37)  # mcp tell's calls once its facts, which come out after it answers, are in
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 

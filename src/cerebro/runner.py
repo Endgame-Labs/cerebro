@@ -2056,9 +2056,8 @@ def _retry_told(workspace: Cerebro, result: PassResult) -> None:
                 failed.append(id)
     if done:  # only what this pass handled leaves the list: a tell that failed meanwhile stays on it
         update_state(workspace.store, RETRY, lambda now: [id for id in now or [] if id not in done])
-    if done or failed:
-        update_state(workspace.store, TRIED, lambda now: [id for id in dict.fromkeys([*(now or []), *failed])
-                                                          if id not in done] or None)
+    if failed:
+        update_state(workspace.store, TRIED, lambda now: list(dict.fromkeys([*(now or []), *failed])))
 
 
 def _retract(workspace: Cerebro, name: str, id: str, result: PassResult) -> None:

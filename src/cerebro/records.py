@@ -1043,6 +1043,8 @@ def extract_told(store: Store, extraction: Extraction, record: Record, at: str,
             theirs = lost and not waits and not was_retracted(record, retracted_records(store))
             if not lost and not taken_back:
                 store.set_state(RETRY, [w for w in store.state(RETRY) or [] if w != record.id])
+                if record.id in (tried := store.state(TRIED) or []):  # whichever process brought its facts in
+                    store.set_state(TRIED, [w for w in tried if w != record.id] or None)
                 _let_go(store, record.id, token)
                 settled = True
         if lost:

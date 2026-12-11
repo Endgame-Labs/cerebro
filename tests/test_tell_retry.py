@@ -17,10 +17,11 @@ import pytest
 
 from cerebro import Caller, Cerebro, Record
 from cerebro.article import Identity
+from cerebro.clock import stamp
 from cerebro.facts import Extracted, ExtractionFailed
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import reads
-from cerebro.records import CLAIMED, RETRY, TOLD, TRIED, told_landed
+from cerebro.records import CLAIMED, RETRY, TOLD, TRIED, extract_told, told_landed
 
 YOU = Caller("you", "person")
 HERE = Path(__file__).resolve().parent
@@ -338,7 +339,7 @@ def test_a_model_error_mid_extraction_keeps_the_tell_waiting_and_failed_once_a_p
     layer.error = ExtractionFailed("record r of tell: factoid failed: the model answered 529")
     workspace.run_once(agents=False)
     assert workspace.store.state(TRIED) == [said.record] and workspace.status()["tells_waiting"] == 1
-    workspace.run_once(agents=False)
+    extract_told(workspace.store, layer, workspace.store.record(said.record), stamp(workspace.clock()))  # a tell
     assert len(layer.facts(record=said.record)) == 1 and workspace.status()["tells_waiting"] == 0
     assert layer.calls == [said.record] * 3 and not workspace.store.state(TRIED)
 
