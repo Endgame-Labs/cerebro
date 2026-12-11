@@ -245,6 +245,7 @@ class GmailConnector(Connector):
         self._session: Session | None = None
         config = json.dumps([self.extract], sort_keys=True)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
+        self._gave: tuple[str, Any] | None = None  # the cursor last given, and what it holds, not changed since
 
     # -- the connection
     def _connect(self) -> Session:
@@ -326,11 +327,15 @@ class GmailConnector(Connector):
         state = json.dumps({"v": validity, "c": self._config, "u": steps, "m": [seen[u] for u in uids],
                             **({"n": next_uid} if next_uid else {}), **({"a": ask} if ask else {})},
                            separators=(",", ":"))
-        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(state.encode())).decode()
+        cursor = _CURSOR + base64.urlsafe_b64encode(zlib.compress(state.encode())).decode()
+        self._gave = (cursor, (validity, seen, next_uid, ask))
+        return cursor
 
     def _seen(self, cursor: str) -> tuple[int, dict[int, int], bool]:
         """The UIDVALIDITY a cursor saw, the message id of each UID it saw, 0 for one that is no record, and whether
-        the source file read the same then."""
+        the source file read the same then. One this connector just gave is kept for `_set`, which reads it next."""
+        if self._gave is not None and self._gave[0] == cursor:
+            return self._gave[1][0], self._gave[1][1], True
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError
@@ -350,6 +355,9 @@ class GmailConnector(Connector):
     def _set(self, cursor: str) -> tuple[int, str]:
         """The UID gmail said its next message would get when a cursor was made, 0 for none, and how `cursor_for`
         set it: "changes", "full", or "" for neither."""
+        gave, self._gave = self._gave, None  # given once, as the one who reads it changes it
+        if gave is not None and gave[0] == cursor:
+            return gave[1][2], gave[1][3] if gave[1][3] in ("changes", "full") else ""
         state = json.loads(zlib.decompress(base64.urlsafe_b64decode(cursor[len(_CURSOR):])))
         ask = state.get("a", "")
         return int(state.get("n") or 0), ask if ask in ("changes", "full") else ""

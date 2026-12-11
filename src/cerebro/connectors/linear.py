@@ -560,6 +560,7 @@ class LinearConnector(Connector):
         self._held_run: tuple[str, _Pass] | None = None
         config = json.dumps([source.extract, "", sorted(t.upper() for t in self.teams)])  # "": into
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
+        self._gave: tuple[str, Any] | None = None  # the cursor last given, and what it holds, not changed since
 
     # -- talking to the server
     def _call(self, tool: str, arguments: dict[str, Any]) -> Any:
@@ -846,9 +847,17 @@ class LinearConnector(Connector):
     def _cursor(self, seen: dict[str, str], current: dict[str, Any] | None = None, ask: str = "") -> str:
         state = json.dumps({"config": self._config, "seen": seen, "pass": current,
                             **({"ask": ask} if ask else {})}, sort_keys=True, separators=(",", ":"))
-        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(state.encode())).decode()
+        cursor = _CURSOR + base64.urlsafe_b64encode(zlib.compress(state.encode())).decode()
+        self._gave = (cursor, (seen, current, ask))
+        return cursor
+
+    def _given(self, cursor: str | None) -> tuple[dict[str, str], dict[str, Any] | None, str] | None:
+        """What the cursor this connector last gave holds, when `cursor` is that one."""
+        return self._gave[1] if self._gave is not None and self._gave[0] == cursor else None
 
     def _pass(self, cursor: str) -> dict[str, Any] | None:
+        if given := self._given(cursor):
+            return given[1]
         state = json.loads(zlib.decompress(base64.urlsafe_b64decode(cursor[len(_CURSOR):])))
         current = state.get("pass")
         if current is not None and not (isinstance(current, dict) and isinstance(current.get("queue"), list)
@@ -858,6 +867,8 @@ class LinearConnector(Connector):
         return current
 
     def _seen(self, cursor: str) -> tuple[dict[str, str], bool]:
+        if given := self._given(cursor):
+            return given[0], True
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError
@@ -889,6 +900,8 @@ class LinearConnector(Connector):
         """How `cursor_for` set a cursor: "changes", "full", or "" for neither."""
         if cursor is None:
             return ""
+        if given := self._given(cursor):
+            return given[2]
         ask = json.loads(zlib.decompress(base64.urlsafe_b64decode(cursor[len(_CURSOR):]))).get("ask", "")
         return ask if ask in ("changes", "full") else ""
 
@@ -900,6 +913,8 @@ class LinearConnector(Connector):
         notices: list[str] = []
         seen, same = self._seen(since) if since is not None else ({}, True)
         current = self._pass(since) if since is not None and same else None
+        ask = self._ask_of(since) if same else ""
+        self._gave = None  # what it held is this listing's to change now
         if not same:
             seen = {}  # the source file changed, so every record is listed anew
         if not self.teams:
@@ -908,7 +923,6 @@ class LinearConnector(Connector):
         floor = self._floor()
         if current is None:
             token = uuid.uuid4().hex[:12]  # names this pass, so its reads are kept for it alone
-            ask = self._ask_of(since) if same else ""
             if ask == "changes" and seen:  # what Linear changed since the latest time it gave, less the overlap
                 latest = max((when for when in map(_when, seen.values()) if when is not None), default=None)
                 if latest is not None:

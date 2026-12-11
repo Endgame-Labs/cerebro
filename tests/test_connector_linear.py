@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import zlib
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -921,3 +922,10 @@ def test_a_body_and_a_comment_are_cut_on_bytes_and_masked_before_while_the_mask_
     blob = "Log:\n" + json.dumps({f"k{n}": n for n in range(3000)}, separators=(",", ":"))
     assert len(_cut(blob, COMMENT_CAP).encode()) == COMMENT_CAP
     assert not swept(lambda text: _cut(text, COMMENT_CAP), COMMENT_CAP)
+
+
+def test_a_listing_reads_back_no_cursor_it_gave(connector: LinearConnector, monkeypatch: pytest.MonkeyPatch) -> None:
+    real, read = zlib.decompress, []
+    monkeypatch.setattr(zlib, "decompress", lambda data, *rest: read.append(data) or real(data, *rest))
+    first = connector.list()
+    assert first.more and every_page(connector, first.cursor).records and read == []
