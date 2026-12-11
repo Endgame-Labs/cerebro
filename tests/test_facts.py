@@ -550,7 +550,7 @@ def test_a_transcripts_cited_passages_reach_the_checks_with_their_speakers_and_a
     assert spoken["[1:02:06] Alex Kim <alex.kim@them.example> (their side): We will cancel the contract in May."] \
         == spoken["Legal has the letter ready."] == "Alex Kim"
     assert [v for k, v in spoken.items() if "Friday" in k] == ["Alexandra Catherine J. Whitfield"]
-    assert {v for k, v in spoken.items() if k.startswith("Sync Started:")} == {None}
+    assert {v for k, v in spoken.items() if k.startswith(("Started:", "Attendees:"))} == {None}
     earlier = [seen.split("Earlier text")[1].split("Passages:")[0] for seen in models.seen if "Earlier text" in seen]
     assert earlier and all("(our side): Point number" in text for text in earlier)
     asked = len(models.seen)

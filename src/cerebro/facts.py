@@ -1172,6 +1172,8 @@ class FactoidExtraction(Extraction):
                 self._retired[self._opened] = [getattr(self.app, name) for name in new]
                 for name, opened in new.items():
                     setattr(self.app, name, opened)
+                # the new index reads on the new store's connections, as Factoid's app sets it up when it opens
+                getattr(self.app.index, "_share", lambda store: None)(self.app.store)
                 self._opened, self._failed, new = self._opened + 1, False, {}
             mine = self._opened
             self._calls[mine] += 1

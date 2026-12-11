@@ -95,7 +95,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = "==8.5.1" },
-    { name = "factoid", specifier = "==0.1.37" },
+    { name = "factoid", specifier = "==0.1.39" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "keyring", specifier = ">=25.7.0" },
@@ -562,7 +562,7 @@ wheels = [
 
 [[package]]
 name = "factoid"
-version = "0.1.37"
+version = "0.1.39"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -571,9 +571,9 @@ dependencies = [
     { name = "numpy" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/92/ef/342bc01b2b84b6aa48aac041433e542e3f90fc58be3c627d055339137795/factoid-0.1.37.tar.gz", hash = "sha256:5504a44b857fcabbf2e20f0a8175dbe74d2d24e774395653fbdc7ea605abb734", size = 251345, upload-time = "2026-12-05T17:00:05.696Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4d/b2/0bac32817af02a993a05638958497a9e1227496b67937a939276b95047b9/factoid-0.1.39.tar.gz", hash = "sha256:1a4aa977c2e744b072eb022badce39c3cbf7b5f8da9f63d17704535fbca377fe", size = 285321, upload-time = "2026-12-11T00:49:58.362Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/6d/89596f7ec74e7bc25f11df5f994e7aa2ce24f99632f9982efee7ae859c2a/factoid-0.1.37-py3-none-any.whl", hash = "sha256:0c50d1571800d2c5589cdc86ce43cdde179e539902e64d1a3279d0c03b874034", size = 186370, upload-time = "2026-12-05T17:00:04.043Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/28/c08eaca9cc772af31449a6823bc3943cb63a07f44b893b2126d98f2f1606/factoid-0.1.39-py3-none-any.whl", hash = "sha256:c30ef8c9834cde1163043ae4751bd1454a8fdb820d7682d0bdb71909550de50f", size = 204616, upload-time = "2026-12-11T00:49:56.59Z" },
 ]
 
 [[package]]
