@@ -9,12 +9,15 @@ What changed in each release, newest first.
 - **`cerebro status` read each article for its grounding once for every agent that wrote on it.** It now reads each collection once. On 140 accounts 36 ms away, it takes 7.2 s where it took 32.7.
 - **A header Factoid sends a provider could be printed in the clear.** Factoid 0.1.38 adds the headers in a provider's `<PROVIDER>_HEADERS` variable, such as `FIREWORKS_HEADERS`, to its requests. A gateway that quoted one in an error had `cerebro serve` print it. Each value of those variables is now masked, as a key in the environment is. As with a key, Cerebro takes them only from the environment, never from Factoid's own key file.
 - **Cerebro runs on Factoid 0.1.40.** Factoid 0.1.38 changed how it extracts, so the same record can give somewhat different facts than it did on 0.1.12. On Postgres, Factoid now reads on up to 4 connections of its own beside its first, so one `cerebro serve` or `cerebro mcp` holds up to 9 connections to the database: 4 of Cerebro's and 5 of Factoid's.
+- **A tell answered only once its facts came out.** `tell` now answers once its words are kept and sorted, and Cerebro turns them into facts right after. On real models, `cerebro tools tell` printed its reply about 1.1 s after it started, where it took 2.9 to 5.5 s, and the command still waits for the facts before it exits. Read the record by its id to see its facts. If they don't come out, as when a model call fails or an MCP client ends its session before they are in, `cerebro status` lists the tell, and the next pass turns it into facts.
 
 ### Upgrading
 
 - The module `cerebro.evidence` is now `cerebro.gather`. Code that imports from the module, such as `from cerebro.evidence import gather`, now fails with `ModuleNotFoundError: No module named 'cerebro.evidence'`: import from `cerebro.gather` instead. An app's `from cerebro import evidence` still gives the decorator, unchanged.
 - A store class of your own may implement two new methods, each with a default that works. `ahead(*reads)` sends the reads a call makes together, and by default each read asks the store itself. A read after a write inside the block must see the write. `whole_write()` is a write whose nested writes need no undo point of their own, and by default it runs `exclusive()`.
 - `changed_since(cursor)` now must return your store's own cursor with what changed, even when it is below the one passed, as after a restore. Cerebro calls it after every MCP call that succeeds.
+- A tell's reply no longer lists `facts`, in Python (`TellResult.facts` is gone), over MCP, or from `POST /api/v1/tell`. Read the record by its id to get them once they're in. In Python, they're in once `with Cerebro(...)` ends or `close()` returns.
+- A tell's reply says its facts did not come out yet only when that is known before it answers, as with a spent cap or a missing key. When they fail after it answers, `cerebro status` lists the tell, and the next pass turns it into facts.
 
 ## 0.1.12
 

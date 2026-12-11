@@ -264,6 +264,11 @@ class Extraction:
         unless the layer sends more."""
         return record.body or ""
 
+    def held_back(self) -> str:
+        """Why an extraction would make no model call now, as a missing key or a spent cap does, said as its error
+        would say it, or "" when it would make one."""
+        return ""
+
     def dropped(self) -> dict[str, dict[str, Any]]:
         """The candidate facts this layer's checks dropped from each record at its last extraction, by
         `<source>/<record>`: how many, as `candidates`, and how many failed each check, as `why`. Only records that

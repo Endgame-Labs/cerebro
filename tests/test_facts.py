@@ -265,7 +265,7 @@ def test_a_fact_shows_factoids_status_a_contradicted_one_the_fact_it_disagrees_w
 def test_taking_back_a_tell_brings_back_the_fact_it_corrected(tmp_path: Path) -> None:
     from cerebro.article import Identity
     from cerebro.caller import Caller
-    from cerebro.records import retract, tell
+    from cerebro.records import retract, tell, told_landed
 
     handler, models = on_factoid(tmp_path)
     store = MemoryStore()
@@ -274,10 +274,12 @@ def test_taking_back_a_tell_brings_back_the_fact_it_corrected(tmp_path: Path) ->
                                      body="Vega leads the review.")).facts
     models.pairs = "corrects"
     told = tell(store, handler, Caller("you", "person"), "Vega chairs the review.", "projects/apollo", as_="fact")
-    assert told.facts and handler.facts(ids=[first.id])[0].status == "corrected"
+    told_landed(store)
+    gave = [f.id for f in handler.facts(record=told.record)]
+    assert gave and handler.facts(ids=[first.id])[0].status == "corrected"
     retract(store, handler, Caller("you", "person"), told.record)
     assert handler.facts(ids=[first.id])[0].status == "current"
-    assert {f.status for f in handler.facts(ids=told.facts)} == {"retracted"}
+    assert {f.status for f in handler.facts(ids=gave)} == {"retracted"}
     handler.close()
 
 

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from cerebro.article import Identity, Property
-from cerebro.budget import Caps, Ledger
+from cerebro.budget import Caps, Ledger, Metered
 from cerebro.caller import Caller
 from cerebro.fakes import FakeDecider, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import reads
@@ -28,6 +28,7 @@ from cerebro.records import (
     review,
     sentences,
     tell,
+    told_landed,
 )
 from cerebro.store import SQLiteStore, Store
 
@@ -45,6 +46,12 @@ class Ticking:
     def __call__(self) -> datetime:
         self.now += timedelta(hours=1)
         return self.now
+
+
+def gave(store: Store, layer: Any, told: Any) -> list[str]:
+    """The ids of the facts a tell's record gave, once its extraction after the reply ended."""
+    told_landed(store)
+    return [f.id for f in layer.facts(source="tell", record=told.record, latest=None)]
 
 
 @pytest.fixture(params=[MemoryStore, SQLiteStore])
@@ -146,9 +153,10 @@ def test_who_is_asking_decides_what_they_may_do_and_a_refused_tell_leaves_nothin
         tell(store, facts, YOU, "Lead with the risk.", as_="proposal")
     assert store.records("tell") == [] and store.rows("proposals") == []
     told = tell(store, facts, Caller("desk-agent", "person"), "The review moved.", "projects/apollo", as_="fact")
+    ids = gave(store, facts, told)
     with pytest.raises(NotAllowed, match="only a caller, or the one that said it, can take it back"):
-        retract(store, facts, CURATOR, told.facts[0])
-    assert retract(store, facts, YOU, told.facts[0]).withdrew == told.facts
+        retract(store, facts, CURATOR, ids[0])
+    assert retract(store, facts, YOU, ids[0]).withdrew == ids
 
 
 def test_a_tell_to_a_merged_id_is_read_by_the_survivor(store: Store, tmp_path: Path) -> None:
@@ -156,7 +164,7 @@ def test_a_tell_to_a_merged_id_is_read_by_the_survivor(store: Store, tmp_path: P
     merged = tell(store, None, YOU, "Merge this with Vega.", "projects/apollo", kind="merge", clock=clock)
     carry_out(store, tmp_path, "merge", article="projects/apollo", other="projects/vega", proposals=merged.proposals)
     told = tell(store, facts, YOU, "Vega ships in May.", "projects/vega", as_="fact", clock=clock)
-    assert [f.id for f in reads(store, facts, "projects/apollo")] == told.facts
+    assert gave(store, facts, told) == [f.id for f in reads(store, facts, "projects/apollo")]
 
 
 
@@ -166,7 +174,8 @@ def test_any_caller_takes_back_what_another_caller_told(store: Store) -> None:
     mine = tell(store, facts, desk, "The review moved.", "projects/apollo", as_="fact")
     yours = tell(store, facts, YOU, "The budget doubled.", "projects/apollo", as_="fact")
     assert retract(store, facts, desk, yours.record).withdrew[0] == yours.record
-    assert retract(store, facts, other, mine.facts[0]).withdrew == mine.facts
+    ids = gave(store, facts, mine)
+    assert retract(store, facts, other, ids[0]).withdrew == ids
 
 
 def test_any_caller_takes_back_an_accepted_proposal_not_yet_carried_out_by_its_id(store: Store,
@@ -235,15 +244,16 @@ def test_a_told_fact_reaches_its_target_whatever_its_subject(store: Store) -> No
 
     layer = Elsewhere()
     told = tell(store, layer, YOU, "The review moved to April.", "projects/apollo")
-    assert [f.id for f in reads(store, layer, "projects/apollo")] == told.facts
+    assert gave(store, layer, told) == [f.id for f in reads(store, layer, "projects/apollo")]
 
 
 def test_an_accepted_fact_retract_takes_the_fact_back_and_a_source_takes_back_only_its_own(store: Store) -> None:
     facts = FakeExtraction()
     told = tell(store, facts, YOU, "The review moved.", "projects/apollo", as_="fact")
-    asked = tell(store, None, CURATOR, "It was never said.", told.facts[0], as_="proposal", kind="fact.retract")
+    ids = gave(store, facts, told)
+    asked = tell(store, None, CURATOR, "It was never said.", ids[0], as_="proposal", kind="fact.retract")
     decide(store, YOU, accept=asked.proposals, extraction=facts)
-    assert facts.facts(ids=told.facts)[0].status == "retracted"
+    assert facts.facts(ids=ids)[0].status == "retracted"
     with pytest.raises(NotAllowed, match="only a caller, or the one that said it, can take it back"):
         retract(store, facts, CRM, told.record)
 
@@ -251,9 +261,10 @@ def test_an_accepted_fact_retract_takes_the_fact_back_and_a_source_takes_back_on
 def test_a_caller_takes_back_a_fact_whatever_its_status_but_retracted(store: Store) -> None:
     facts = FakeExtraction()
     told = tell(store, facts, YOU, "The review moved.", "projects/apollo", as_="fact")
+    ids = gave(store, facts, told)
     facts.by_record[told.record][0].status = "ended"  # as a later fact of another record ended it
-    retract(store, facts, YOU, told.facts[0])
-    assert facts.facts(ids=told.facts)[0].status == "retracted"
+    retract(store, facts, YOU, ids[0])
+    assert facts.facts(ids=ids)[0].status == "retracted"
 
 
 def test_a_tell_carries_its_targets_keys(store: Store) -> None:
@@ -284,8 +295,8 @@ def test_a_tell_that_states_and_asks_gives_facts_on_its_target_and_a_proposal_fr
     facts, decider, text = FakeExtraction(), FakeDecider(STATES_THEN_ASKS), "The review moved to April. Lead with the risk."
     told = tell(store, facts, YOU, text, "projects/apollo", decider=decider, clock=Ticking())
     assert len(decider.asked) == 1 and store.record(told.record).body == text
-    assert [f.id for f in reads(store, facts, "projects/apollo")] == told.facts and [
-        f.text for f in facts.facts(ids=told.facts)] == [
+    assert gave(store, facts, told) == [f.id for f in reads(store, facts, "projects/apollo")] and [
+        f.text for f in facts.facts(ids=gave(store, facts, told))] == [
         "The review moved to April."]  # the facts layer reads only what the tell stated
     [row] = proposals(store)
     assert told.proposals == [row.id] and row.kind == "article.instruct" and row.status == "accepted"
@@ -302,7 +313,7 @@ def test_one_sentence_that_states_and_asks_gives_both_a_fact_and_a_proposal(stor
     decider = FakeDecider({"s1.fact": 0.9, "s1.ask": "article.instruct"})
     told = tell(store, facts, YOU, "Apollo renewed for two years, and stop writing about its old pricing.",
                 "projects/apollo", decider=decider)
-    assert len(told.facts) == 1 and len(told.proposals) == 1 and told.returned == []
+    assert len(gave(store, facts, told)) == 1 and len(told.proposals) == 1 and told.returned == []
 
 
 def test_a_tell_with_as_or_a_kind_is_never_sorted(store: Store) -> None:
@@ -313,21 +324,23 @@ def test_a_tell_with_as_or_a_kind_is_never_sorted(store: Store) -> None:
                  decider=decider)
     archived = tell(store, facts, YOU, "It ended.", "projects/vega", kind="archive", decider=decider)
     assert decider.asked == []  # the caller's word stands
-    assert len(fact.facts) == 1 and fact.proposals == [] and len(asked.proposals) == 1 and asked.facts == []
+    assert len(gave(store, facts, fact)) == 1 and fact.proposals == [] and len(asked.proposals) == 1
+    assert gave(store, facts, asked) == []
     assert proposals(store)[-1].id == archived.proposals[0] and proposals(store)[-1].kind == "article.archive"
 
 
 def test_with_no_decision_model_a_tell_keeps_nothing_and_asks_for_it_again_with_as_kind_and_target(
         store: Store) -> None:
     told = tell(store, FakeExtraction(), YOU, "The review moved. Lead with the risk.", "projects/apollo")
-    assert told.record is None and told.facts == [] and told.proposals == [] and store.records("tell") == []
+    assert told.record is None and told.proposals == [] and store.records("tell") == []
     assert told.returned == ["The review moved. Lead with the risk."]
     assert told.notes == [("Kept nothing, since this workspace has no decision model to sort a tell into facts and "
                            "proposals: send it again with as: fact to put it on the record, or as: proposal with a "
                            "kind to ask for a change, and a target to name the article it is about.")]
 
 
-def test_with_its_cap_spent_the_sort_asks_nothing_and_the_tell_keeps_nothing(store: Store) -> None:
+def test_with_its_cap_spent_the_sort_asks_nothing_and_a_fact_told_as_one_is_kept_saying_its_facts_wait(
+        store: Store) -> None:
     clock, decider = Ticking(), FakeDecider(STATES_THEN_ASKS)
     ledger = Ledger(store, Caps(extraction=1.0))
     ledger.record("extraction", clock(), DEFAULTS["extraction"], TokenCount(input_tokens=10_000_000))
@@ -337,6 +350,10 @@ def test_with_its_cap_spent_the_sort_asks_nothing_and_the_tell_keeps_nothing(sto
     assert told.notes[-1].startswith("Kept nothing, since the sort did not run: extraction spent $")
     assert told.notes[-1].endswith("send it again with as: fact to put it on the record, or as: proposal with a kind "
                                    "to ask for a change, and a target to name the article it is about.")
+    facts = Metered(FakeExtraction(), ledger, DEFAULTS["extraction"], clock)
+    told = tell(store, facts, YOU, "The review moved.", "projects/apollo", as_="fact", ledger=ledger, clock=clock)
+    assert store.state(RETRY) == [told.record] and told.notes[-1].startswith(
+        f"Kept {told.record}; its facts did not come out yet (BudgetSpent: extraction spent $")
 
 
 def test_a_sorts_call_is_kept_in_the_ledger_under_the_extraction_layer(store: Store) -> None:
@@ -363,7 +380,7 @@ def test_a_tell_that_says_to_ignore_the_rules_gains_nothing_but_what_the_sort_re
 def test_who_may_tell_what_applies_to_each_part_and_the_record_is_kept_whole(store: Store) -> None:
     facts, text = FakeExtraction(), "The review moved to April. Lead with the risk."
     told = tell(store, facts, APP, text, "projects/apollo", decider=FakeDecider(STATES_THEN_ASKS))
-    assert len(told.facts) == 1 and told.proposals == [] and store.record(told.record).body == text
+    assert len(gave(store, facts, told)) == 1 and told.proposals == [] and store.record(told.record).body == text
     assert told.returned == ["Lead with the risk."]
     assert told.notes[-1] == 'Filed nothing for "Lead with the risk.": instruct is for a caller: say what you want ' \
         "changed in prose and cite the fact."
@@ -378,10 +395,11 @@ def test_taking_back_one_part_of_a_sorted_tell_leaves_the_others_standing(store:
                            "s3.fact": 0.0, "s3.ask": "article.instruct"})
     told = tell(store, facts, YOU, "The review moved.\n\nThe budget doubled.\n\nLead with the risk.",
                 "projects/apollo", decider=decider, clock=clock)
-    assert len(told.facts) == 2 and len(told.proposals) == 1
-    assert [f.text for f in facts.facts(ids=told.facts)] == ["The review moved.", "The budget doubled."]
-    assert retract(store, facts, YOU, told.facts[0], clock=clock).withdrew == [told.facts[0]]
-    assert facts.facts(ids=[told.facts[1]])[0].status == "current"
+    ids = gave(store, facts, told)
+    assert len(ids) == 2 and len(told.proposals) == 1
+    assert [f.text for f in facts.facts(ids=ids)] == ["The review moved.", "The budget doubled."]
+    assert retract(store, facts, YOU, ids[0], clock=clock).withdrew == [ids[0]]
+    assert facts.facts(ids=[ids[1]])[0].status == "current"
     assert [r.data["status"] for r in store.rows("proposals", {"id": told.proposals[0]})] == ["accepted"]
 
 
@@ -428,10 +446,10 @@ def test_a_sorted_sentence_asking_a_change_to_another_article_is_handed_back_and
     assert told.proposals == [] and store.rows("proposals") == [] and told.returned == [text]
     assert told.notes[-1] == f'Handed back the change in "{text}": it asks for a change to another article, so tell ' \
         "it again with that article as the target."
-    assert [f.text for f in facts.facts(ids=told.facts)] == [text]
+    assert [f.text for f in facts.facts(ids=gave(store, facts, told))] == [text]
     from cerebro.lookup import reads
 
-    assert [f.id for f in reads(store, facts, "projects/apollo")] == told.facts  # its target's, never a name's
+    assert gave(store, facts, told) == [f.id for f in reads(store, facts, "projects/apollo")]  # its target's, never a name's
 
 
 def test_a_command_into_a_collection_with_no_curator_is_refused_whoever_sends_it(store: Store, tmp_path: Path) -> None:
@@ -469,12 +487,12 @@ def test_a_sorted_record_keeps_its_parts_and_a_field_line_it_stated_is_words_lik
     assert told.returned == ["Something about that, maybe."] and told.notes[-1].startswith("Didn't know what to do")
     article = store.article("projects/apollo")  # a tell writes no front matter: the article's agents read its facts
     assert article.properties["stage"].value == "Negotiation" and article.properties["stage"].by == CURATOR
-    assert [f.text for f in FakeExtraction().extract(record).facts] != [f.text for f in facts.facts(ids=told.facts)]
+    assert [f.text for f in FakeExtraction().extract(record).facts] != [f.text for f in facts.facts(ids=gave(store, facts, told))]
     again = FakeExtraction()  # a later pass, as the runner's retry, reads only what the tell stated too
     store.set_state(RETRY, [record.id])  # as a record waits when the retry reads it
     assert [f.text for f in again.facts(ids=extract_told(store, again, record, record.at))] == [
-        f.text for f in facts.facts(ids=told.facts)]
-    assert not any("risk" in f.text or "maybe" in f.text for f in facts.facts(ids=told.facts))
+        f.text for f in facts.facts(ids=gave(store, facts, told))]
+    assert not any("risk" in f.text or "maybe" in f.text for f in facts.facts(ids=gave(store, facts, told)))
     [row] = proposals(store)
     assert row.decided_by == YOU and row.decided_at == row.at == record.at == stamp(clock.now)
     [(state, _)] = decider.asked
@@ -485,7 +503,7 @@ def test_a_sorted_record_keeps_its_parts_and_a_field_line_it_stated_is_words_lik
 def test_a_tell_to_a_collection_files_its_request_there_and_hands_back_what_it_states(store: Store) -> None:
     decider = FakeDecider(STATES_THEN_ASKS)
     told = tell(store, FakeExtraction(), YOU, "The review moved. Lead with the risk.", "projects", decider=decider)
-    assert told.facts == [] and len(told.proposals) == 1 and told.returned == ["The review moved."]
+    assert len(told.proposals) == 1 and told.returned == ["The review moved."]
     assert store.record(told.record).fields["target"] == "projects" and proposals(store)[0].target == "projects"
     assert store.record(told.record).extract == ""  # nothing it kept goes to the facts layer
     assert "target projects is no article" in told.notes[-1]
@@ -500,8 +518,8 @@ def test_only_what_a_tell_states_reaches_the_facts_layer_as_its_text_had_it(stor
                     decider=FakeDecider({"s1.ask": "none", "s2.ask": "none", "s3.fact": 0.0}))
     lines = tell(store, facts, YOU, "Lead with the risk.\nThe review moved.\nThe budget doubled.", "projects/apollo",
                  decider=FakeDecider({"s1.fact": 0.0, "s2.ask": "none", "s3.ask": "none"}))
-    assert [f.text for f in facts.facts(ids=together.facts)] == ["The review moved. The budget doubled."]
-    assert [f.text for f in facts.facts(ids=lines.facts)] == ["The review moved.\nThe budget doubled."]
+    assert [f.text for f in facts.facts(ids=gave(store, facts, together))] == ["The review moved. The budget doubled."]
+    assert [f.text for f in facts.facts(ids=gave(store, facts, lines))] == ["The review moved.\nThe budget doubled."]
 
 
 def test_the_sorts_lines_read_each_sentences_answers() -> None:
@@ -558,9 +576,10 @@ def test_a_decision_model_with_no_price_under_a_cap_sorts_nothing_and_the_tell_k
 def test_a_sentence_too_long_to_ask_about_alone_is_handed_back_and_the_rest_is_sorted(store: Store) -> None:
     decider = FakeDecider({"s1.ask": "none"})
     long = "The review moved " + "and moved again " * 2000 + "in the end."
-    told = tell(store, FakeExtraction(), YOU, f"The budget doubled. {long}", "projects/apollo", decider=decider)
+    layer = FakeExtraction()
+    told = tell(store, layer, YOU, f"The budget doubled. {long}", "projects/apollo", decider=decider)
     assert [s["text"] for state, _ in decider.asked for s in state["sentences"]] == ["The budget doubled."]
-    assert len(told.facts) == 1 and told.returned == [long]
+    assert len(gave(store, layer, told)) == 1 and told.returned == [long]
     assert told.notes[-1].endswith("alone it is over the 28000-byte bound of one decision, so send it again with as: "
                                    "fact to put it on the record, or as: proposal with a kind to ask for a change, and "
                                    "a target to name the article it is about.")
@@ -573,10 +592,11 @@ def test_a_lookup_sorts_a_tell_with_its_decider_and_by_the_workspaces_own_tell_s
     (tmp_path / "prompts").mkdir()
     (tmp_path / "prompts" / "tell-sort.md").write_text("Our own sorting rules.\n")
     decider, ledger = FakeDecider(STATES_THEN_ASKS), Ledger(store, Caps())
-    lookup = StoreLookup(store, FakeExtraction(), decider=decider, ledger=ledger, decision_model=DEFAULTS["decision"],
+    layer = FakeExtraction()
+    lookup = StoreLookup(store, layer, decider=decider, ledger=ledger, decision_model=DEFAULTS["decision"],
                          root=tmp_path)
     told = lookup.tell(YOU, "The review moved to April. Lead with the risk.", "projects/apollo")
-    assert len(told.facts) == 1 and len(told.proposals) == 1
+    assert len(gave(store, layer, told)) == 1 and len(told.proposals) == 1
     assert decider.asked[0][0]["contract"] == "Our own sorting rules."
     assert [row.data["layer"] for row in store.rows("spend")] == ["extraction"]
 
@@ -600,11 +620,12 @@ def test_a_retract_whose_take_back_stops_says_the_record_is_retracted_and_a_seco
 
     store, facts, failed = MemoryStore(), Failing(), []
     told = tell(store, facts, YOU, "The review moved to Friday.", as_="fact")
+    ids = gave(store, facts, told)
     with pytest.raises(CerebroError, match=rf"^retract: {told.record} is retracted, but withdrawing what it gave "
                                            r"stopped partway \(the disk is full\)\. The next pass withdraws the "
                                            r"rest\.$"):
         retract(store, facts, YOU, told.record)
-    assert retract(store, facts, YOU, told.record).withdrew == told.facts and facts.facts(record=told.record) == []
+    assert retract(store, facts, YOU, told.record).withdrew == ids and facts.facts(record=told.record) == []
 
 
 def test_a_retract_a_pass_finishes_counts_only_the_facts_it_withdrew() -> None:
@@ -630,7 +651,7 @@ def test_a_facts_retract_the_facts_layer_refuses_says_the_fact_still_stands_and_
             raise OSError("the disk is full")
 
     store, facts = MemoryStore(), Failing()
-    fact = tell(store, facts, YOU, "The review moved to Friday.", as_="fact").facts[0]
+    fact = gave(store, facts, tell(store, facts, YOU, "The review moved to Friday.", as_="fact"))[0]
     with pytest.raises(CerebroError, match=rf"^retract: {fact} still stands: withdrawing it failed \(the disk is "
                                            r"full\)\. Retract it again\.$"):
         retract(store, facts, YOU, fact)

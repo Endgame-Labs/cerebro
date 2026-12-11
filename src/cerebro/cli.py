@@ -55,6 +55,7 @@ INTERVAL = 30  # seconds between passes under serve, unless settings.yaml says s
 APPROVE = ("Approve one article's run past today's compilation budget. An article built from parts is one run, and "
            "each agent in it still stops at its own budget.")
 JOIN = 8.0  # seconds from a stop's signal to the end of its wait for the pass under way: what is left of a supervisor's 10 ends it
+CLOSED = "stopped   no request is open and no pass is under way"  # how a stop of serve ends when it cut nothing
 
 
 def open_workspace(root: Path | None) -> Cerebro:
@@ -4542,6 +4543,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     from .budget import stop as stop_calls
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
+    from .records import told_landed
     from .runner import let_go, run_forever
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback
 
@@ -4688,6 +4690,8 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
             ending(1 if failed else 130, why)  # the pass outlasted its grace: the process ends now
         if server and server[0].calls.running():
             ending(1 if failed else 0, why)  # a tool call the stop could not cancel, its caller cut off already
+        if not told_landed(workspace.store, left()):  # a tell's facts the stop could not cancel: the next pass's
+            ending(1 if failed else 0, why or ("" if cut() else CLOSED))
         for number, handler in previous.items():  # after a stop, a further signal ends the process by itself
             ending_by = not failed and handler in (signal.SIG_DFL, signal.default_int_handler)
             signal.signal(number, signal.SIG_DFL if ending_by else handler)
@@ -4697,7 +4701,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     elif lock is not None:
         lock.release()
     let_go(workspace)  # serve's own lease too, so a store another machine shares is free to upgrade at once
-    for line in cut() or ["stopped   no request is open and no pass is under way"]:
+    for line in cut() or [CLOSED]:
         say(line)
 
 

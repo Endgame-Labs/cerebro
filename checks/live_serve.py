@@ -179,10 +179,10 @@ def client_half(url: str, token: str, revoke: Any, logs: Any, store_file: Path |
 
     was = written(call(url, token, "read", {"ids": [ARTICLE]}))[0]
     told = call(url, token, "tell", {"text": TOLD, "target": ARTICLE, "as": "fact"})
-    check(bool(told.get("facts")), "a tell over HTTP gives a fact", f"record {told.get('record')}, "
-          f"facts {told.get('facts')}")
+    gave = told_facts(url, token, told.get("record"))
+    check(bool(gave), "a tell over HTTP gives a fact", f"record {told.get('record')}, facts {gave}")
     found = call(url, token, "find", {"name": "Launch"})
-    fact = (told.get("facts") or [""])[0]
+    fact = (gave or [""])[0]
     body, now, linked, began = "", was, [], time.monotonic()
     while time.monotonic() - began < WAIT:
         now, body = written(call(url, token, "read", {"ids": [ARTICLE]}))
@@ -276,6 +276,16 @@ def plain(data: Any) -> str:
     return IDS.sub(lambda m: f"{m.group(1)}_*", json.dumps(data, sort_keys=True))
 
 
+def told_facts(url: str, token: str, record: str | None) -> list[str]:
+    """The ids of the facts a tell's record gave, read back by its id, since they come out after the tell answers."""
+    began = time.monotonic()
+    while record and time.monotonic() - began < 60:
+        if facts := [fact["id"] for fact in call(url, token, "read", {"ids": [record]}).get("facts", [])]:
+            return facts
+        time.sleep(1)
+    return []
+
+
 def api_post(base: str, token: str, op: str, args: dict[str, Any]) -> httpx.Response:
     return httpx.post(f"{base}/api/v1/{op}", json=args, headers={"Authorization": f"Bearer {token}"}, timeout=180)
 
@@ -358,11 +368,12 @@ def api_half(url: str, token: str, origins: tuple[str, str] | None) -> None:
     told_api = answered.json()
     told_mcp = call(url, token, "tell", text | {"text": "The launch checklist now has an owner for the refunds review."})
     replies.append(answered)
-    check(answered.status_code == 200 and sorted(told_api) == sorted(told_mcp) and told_api.get("facts")
-          and told_mcp.get("facts") and not told_api.get("proposals") and not told_mcp.get("proposals"),
+    gave = {road: told_facts(url, token, told.get("record")) for road, told in (("api", told_api), ("mcp", told_mcp))}
+    check(answered.status_code == 200 and sorted(told_api) == sorted(told_mcp) and gave["api"] and gave["mcp"]
+          and not told_api.get("proposals") and not told_mcp.get("proposals"),
           "tell through the API gives what MCP gives, each its own record and facts",
-          f"api {told_api.get('record')} with {len(told_api.get('facts', []))} facts, mcp {told_mcp.get('record')} "
-          f"with {len(told_mcp.get('facts', []))}")
+          f"api {told_api.get('record')} with {len(gave['api'])} facts, mcp {told_mcp.get('record')} "
+          f"with {len(gave['mcp'])}")
     decided = api_post(base, token, "decide", {"reject": [{"id": WAITING[0], "reason": "not yet"}]})
     replies.append(decided)
     over_mcp = call(url, token, "decide", {"reject": [{"id": WAITING[1], "reason": "not yet"}]})

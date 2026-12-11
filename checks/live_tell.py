@@ -43,7 +43,7 @@ from cerebro.compile import INBOX
 from cerebro.facts import FACTOID_DECISION
 from cerebro.lookup import reads
 from cerebro.models import Decider, Decision, TokenCount, cost
-from cerebro.records import sentences
+from cerebro.records import sentences, told_landed
 
 BOTH = "Acme renewed for two years, and stop writing about their old pricing."
 STATES = "Lena Park took over the payments review from Tomas Weber on 18 November."
@@ -135,8 +135,11 @@ def tell(workspace: Cerebro, recording: Recording, text: str, target: str | None
     requests the sort made."""
     before, spent = len(recording.asked), workspace.ledger.spent(workspace.clock())
     args = {"text": text} | ({"target": target} if target else {})
-    told = {"facts": [], "proposals": [], "returned": [], "notes": [], "record": None} | \
+    told = {"proposals": [], "returned": [], "notes": [], "record": None} | \
         call(workspace, "tell", args)  # a reply leaves out each empty field
+    told_landed(workspace.store)  # its facts come out after it answers, and close waits for them as this does
+    told["facts"] = [f.id for f in workspace.extraction.facts(source="tell", record=told["record"])] \
+        if told["record"] else []
     requests = recording.asked[before:]
     print(f"\ntell {text[:90]!r}{'...' if len(text) > 90 else ''}")
     for said, decision in requests:

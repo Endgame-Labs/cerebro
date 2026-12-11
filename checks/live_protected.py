@@ -32,6 +32,7 @@ from cerebro import scaffold
 from cerebro.app import Cerebro
 from cerebro.article import Identity, fields, protected
 from cerebro.caller import Caller
+from cerebro.records import told_landed
 
 YOU = Caller("you", "person")
 ARTICLE = "things/beta"
@@ -67,6 +68,7 @@ def admitted(workspace: Cerebro) -> None:
     """The article as a curator would admit it, and the note a person told."""
     workspace.store.create(Identity(ARTICLE, "things", "Beta"))
     workspace.tell(YOU, NOTE, ARTICLE, as_="fact")
+    told_landed(workspace.store)  # its facts come out after it answers, and the writer must read them
 
 
 def scripted() -> Any:

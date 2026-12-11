@@ -23,10 +23,11 @@ import html
 import json
 import os
 import re
+import signal
 import sys
 import threading
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Self
@@ -40,6 +41,7 @@ from .apps import App, Exposed, bind, check_apps, collect
 from .article import Identity, made_by_its_agent, pending
 from .bridge import Bridge, Refused
 from .budget import LAYERS, Held, Ledger, Metered, Spend
+from .budget import stop as stop_calls
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
@@ -93,7 +95,7 @@ from .project import (
     read_ours,
 )
 from .reach import depth_of, reach_of, reads_of, unread_first
-from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
+from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_landed, told_waiting
 from .reply import outside
 from .rerank import RERANK_CALL_SECONDS, DecisionReranker, read_rerank
 from .run import (
@@ -442,6 +444,24 @@ def login_secrets(logins: Mapping[str, Callable[[str], list[str]]], name: str, v
 
 
 
+@contextlib.contextmanager
+def _ended_quietly_on_terminate() -> Iterator[None]:
+    """End the process with status 0 and no line on a SIGTERM in the block, as serve's stop does, where this thread
+    may set a signal's handler."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def end(number: int, frame: Any) -> None:
+        raise SystemExit(0)
+
+    previous = signal.signal(signal.SIGTERM, end)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 class Cerebro:
     """One workspace, loaded from its folder. It loads only when `trusted` is True or its owner trusts it, as `trust`
     says: an untrusted folder is refused in one line, before anything of it is read or run."""
@@ -652,7 +672,14 @@ class Cerebro:
 
     def close(self) -> None:
         """Close the store, the Factoid app the workspace built, if it built one, every MCP session a source opened, and
-        the HTTP client if one was opened here."""
+        the HTTP client if one was opened here, once the facts of the tells it answered have come out."""
+        with _ended_quietly_on_terminate():  # as an MCP client ends a session: 2 s after it closes the input
+            try:
+                told_landed(self.store)
+            except BaseException:  # a Ctrl-C or SIGTERM: no model call starts after it, and the tell waits for a pass
+                stop_calls(self.store)
+                told_landed(self.store)  # each call under way keeps its spend, and its claim is given back
+                raise
         if self._own_extraction and self.extraction is not None:
             self.extraction.close()  # type: ignore[attr-defined]
         landed(self.store)  # the request log rows still being written land before the store closes

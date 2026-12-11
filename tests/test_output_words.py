@@ -807,34 +807,20 @@ def test_reviews_lines_for_a_line_that_cannot_land_a_value_that_names_nothing_an
 
 
 def test_what_a_tell_whose_facts_wait_says_has_no_section_brain_or_page(tmp_path: Path) -> None:
-    from test_tell_retry import SAID, YOU, RetractFails, in_memory, telling, told
+    from test_tell_retry import SAID, YOU, in_memory
 
-    words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
-    said = []
-    (tmp_path / "waiting").mkdir()
-    (tmp_path / "taken").mkdir()
-    waiting = in_memory(tmp_path / "waiting", None)
-    said += waiting.tell(YOU, SAID, "projects/harbor", "fact").notes
-    layer = RetractFails(RuntimeError("the facts layer is down"), 1)
-    taken = in_memory(tmp_path / "taken", layer)
-    thread, out = telling(taken)
-    assert layer.started.wait(10)
-    taken.retract(YOU, told(taken), "said in error")
-    layer.go.set()
-    thread.join(10)
-    said += out[0].notes
+    workspace = in_memory(tmp_path, None)
+    said = workspace.tell(YOU, SAID, "projects/harbor", "fact").notes
+    said += workspace.call(YOU, "read", {"ids": [said[0].split()[1].rstrip(";")]})["warnings"]
     assert any("its facts did not come out yet" in n for n in said)
-    assert any("taken back while its facts came out" in n for n in said)
-    assert not [n for n in said if words.search(n)]
+    assert any("is kept, and its facts have not come out yet" in n for n in said)
+    assert not [n for n in said if re.search(r"\b(sections?|brains?|pages?)\b", n, re.IGNORECASE)]
 
 
 def test_the_underived_row_of_status_and_a_pass_that_leaves_a_claimed_tell_say_no_section_brain_or_page(
         tmp_path: Path, monkeypatch: Any) -> None:
     from test_tell_retry import SAID, YOU, harbor, in_memory, make_workspace
     from test_tell_waiting import Down, kept
-
-    from cerebro.fakes import FakeExtraction
-    from cerebro.records import Claimed
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     harbor(tmp_path)
@@ -848,13 +834,7 @@ def test_the_underived_row_of_status_and_a_pass_that_leaves_a_claimed_tell_say_n
     monkeypatch.setattr("os.kill", lambda pid, signal: (_ for _ in ()).throw(PermissionError(1, "refused")))
     said += held.run_once(agents=False).skipped.values()
     monkeypatch.undo()
-
-    def lost(*args: Any, **options: Any) -> list[str]:
-        raise Claimed("taken over")
-
-    monkeypatch.setattr("cerebro.records.extract_told", lost)
-    said += in_memory(tmp_path / "held", FakeExtraction()).tell(YOU, SAID, "projects/harbor", "fact").notes
-    assert len(said) == 3 and not [line for line in said if words.search(line)]
+    assert len(said) == 2 and not [line for line in said if words.search(line)]
 
 
 def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no_section_brain_or_page() -> None:
@@ -862,7 +842,7 @@ def test_the_lines_a_stop_of_serve_says_and_the_refusal_of_a_stopped_call_say_no
 
     from cerebro import cli, mcp, runner
 
-    lines = [*cli._cut_lines(1, 0), *cli._cut_lines(2, 3), mcp.STOPPED_NOTHING, mcp.STOPPED_WROTE]
+    lines = [*cli._cut_lines(1, 0), *cli._cut_lines(2, 3), cli.CLOSED, mcp.STOPPED_NOTHING, mcp.STOPPED_WROTE]
     spelled = inspect.getsource(cli._serving) + inspect.getsource(runner._lease)
     lines += re.findall(r'"(stopped   [^"]*|note      [^"]*|the store is locked[^"]*)"', spelled)
     assert len(lines) >= 9, lines
@@ -998,23 +978,6 @@ def test_the_lines_said_of_runs_that_did_not_finish_say_no_section_brain_or_page
                     "Daily compilation budget: cap is now $500.00, so compilation calls resume"):
         assert any(wording in line for line in seen), (wording, seen)
     assert not [line for line in seen if words.search(line) or WORDS.search(line)], seen
-
-
-def test_what_a_tell_whose_claim_was_taken_over_says_has_no_section_brain_or_page(tmp_path: Path) -> None:
-    from test_tell_retry import YOU, in_memory
-    from test_tell_waiting import TWO, Fresh, lapsed, taken_over
-
-    from cerebro.records import retract
-
-    said = []
-    for name, act in [("over", lambda workspace, layer: taken_over(workspace, layer)),
-                      ("back", lambda workspace, layer: retract(workspace.store, layer, YOU, lapsed(workspace), "in error"))]:
-        (tmp_path / name).mkdir()
-        layer = Fresh()
-        workspace = in_memory(tmp_path / name, layer)
-        layer.before = lambda workspace=workspace, layer=layer, act=act: act(workspace, layer)
-        said += workspace.tell(YOU, TWO, "projects/harbor", "fact").notes
-    assert len(said) == 2 and not [n for n in said if re.search(r"\b(sections?|brains?|pages?)\b", n, re.IGNORECASE)]
 
 
 def test_a_busy_or_closed_stores_line_and_the_search_behind_note_say_no_section_brain_or_page() -> None:

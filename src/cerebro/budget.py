@@ -756,6 +756,15 @@ class Metered(Extraction):
     def sent(self, record: Record) -> str:
         return self.handler.sent(record)
 
+    def held_back(self) -> str:
+        if why := self.lacking():
+            return f"ExtractionFailed: {why}"
+        try:
+            self.ledger.check("extraction", self.clock(), self.model)
+        except BudgetSpent as error:
+            return f"{type(error).__name__}: {error}"
+        return ""
+
     def facts(self, **filters: Any) -> list[Fact]:
         return self.handler.facts(**filters)
 

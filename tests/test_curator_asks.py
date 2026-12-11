@@ -179,7 +179,7 @@ def test_admit_instructions_wait_with_an_admit_a_caller_decides(store: Store, tm
 
 def test_a_keyless_article_reads_a_tell_to_it_and_no_records_facts(store: Store, tmp_path: Path) -> None:
     from cerebro.lookup import reads
-    from cerebro.records import tell
+    from cerebro.records import tell, told_landed
 
     _, replies = curate(store, agent("people"), [("admit", {
         "article": "people/kim-vale", "frontmatter": {"title": "Kim Vale"}, "reason": "on three calls"})], tmp_path)
@@ -187,6 +187,7 @@ def test_a_keyless_article_reads_a_tell_to_it_and_no_records_facts(store: Store,
     extraction = FakeExtraction()
     extraction.extract(Record(id="003A", source="crm", revision="1", body="Kim Vale moved the review."))
     tell(store, extraction, YOU, "Kim Vale leads the review.", "people/kim-vale", as_="fact")
+    told_landed(store)
     assert [f.text for f in reads(store, extraction, "people/kim-vale")] == ["Kim Vale leads the review."]
 
 
