@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1401,6 +1402,41 @@ def test_a_retract_that_lands_while_a_pass_reads_its_kept_record_leaves_nothing_
     passed = cerebro.run_once()
     assert (passed.read, passed.extracted, passed.retracted) == (0, 0, 1)
     assert f"item/{kept.id}: record {kept.id} was retracted, so the facts read from it are withdrawn" in passed.notices
+    assert extraction.facts(record=kept.id) == []
+
+
+def test_a_retract_that_lands_mid_read_is_taken_back_with_the_store_free_and_a_crash_leaves_it_for_the_next_pass(
+        tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+
+    you, held, wrote = Caller("you", "person"), {}, threading.Event()
+
+    class Crash(BaseException):
+        """The process ends."""
+
+    class Racing(FakeExtraction):
+        def extract(self, record: Record) -> Any:
+            if not held:
+                held["retract"] = cerebro.retract(you, record.id, "wrong")
+            return super().extract(record)
+
+        def retract(self, fact_id: str) -> None:
+            if not held.get("crashed"):
+                held["crashed"] = True
+                writer = threading.Thread(target=lambda: (cerebro.store.set_state("beside", 1), wrote.set()))
+                writer.start()
+                writer.join(10)
+                held["landed"] = wrote.is_set()  # another writer landed while the facts were taken back
+                raise Crash
+            super().retract(fact_id)
+
+    extraction = Racing(names=["Alder"])
+    cerebro = kept_items(tmp_path, extraction)
+    kept = cerebro.handle.keep(you, "item", "Alder opens at eight.", {"collection": "items"})
+    with pytest.raises(Crash):
+        cerebro.run_once()
+    assert held["landed"] and extraction.facts(record=kept.id)
+    cerebro.run_once()
     assert extraction.facts(record=kept.id) == []
 
 

@@ -1968,13 +1968,13 @@ def _extract_kept(workspace: Cerebro, result: PassResult) -> list[tuple[Fact, Re
     with workspace.store.exclusive():  # waits for a tell's or a decide's write, so a retract filed in it is read here
         late = retracted_records(workspace.store) if landed else {}
         overtaken = {r.id: r for _, r in landed if was_retracted(r, late)}  # a retract landed while it was read
-        for record in overtaken.values():
-            if not _withdraw_retracted(workspace, record, result):
-                waiting.append(record.id)
-        # only what this pass handled leaves the lists, and the cursor only moves on
+        # only what this pass handled leaves the lists, and the cursor only moves on; one overtaken waits on the list
+        # until its facts are taken back below
         update_state(workspace.store, KEPT_CURSOR, lambda now: max(now or 0, later))
         update_state(workspace.store, KEPT_FAILED, lambda now: list(dict.fromkeys(
-            [*(id for id in now or [] if id not in handled), *waiting])))
+            [*(id for id in now or [] if id not in handled), *waiting, *overtaken])))
+    if taken_back := [id for id, record in overtaken.items() if _withdraw_retracted(workspace, record, result)]:
+        update_state(workspace.store, KEPT_FAILED, lambda now: [id for id in now or [] if id not in taken_back])
     result.read -= len(overtaken)
     result.extracted -= sum(r.id in overtaken for _, r in landed)
     return [(f, r) for f, r in landed if r.id not in overtaken]
