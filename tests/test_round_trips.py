@@ -302,3 +302,36 @@ def test_a_pass_that_finds_nothing_new_makes_no_more_store_calls_for_more_facts_
         two = settled(range(2), range(2))
         assert two <= 202 and settled(range(2), range(2, 8)) <= two  # 2 facts an article, then 8: no more calls
         assert settled(range(2, 6), range(8)) <= two + 4 * 41  # at most 41 calls for each article more
+
+
+def test_a_query_of_facts_makes_no_more_calls_on_factoids_store_for_more_disputed_or_retired_facts(
+        root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    models = ScriptedModels()
+    monkeypatch.setattr("cerebro.app.FactoidExtraction",
+                        lambda *args, **kwargs: FactoidExtraction(*args, client=models, **kwargs))
+
+    def queried(parts: range) -> tuple[int, set[str]]:
+        """Factoid's calls of a query of every save once each of `parts` has a fact disputed and one retired."""
+        with Cerebro(root, clock=lambda: NOW) as workspace:
+            for p in parts:
+                for n, (pairs, said) in enumerate((("unrelated", f"Orla leads review {p}."),
+                                                   ("contradicts", f"Orla skips review {p}."),
+                                                   ("unrelated", f"Bram hosts tour {p}."),
+                                                   ("supersedes", f"Bram now runs tour {p}."))):
+                    models.pairs = pairs
+                    workspace.extraction.extract(Record(id=f"r{p}-{n}", source="notes", revision="1",
+                                                        at=f"2026-11-0{n + 1}T09:00:00Z", body=said))
+
+        async def run() -> Any:
+            async with Client(server(cli.open_workspace(root), clock=lambda: NOW)) as client:
+                tally.clear()
+                return await client.call_tool("query", {"from": "facts", "latest": False})
+
+        reply = anyio.run(run)
+        assert not reply.is_error, reply.content[0].text
+        return sum(n for call, n in tally.items() if call.startswith("factoid ")), \
+            {row["status"] for row in reply.structured_content["items"]}
+
+    one, statuses = queried(range(1))
+    assert {"contradicted", "superseded"} <= statuses
+    assert queried(range(1, 4))[0] <= one  # three times as many: no more calls

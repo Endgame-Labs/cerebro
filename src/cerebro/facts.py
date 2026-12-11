@@ -1526,37 +1526,39 @@ class FactoidExtraction(Extraction):
 
     def _read_all(self, app: Any, facts: list[Any]) -> list[Fact]:
         """Each of these Factoid facts as `_read` gives it, the kinds and the documents of the lot read in one call
-        each."""
-        classes = _classes(app, facts)
-        unseen = list({id for f in facts for id in (f.document_id, *(q.document_id for q in f.quotes))} - set(self._origins))
+        each, and the facts that retire or dispute any of them read together, as Factoid relates them."""
+        asked = [f.id for f in facts if f.status in RETIRED or f.status == "contradicted"]
+        touching: dict[str, list[Any]] = {}
+        for row in app.store.relations_of(asked) if asked else []:
+            for id in dict.fromkeys((row["fact_id"], row["other_id"])):
+                touching.setdefault(id, []).append(row)
+        related = {f.id: _related(f, touching.get(f.id, [])) for f in facts}
+        wanted = list(dict.fromkeys(id for ids in related.values() for id in ids))
+        others = {f.id: f for f in app.load_facts(wanted)} if wanted else {}
+        classes = _classes(app, [*facts, *others.values()])
+        unseen = list({id for f in [*facts, *others.values()] for id in (f.document_id, *(q.document_id for q in f.quotes))}
+                      - set(self._origins))
         for row in app.store.document_rows(unseen) if unseen else []:
             self._origins[row["id"]] = _origin_of(row["uri"])
-        return [self._read(app, fact, classes) for fact in facts]
+        return [self._read(app, fact, classes, [others[id] for id in related[fact.id] if id in others])
+                for fact in facts]
 
-    def _read(self, app: Any, fact: Any, classes: Mapping[str, str]) -> Fact:
+    def _read(self, app: Any, fact: Any, classes: Mapping[str, str], related: list[Any]) -> Fact:
         """A Factoid fact as Cerebro's, and a replaced one with when it was replaced, as Factoid's `fact.replaced`
         event tells it: the replacing save's own time, or when its documents were withdrawn. A retired one comes with
-        the facts that retired it, as Factoid relates them, each with its own status, leaving out one a person
-        retracted, since Factoid undid what it did."""
+        `related`, the facts that retired it, each with its own status, leaving out one a person retracted, since
+        Factoid undid what it did, and a contradicted one with those of `related` that stand."""
         read = _fact(fact, self._origin, _kind(fact, classes))
         if fact.status in RETIRED:
-            by = [r["fact_id"] for r in app.store.relations(fact.id)
-                  if r["other_id"] == fact.id and r["relation"] == RETIRED[fact.status]]
-            return replace(read, retired_by=self._related(app, by, lambda f: f.status != "retracted"))
-        if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
-            pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
-                     if r["relation"] == "contradicts"]
-            return replace(read, disputed_by=self._related(app, pairs, lambda f: f.status in LIVE))
+            return replace(read, retired_by=[_fact(f, self._origin, _kind(f, classes)) for f in related
+                                             if f.status != "retracted"])
+        if fact.status == "contradicted":
+            return replace(read, disputed_by=[_fact(f, self._origin, _kind(f, classes)) for f in related
+                                              if f.status in LIVE])
         if fact.status != REPLACED:
             return read
         last = _replaced(app, fact)
         return replace(read, replaced_at=_utc(last.get("replaced_at") or ""), taken_back=last.get("reason") == _TAKEN_BACK)
-
-    def _related(self, app: Any, ids: list[str], kept: Callable[[Any], bool]) -> list[Fact]:
-        """The facts with these ids that `kept` keeps, as a retired or disputed fact names them, each with its kind."""
-        found = [f for f in app.load_facts(dict.fromkeys(ids)) if kept(f)]
-        classes = _classes(app, found)
-        return [_fact(f, self._origin, _kind(f, classes)) for f in found]
 
     def _origin(self, document_id: str) -> tuple[str, str]:
         """The source and record of a Factoid document, from the uri Cerebro gave it, its text's or its fields'. A
@@ -1584,6 +1586,18 @@ class FactoidExtraction(Extraction):
         self.store.keep_drops(document_id, {"record": f"{record.source}/{record.id}", "candidates": len(rejected),
                                               "why": dict(sorted(why.items()))} if rejected and record is not None
                                 else None)
+
+
+def _related(fact: Any, relations: list[Any]) -> list[str]:
+    """The ids of the facts that retired `fact`, or of the other side of each contradiction Factoid paired it in, of
+    the `relations` it is on either side of, each once."""
+    if fact.status in RETIRED:
+        return list(dict.fromkeys(r["fact_id"] for r in relations
+                                  if r["other_id"] == fact.id and r["relation"] == RETIRED[fact.status]))
+    if fact.status == "contradicted":
+        return list(dict.fromkeys(r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in relations
+                                  if r["relation"] == "contradicts"))
+    return []
 
 
 def _classes(app: Any, facts: list[Any]) -> dict[str, str]:
