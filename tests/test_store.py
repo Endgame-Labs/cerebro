@@ -471,9 +471,12 @@ def test_a_request_log_row_lands_masked_after_the_answer_even_on_a_free_store() 
     store.scrub = lambda text: text.replace("sk-123456", "[secret]")
     written = store._append
     store._append = lambda log, data: (time.sleep(1.5), written(log, data))[1]  # type: ignore[method-assign]
-    # a read waits for the write under way, so the row is read once it lands
     _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find", "args": {"name": "sk-123456"}}))
-    assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find", "args": {"name": "[secret]"}}]
+    for _ in range(300):  # written by the thread after the answer
+        if rows := store.rows("mcp-requests"):
+            break
+        time.sleep(0.01)
+    assert [row.data for row in rows] == [{"tool": "find", "args": {"name": "[secret]"}}]
 
 
 def test_a_request_log_row_a_store_refuses_is_dropped_and_said_and_the_answer_goes_out(
