@@ -24,7 +24,7 @@ from cerebro.clock import stamp
 from cerebro.facts import ExtractionFailed
 from cerebro.fakes import FakeExtraction
 from cerebro.lookup import reads
-from cerebro.records import CLAIMED, RETRY, TOLD
+from cerebro.records import CLAIMED, RETRY, TOLD, told_landed
 
 HOLDER = """
 import json, socket, sys
@@ -41,7 +41,7 @@ cerebro.records.CLAIM_LAPSE, cerebro.records.CLAIM_RENEW = lapse, lapse / 10
 if host:
     socket.gethostname = lambda: host
 workspace = t.make_workspace(root, t.FileExtraction(root / "layer", kill="hold"))
-print(json.dumps(workspace.tell(Caller("you", "person"), t.SAID, "projects/harbor", "fact").notes))
+workspace.tell(Caller("you", "person"), t.SAID, "projects/harbor", "fact")
 """
 
 
@@ -187,10 +187,7 @@ def test_a_holder_that_lost_its_claim_while_stopped_neither_keeps_its_facts_nor_
                                                      "until": stamp(workspace.clock() + timedelta(minutes=20))}})
             (tmp_path / "go").write_text("")
             os.kill(teller.pid, signal.SIGCONT)
-            said, _ = teller.communicate(timeout=60)
-            note = f"Kept {id}; its extraction was held up past its claim, so another process took it over" + (
-                " and gave its facts." if finished else ", and it or a later pass extracts its facts.")
-            assert teller.returncode == 0 and json.loads(said) == [note]
+            assert teller.wait(60) == 0
             layer._load()
             if finished:
                 assert [f.text for f in layer.facts(record=id)] == [SAID]
@@ -296,11 +293,10 @@ def test_a_holder_whose_claim_was_taken_over_leaves_the_new_holders_facts_alone_
         else:  # the takeover lands once the tell's extraction is done, as it looks at the store again
             layer.before = lambda: monkeypatch.setattr(workspace.store, "exclusive", lambda: first(exclusive))
     result = workspace.tell(YOU, TWO, "projects/harbor", "fact")
+    told_landed(workspace.store)
     current = layer.facts(record=result.record)
     assert sorted(f.text for f in current) == sorted(TWO.split("\n\n"))
     assert layer.n == (1 if when == "before the model call" else 2)
-    assert result.notes == [(f"Kept {result.record}; its extraction was held up past its claim, so another process "
-                             "took it over and gave its facts.")]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
 
 
@@ -312,9 +308,8 @@ def test_a_record_taken_back_while_its_holder_was_held_up_past_its_claim_keeps_n
     workspace = in_memory(tmp_path, layer)
     layer.before = lambda: retract(workspace.store, layer, YOU, lapsed(workspace), "said in error")
     result = workspace.tell(YOU, TWO, "projects/harbor", "fact")
+    told_landed(workspace.store)
     assert layer.facts(record=result.record) == []
-    assert result.notes == [(f"Kept {result.record}; its extraction was held up past its claim, and it was taken "
-                             "back meanwhile, so none of its facts stand.")]
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
 
 
@@ -343,4 +338,5 @@ def test_a_holder_whose_claim_was_taken_takes_back_no_fact_another_record_states
 
     layer.before = taken
     workspace.tell(YOU, SAID, "projects/harbor", "fact")
+    told_landed(workspace.store)
     assert [f.status for f in layer.by_record["n1"]] == ["current"]

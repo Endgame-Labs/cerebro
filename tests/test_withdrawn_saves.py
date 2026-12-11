@@ -14,7 +14,7 @@ from cerebro import Caller, Cerebro, Record, fakes
 from cerebro.article import Identity
 from cerebro.expiry import marks
 from cerebro.fakes import FakeChanges, FakeExtraction, MemoryStore, ScriptedRun, items_app
-from cerebro.records import proposals
+from cerebro.records import proposals, told_landed
 from cerebro.store import SQLiteStore, Store
 
 NOW = datetime(2026, 11, 18, 9, tzinfo=UTC)
@@ -75,6 +75,7 @@ def test_a_correction_taken_back_leaves_no_fact_of_it_in_any_save(tmp_path: Path
     workspace = workspace_of(tmp_path, kind)
     workspace.store.create(Identity("projects/apollo", "projects", "Apollo"))
     told = workspace.tell(YOU, "The Apollo review moved to 3 March.", target="projects/apollo", as_="fact")
+    told_landed(workspace.store)
     assert every_save(workspace, told.record)
     workspace.retract(YOU, told.record)
     assert every_save(workspace, told.record) == []

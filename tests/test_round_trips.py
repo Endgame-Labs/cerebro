@@ -31,7 +31,7 @@ from test_connector_slack import make as slack
 from test_facts import ScriptedModels
 from test_thin_path import WEEKLY
 
-from cerebro import Caller, Cerebro, cli, scaffold
+from cerebro import Caller, Cerebro, cli, records, scaffold
 from cerebro.article import Compilation, Identity
 from cerebro.cli import main
 from cerebro.connector import Connector
@@ -40,7 +40,7 @@ from cerebro.fakes import FakeDecider, FakeExtraction, FakeSecrets, MemoryStore
 from cerebro.lookup import OPERATIONS
 from cerebro.mcp import server
 from cerebro.reach import keyed
-from cerebro.records import Proposal, Record, propose
+from cerebro.records import Proposal, Record, propose, told_landed
 from cerebro.search import DurableIndex, Index
 from cerebro.store import SQLiteIndex, Store
 from cerebro.trust import trust
@@ -48,18 +48,19 @@ from cerebro.trust import trust
 # Each command's and each MCP tool's budget, as (opens of the workspace's store, calls on it, calls on Factoid's store,
 # its opens included). A tool's calls are counted once its server is up. Lower a budget when a change saves calls.
 BUDGETS = {
-    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 39),
-    "archive": (1, 14, 0), "compile": (1, 96, 39), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
+    "admit": (1, 14, 0), "agents list": (1, 5, 0), "agents new": (1, 2, 0), "agents run": (1, 99, 17),
+    "archive": (1, 14, 0), "compile": (1, 96, 17), "completion bash": (0, 0, 0), "completion fish": (0, 0, 0),
     "completion zsh": (0, 0, 0), "connect": (3, 12, 0), "distill": (1, 46, 2), "eval": (1, 4, 0),
     "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (1, 11, 1), "prompts eject": (1, 2, 0),
     "prompts list": (1, 2, 0), "review": (1, 24, 1), "secrets list": (1, 4, 0), "secrets set": (1, 2, 0),
-    "secrets unset": (1, 4, 0), "serve": (1, 164, 44), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
+    "secrets unset": (1, 4, 0), "serve": (1, 164, 20), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
     "status": (1, 45, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
     "tools": (1, 9, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
-    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 9, 0), "mcp tell": (0, 28, 30),
-    "mcp query matching": (0, 20, 0), "mcp decide": (0, 22, 1), "mcp retract": (0, 17, 32), "mcp admit": (0, 19, 0),
+    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 9, 0), "mcp tell": (0, 14, 1),
+    "mcp query matching": (0, 20, 0), "mcp decide": (0, 22, 1), "mcp retract": (0, 17, 26), "mcp admit": (0, 19, 0),
     "mcp edit": (0, 17, 0), "mcp archive": (0, 18, 0), "mcp merge": (0, 22, 0), "mcp split": (0, 24, 0),
 }
+TOLD_FACTS = (0, 32, 30)  # mcp tell's calls once its facts, which come out after it answers, are in
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
 
@@ -212,10 +213,12 @@ def _tool(case: str, root: Path) -> tuple[bool, str]:
     name = case.split()[0]
 
     async def run() -> Any:
-        async with Client(server(cli.open_workspace(root), clock=lambda: NOW)) as client:
+        workspace = cli.open_workspace(root)
+        async with Client(server(workspace, clock=lambda: NOW)) as client:
             args = TOOL_ARGS.get(case, {})
             if name == "retract":
                 told = await client.call_tool("tell", TOOL_ARGS["tell"])
+                told_landed(workspace.store)
                 args = {"id": told.structured_content["record"]}
             tally.clear()
             return await client.call_tool(name, args)
@@ -227,14 +230,26 @@ def _tool(case: str, root: Path) -> tuple[bool, str]:
 @pytest.mark.untrusted  # trusted as a person trusts it, so a command's trust check opens what it opens
 @pytest.mark.parametrize("name", [" ".join(path) for path in _leaves()] + [f"mcp {tool}" for tool in OPERATIONS]
                          + ["mcp query matching"])
-def test_each_command_and_mcp_tool_keeps_to_its_budget_of_store_calls(name: str, root: Path) -> None:
+def test_each_command_and_mcp_tool_keeps_to_its_budget_of_store_calls(name: str, root: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    def within(budget: tuple[int, int, int]) -> None:
+        factoid_calls = sum(n for call, n in tally.items() if call.startswith("factoid "))
+        measured = (tally["open"], sum(tally.values()) - tally["open"] - factoid_calls, factoid_calls)
+        assert all(m <= most for m, most in zip(measured, budget, strict=True)), (
+            f"{name} made {measured} store calls, over its budget of {budget}: {dict(tally)}")
+
+    go = threading.Event()
+    if name == "mcp tell":  # its reply is counted before its facts come out, then with them
+        extract = records.extract_told
+        monkeypatch.setattr(records, "extract_told", lambda *args, **options: go.wait(10) and extract(*args, **options))
     tool = name.startswith("mcp ")
     worked, said = _tool(name.removeprefix("mcp "), root) if tool else _command(name, root)
     assert worked, said
-    factoid_calls = sum(n for call, n in tally.items() if call.startswith("factoid "))
-    measured = (tally["open"], sum(tally.values()) - tally["open"] - factoid_calls, factoid_calls)
-    assert all(m <= most for m, most in zip(measured, BUDGETS[name], strict=True)), (
-        f"{name} made {measured} store calls, over its budget of {BUDGETS[name]}: {dict(tally)}")
+    within(BUDGETS[name])
+    if name == "mcp tell":
+        go.set()
+        told_landed(Counted.one)
+        within(TOLD_FACTS)
 
 
 def _pass(connector: Connector) -> int:

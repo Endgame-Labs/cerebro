@@ -264,6 +264,11 @@ class Extraction:
         unless the layer sends more."""
         return record.body or ""
 
+    def held_back(self) -> str:
+        """Why an extraction would make no model call now, as a missing key or a spent cap does, said as its error
+        would say it, or "" when it would make one."""
+        return ""
+
     def dropped(self) -> dict[str, dict[str, Any]]:
         """The candidate facts this layer's checks dropped from each record at its last extraction, by
         `<source>/<record>`: how many, as `candidates`, and how many failed each check, as `why`. Only records that
@@ -794,7 +799,7 @@ def _keyed() -> Any:
     `Model` and `Provider` are its public types, and each call reads `model.provider` afresh. The swap copies every
     field the provider has, whatever Factoid adds to it, and takes the host and headers of the model's route."""
     from factoid import Model
-    from factoid.models import Provider
+    from factoid.models import ModelError, Provider
 
     @dataclass(frozen=True)
     class KeyedProvider(Provider):
@@ -805,9 +810,19 @@ def _keyed() -> Any:
         def api_key(self) -> str | None:
             return self.read().strip() or None
 
-        def base_url(self) -> str:
-            own = super().base_url()
+        def base_url(self) -> str:  # Factoid's own loads its key files into the environment first, as `ready` does
+            own = os.environ.get(self.base_url_env, "").strip().rstrip("/") or self.vendor_url
             return self.route.url(own) if self.route is not None else own
+
+        def extra_headers(self) -> dict[str, str]:  # from the environment alone, as the key and the address
+            wrong = f"{self.headers_env} must be a JSON object of header names and values"  # Factoid's own words
+            try:
+                given = json.loads(os.environ.get(self.headers_env, "").strip() or "{}")
+            except json.JSONDecodeError as error:
+                raise ModelError(f"{wrong}: {error}") from error
+            if not isinstance(given, dict):
+                raise ModelError(wrong)
+            return {str(k): str(v) for k, v in given.items()}
 
         def headers(self) -> dict[str, str]:
             return self.route.over(super().headers(), self.call) if self.route is not None else super().headers()

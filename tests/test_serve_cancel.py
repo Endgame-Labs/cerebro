@@ -23,6 +23,7 @@ from cerebro.budget import Caps, Ledger, Stopped, stop, stopping
 from cerebro.compile import UNMIRRORED
 from cerebro.errors import CerebroError
 from cerebro.fakes import FakeExtraction, FakeSecrets, MemoryStore
+from cerebro.records import told_landed
 from cerebro.run import STOPPED, PydanticRun
 
 YOU = Caller("you", "person")
@@ -58,6 +59,7 @@ def test_a_stop_cancels_an_agent_run_on_the_model_loop_from_another_thread_and_i
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), agent_run=PydanticRun(FunctionModel(reply))) as workspace:
         workspace.store.create(Identity("digests/weekly", "digests", "Weekly"))
         workspace.tell(YOU, "The review moved to Friday.", "digests/weekly", "fact")
+        told_landed(workspace.store)
         out: list[BaseException | None] = []
 
         def compiling() -> None:
@@ -111,6 +113,7 @@ def test_an_articles_copy_cut_off_before_it_was_written_is_written_by_the_next_p
     with Cerebro(root, trusted=True, extraction=FakeExtraction(), agent_run=run) as workspace:
         workspace.store.create(Identity("digests/weekly", "digests", "Weekly"))
         workspace.tell(YOU, "The review moved to Friday.", "digests/weekly", "fact")
+        told_landed(workspace.store)
 
         def ended(*args: Any, **kwargs: Any) -> None:
             raise SystemExit(130)  # the process ends here, before the copy is written
@@ -342,6 +345,7 @@ def test_a_run_that_finished_as_the_stop_came_lands_its_text_so_it_is_not_paid_f
         script.store = workspace.store
         workspace.store.create(Identity("digests/weekly", "digests", "Weekly"))
         workspace.tell(YOU, "The review moved to Friday.", "digests/weekly", "fact")
+        told_landed(workspace.store)
         workspace.compile(workspace.agent("digests/weekly"), this="digests/weekly", scheduled=True)
         article = workspace.store.article("digests/weekly")
     assert decider.asked and article is not None and "Friday" in " ".join(part.text for part in article.compilations)
@@ -413,6 +417,7 @@ def test_a_stopped_writer_keeps_its_periods_run_due_and_records_the_article_it_f
         for name in "ab":
             workspace.store.create(Identity(f"things/{name}", "things", name.upper()))
             workspace.tell(YOU, f"Thing {name} moved to Friday.", f"things/{name}", "fact")
+            told_landed(workspace.store)
         agent = workspace.agent("things/article")
         result = runner.PassResult()
         result.due[agent.id] = "daily"
