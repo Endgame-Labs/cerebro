@@ -85,9 +85,10 @@ def grounding(workspace: Cerebro, runs: dict[str, list[dict[str, Any]]]) -> dict
         for row in rows:
             if "article" in row:  # a run whose text landed, with no `grounding` when it was clean
                 latest[(agent, str(row["article"]))] = row.get("grounding") or {}
+    read = {article: workspace.store.article(article) for _, article in latest}  # each article once, not per agent
     out: dict[str, dict[str, int]] = {}
     for (agent, article), tally in latest.items():
-        if not holds_text_of(workspace.store.article(article), [agent]):
+        if not holds_text_of(read[article], [agent]):
             continue  # its text is no longer on the article
         for kind, n in tally.items():
             kept = out.setdefault(article, {})
