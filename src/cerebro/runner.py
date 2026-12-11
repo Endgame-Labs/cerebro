@@ -2587,7 +2587,8 @@ def side_by_side(workspace: Cerebro, jobs: list[Callable[[], Any]]) -> Iterator[
                     except StoreError:  # a store that doesn't open ends them all, in its own one line
                         for other in futures:  # with no stop, which would hold every later pass of this process:
                             other.cancel()  # those not started never start, and those under way end first
-                        wait(futures)
+                        while wait(futures, WAKE).not_done:  # a Ctrl-C another thread took is raised here
+                            pass
                         raise
                 yield None, error
     finally:
