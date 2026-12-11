@@ -312,6 +312,15 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
              "search": lambda: index.search("articles", "moved", 5), "ids": lambda: index.ids("articles", {}),
              "synced": lambda: index.synced("articles"), "facts_settings": store.facts_settings}
     assert {name: cost(read) for name, read in reads.items()} == dict.fromkeys(reads, 1)
+    ahead = [reads[name] for name in ("article", "linking_to", "records", "latest", "state")]
+    alone = [read() for read in ahead]
+
+    def together() -> list[object]:
+        with store.ahead(*ahead):
+            return [read() for read in ahead]
+
+    assert cost(together) == 1
+    assert together() == alone
     assert cost(lambda: store.set_state("n", 1)) == 2  # begin and the lock; the row, its change and the commit
     assert store.states(key for key in ("n", "n", "m")) == {"n": 1, "m": None}
 

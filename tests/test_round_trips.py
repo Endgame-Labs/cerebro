@@ -89,7 +89,7 @@ TOOL_ARGS: dict[str, dict[str, Any]] = {
 
 # The methods that read and keep nothing: each of the others is a statement on a hosted store.
 LOCAL = {"close", "scrubbing", "masked", "titled", "valued", "landed", "logged", "brief_wait", "writer",
-         "search_index", "from_settings", "exists"}
+         "search_index", "from_settings", "exists", "ahead"}
 COUNTED = sorted(name for name, value in vars(Store).items()
                  if callable(value) and not name.startswith("__") and name not in LOCAL)
 INDEXED = sorted({name for kind in (Index, DurableIndex) for name in vars(kind) if not name.startswith("_")})

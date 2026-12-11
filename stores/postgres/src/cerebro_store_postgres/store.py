@@ -393,7 +393,34 @@ class PostgresStore(Store):
         with self._tx():
             yield
 
+    @contextmanager
+    def ahead(self, *reads: Callable[[], object]) -> Iterator[None]:
+        """Each read is run once with no rows, to learn its queries, which then go out in one pipeline: one round
+        trip for them all. An answer is taken once, so a query made again in the block asks the server."""
+        self._inside.planned = planned = []
+        try:
+            for read in reads:
+                read()
+        finally:
+            self._inside.planned = None
+        with self._connection() as db:
+            with db.pipeline():  # its end reads every answer: a fetch inside it would wait once more
+                sent = [((sql, repr(params)), db.execute(sql, params)) for sql, params in planned]
+            answers: dict[tuple[str, str], list[Any]] = {}
+            for key, cursor in sent:
+                answers.setdefault(key, []).append(cursor.fetchall())
+        self._inside.answers = answers
+        try:
+            yield
+        finally:
+            self._inside.answers = None
+
     def _all(self, sql: str, params: Sequence[Any] = ()) -> list[tuple[Any, ...]]:
+        if (planned := getattr(self._inside, "planned", None)) is not None:
+            planned.append((sql, params))
+            return []
+        if waiting := (getattr(self._inside, "answers", None) or {}).get((sql, repr(params))):
+            return waiting.pop(0)
         with self._connection() as db:
             return db.execute(sql, params).fetchall()
 

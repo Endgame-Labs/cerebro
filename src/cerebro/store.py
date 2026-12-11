@@ -668,6 +668,11 @@ class Store:
         The default leaves writes as they are."""
         return nullcontext()
 
+    def ahead(self, *reads: Callable[[], object]) -> AbstractContextManager[None]:
+        """A block in which each of the queries `reads` make was sent beforehand, together, and the first read in the
+        block that makes one takes its answer. The default sends nothing ahead: each read asks the store itself."""
+        return nullcontext()
+
     def writer(self) -> Store:
         """A store on the same data for a background thread's writes, so they never hold this store's readers. The
         default gives this store. One that is not this store is closed by whoever asked for it."""

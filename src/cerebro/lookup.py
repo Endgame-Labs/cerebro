@@ -1117,56 +1117,60 @@ class StoreLookup(Lookup):
         def ranked(facts: list[Fact]) -> list[Fact]:
             return facts if place is None else _found_first(facts, place, lambda f: f.id)
 
-        shown: set[str] = set()  # the ids of the facts the reply holds
-        moved, taken = redirects(self.store), None
-        for id in ids:
-            article = self.store.article(_path(id))
-            gone = article.identity.id if article is not None and article.identity.status == "merged" else \
-                _path(id) if article is None else ""
-            if gone in moved:  # merged away, or a path the first run folded into another article
-                into = follow(gone, moved)
-                result.warnings.append(f"{gone} was merged into {into}: read {into} from now on")
-                article = self.store.article(into)
-            if article is not None and article.identity.id in {a.identity.id for a in result.articles}:
-                continue
-            if article is not None:
-                result.articles.append(article)
-                if not facts:  # nor with its compiled_at or facts_since_compiled
+        # the store reads an article's read makes, sent together
+        with self.store.ahead(lambda: redirects(self.store), lambda: self.store.records(TOLD),
+                              lambda: instructions_on(self.store, ""),
+                              *(lambda id=id: (self.store.article(_path(id)), self.pointing(_path(id), {})) for id in ids)):
+            shown: set[str] = set()  # the ids of the facts the reply holds
+            moved, taken = redirects(self.store), None
+            for id in ids:
+                article = self.store.article(_path(id))
+                gone = article.identity.id if article is not None and article.identity.status == "merged" else \
+                    _path(id) if article is None else ""
+                if gone in moved:  # merged away, or a path the first run folded into another article
+                    into = follow(gone, moved)
+                    result.warnings.append(f"{gone} was merged into {into}: read {into} from now on")
+                    article = self.store.article(into)
+                if article is not None and article.identity.id in {a.identity.id for a in result.articles}:
                     continue
-                mine = articles_read(self.store, self.extraction, [article], moved) if self.extraction else []
-                if linked or place is not None:
-                    result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
-                if compiled := compiled_at(article):
-                    result.compiled_at[article.identity.id] = self._in_zone(compiled)
-                    after = _after_last_run(article)
-                    since = [f for f in mine if said_last(f) >= after]  # as `since` keeps them
-                    result.facts_since_compiled[article.identity.id] = len(since)
-                    if since:
-                        result.since_written[article.identity.id] = since
-                continue
-            record = self.store.record(id.strip())
-            found = self._facts_named(id.strip(), record)
-            if record is not None and self._facts_only(caller, record.source):
-                result.warnings.append(_facts_of(record, self.store.scrubbing()))
-            if record is not None and taken is None:  # read for a record alone: an article's read needs none
-                taken = retracted_records(self.store)
-            if retracted := record is not None and was_retracted(record, taken):
-                result.warnings.append(f"record {record.id} was retracted")
-            if found:
-                _show_once(result, ranked(found), shown)
-            elif not retracted:
-                result.missing.append(id)
-        every = result.facts + [f for fs in result.since_written.values() for f in fs]
-        result.stale = self.stale(every)
-        result.own_side = own_side(self.store, every)
-        self._what_stands_on(result)
-        for article in result.articles:
-            id, counts = article.identity.id, Counter(w.collection for w in self.pointing(article.identity.id, moved))
-            if counts:
-                result.linked_from[id] = [{"count": n, "query": agent_query(c, **{LINKED: id})
-                                           if caller.kind == "agent" else {"from": c, LINKED: id}}
-                                          for c, n in sorted(counts.items())]
-        return result
+                if article is not None:
+                    result.articles.append(article)
+                    if not facts:  # nor with its compiled_at or facts_since_compiled
+                        continue
+                    mine = articles_read(self.store, self.extraction, [article], moved) if self.extraction else []
+                    if linked or place is not None:
+                        result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
+                    if compiled := compiled_at(article):
+                        result.compiled_at[article.identity.id] = self._in_zone(compiled)
+                        after = _after_last_run(article)
+                        since = [f for f in mine if said_last(f) >= after]  # as `since` keeps them
+                        result.facts_since_compiled[article.identity.id] = len(since)
+                        if since:
+                            result.since_written[article.identity.id] = since
+                    continue
+                record = self.store.record(id.strip())
+                found = self._facts_named(id.strip(), record)
+                if record is not None and self._facts_only(caller, record.source):
+                    result.warnings.append(_facts_of(record, self.store.scrubbing()))
+                if record is not None and taken is None:  # read for a record alone: an article's read needs none
+                    taken = retracted_records(self.store)
+                if retracted := record is not None and was_retracted(record, taken):
+                    result.warnings.append(f"record {record.id} was retracted")
+                if found:
+                    _show_once(result, ranked(found), shown)
+                elif not retracted:
+                    result.missing.append(id)
+            every = result.facts + [f for fs in result.since_written.values() for f in fs]
+            result.stale = self.stale(every)
+            result.own_side = own_side(self.store, every)
+            self._what_stands_on(result)
+            for article in result.articles:
+                id, counts = article.identity.id, Counter(w.collection for w in self.pointing(article.identity.id, moved))
+                if counts:
+                    result.linked_from[id] = [{"count": n, "query": agent_query(c, **{LINKED: id})
+                                               if caller.kind == "agent" else {"from": c, LINKED: id}}
+                                              for c, n in sorted(counts.items())]
+            return result
 
     def _wanted(self, field: str, value: Any) -> Where:
         """A collection's filter on `field`: a list keeps an article that meets any of its values, and none when it is
