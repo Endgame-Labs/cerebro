@@ -78,6 +78,31 @@ def test_a_fact_asked_for_by_its_own_id_comes_back_small_with_the_words_that_hol
                                 "quote": "Ben Ito owns the data export.", "status": "current"}]}
 
 
+def test_a_read_gives_a_facts_whole_quote_and_a_query_marks_the_quote_it_cut(tmp_path: Path) -> None:
+    workspace = quickstart(tmp_path / "workspace")
+    said = ("Ben Ito said the data export is finished, the last of its checks passed, the forty teams on the first list "
+            "have their accounts, the support rota is set for the first two weeks of the beta, and so the Harbor beta "
+            "keeps its start of 9 December, with the second list of teams to follow in the first week of January 2027.")
+    record = Record(id="local/2026-11-17-harbor-export.md", source="local", revision="1", at="2026-11-17T09:00:00Z",
+                    body=said, keys=DESK)
+    extraction = workspace.extraction
+    assert isinstance(extraction, FakeExtraction)
+    extraction.extract(record)
+    [fact] = extraction.by_record[record.id]
+    fact.text = "The Harbor beta keeps its start of 9 December."  # narrower than the sentence that holds it
+
+    async def calls(client: Client) -> Any:
+        return (await client.call_tool("read", {"ids": [fact.id]}),
+                await client.call_tool("query", {"from": "facts", "record": record.id}))
+
+    read, query = over_mcp(workspace, calls)
+    [whole] = read.structured_content["facts"]
+    assert whole["quote"] == said and "quote_cut" not in whole and said in read.content[0].text
+    [cut] = query.structured_content["items"]
+    assert cut["quote_cut"] is True and cut["quote"].endswith("…") and said.startswith(cut["quote"][:-1])
+    assert f"[quote cut: read {fact.id} for the whole quote]" in query.content[0].text
+
+
 def test_an_empty_field_is_left_out_at_any_depth_and_a_number_or_a_yes_or_no_stays() -> None:
     assert pruned({"a": "", "b": [], "c": {}, "d": None, "e": 0, "f": False,
                    "g": [{"h": "", "i": 1}], "j": {"k": {"l": []}}}) == {"e": 0, "f": False, "g": [{"i": 1}]}

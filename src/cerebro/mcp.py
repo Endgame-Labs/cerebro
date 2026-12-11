@@ -95,7 +95,7 @@ from .caller import LOCAL, Caller
 from .connector import Record, one_line
 from .errors import CerebroError
 from .facts import REPLACED, Fact, earlier_save
-from .ground import citation_of, quote_named
+from .ground import QUOTE_BOUND, WHOLE, citation_of, quote_named
 from .held import FIRST_RUN_KEY, stand_ins
 from .lookup import OPERATIONS, REQUESTS, FindResult, QueryResult, ReadResult, own_label
 from .records import Decision
@@ -556,11 +556,13 @@ def _article_line(article: Article) -> str:
         " [archived]" if who.status == "archived" else "") + (" [pending]" if pending(article) else "")
 
 
-def _fact_line(fact: Fact) -> str:
-    said = quote_named(fact)
-    own = said == citation_of(fact).quote  # the fact's own words alone: else each record's quoted, another's named
+def _fact_line(fact: Fact, bound: int = QUOTE_BOUND) -> str:
+    said = quote_named(fact, bound)
+    # the fact's own words alone: else each record's quoted, another's named
+    own = said == citation_of(fact, bound).quote
     quote = (f' "{said}"' if said and said != fact.text else "") if own else f" {said}"
-    return f"- {fact.id} [{fact.at}, {fact.record}] {fact.text}{quote}" + (
+    cut = f" [quote cut: read {fact.id} for the whole quote]" if said != quote_named(fact, WHOLE) else ""
+    return f"- {fact.id} [{fact.at}, {fact.record}] {fact.text}{quote}{cut}" + (
         "" if fact.status == "current" else f" [{earlier_save(fact)}]" if fact.status == REPLACED
         else f" [{fact.status}{' by ' + ', '.join(o.id for o in fact.retired_by) if fact.retired_by else ''}]")
 
@@ -693,7 +695,7 @@ def render_read(result: ReadResult, budget: int = BUDGET) -> str:
         if under != heading or not parts:
             heading = under
             parts.append(_Part(f"\nfacts of {under}:" if under else "\nfacts:", under))
-        parts.append(_Part(_marked(_fact_line(fact), fact, result.stale, result.own_side), under or fact.record))
+        parts.append(_Part(_marked(_fact_line(fact, WHOLE), fact, result.stale, result.own_side), under or fact.record))
 
     def left(dropped: list[_Part]) -> str:
         counts: dict[str, int] = {}
@@ -726,7 +728,7 @@ def _trim(result: Any, text: str) -> Any:
                        warnings=[w for w in result.warnings if f"warning: {w}" in text])
     if isinstance(result, ReadResult):
         return replace(result, articles=[a for a in result.articles if f"# {a.identity.id}: " in text],
-                       facts=[f for f in result.facts if _fact_line(f) in text],
+                       facts=[f for f in result.facts if _fact_line(f, WHOLE) in text],
                        warnings=[w for w in result.warnings if f"warning: {w}" in text])
     return result
 
