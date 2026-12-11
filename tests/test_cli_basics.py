@@ -97,7 +97,8 @@ def test_a_command_loads_only_what_it_runs(tmp_path: Path) -> None:
     script = ("import sys\nfrom cerebro.cli import main\n"
               "def run(*args):\n    try:\n        main(list(args))\n    except SystemExit:\n        pass\n"
               "run('--help')\nrun('version')\n"
-              "print(sorted(set(sys.modules) & {'cerebro.store', 'cerebro.connectors', 'httpx'}))\n"
+              "print(sorted(set(sys.modules) & {'cerebro.store', 'cerebro.connectors', 'httpx', 'urllib.request', "
+              "'zoneinfo'}))\n"
               "import cerebro.secrets\ncerebro.secrets._default_backend = type('NoKeychain', (), {'priority': 0})\n"
               "run('admit', 'things/alder')\nrun('review')\n"
               f"print(sorted(set(sys.modules) & {{'factoid', 'markdown_it', 'mcp', *{kinds!r}}}))")
