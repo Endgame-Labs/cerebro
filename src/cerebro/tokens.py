@@ -383,11 +383,13 @@ class Gate:
     the body. `hosts` are the Host names accepted, checked before the token, and `origins` those a page may call
     the JSON API from. A request runs only while its token stays live: every `watch` seconds the gate asks again,
     and a stream whose token was revoked is ended. A session belongs to the token that opened it, and a request that
-    names it with another token is refused."""
+    names it with another token is refused. `masks` gives the workspace's mask of its secrets, for what the server
+    says on its own output."""
 
     def __init__(self, app: App, tokens: Tokens, *, hosts: Iterable[str] = LOOPBACK_NAMES, cap: int = BODY_CAP,
-                 origins: Iterable[str] = (), watch: float | None = None, body_timeout: float = 30.0):
-        self.app, self.tokens, self.cap, self.watch = app, tokens, cap, watch or WATCH
+                 origins: Iterable[str] = (), watch: float | None = None, body_timeout: float = 30.0,
+                 masks: Callable[[], Callable[[str], str]] = lambda: str):
+        self.app, self.tokens, self.cap, self.watch, self.masks = app, tokens, cap, watch or WATCH, masks
         self.body_timeout = body_timeout  # seconds to read a request's whole body
         self.hosts = frozenset(_host_name(name) for name in hosts)
         self.origins = frozenset(origins)
@@ -455,7 +457,7 @@ class Gate:
         try:
             token = await anyio.to_thread.run_sync(self.tokens.check, given) if given else None
         except StoreError as error:  # a store that doesn't open, as while its database restarts: its line is the server's
-            if (line := masked(" ".join(str(error).split()))) != self.said:
+            if (line := masked(" ".join(self.masks()(str(error)).split()))) != self.said:
                 self.said = line
                 print(f"cerebro: {line}", file=sys.stderr, flush=True)
             await self._refuse(send, api, 503, "unavailable", CLOSED)

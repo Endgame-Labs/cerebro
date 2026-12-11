@@ -525,6 +525,32 @@ def test_a_store_that_does_not_open_as_a_token_is_checked_is_refused_with_503_an
     assert CODES["unavailable"] == 503  # the code the JSON API lists, with its status
 
 
+def test_the_line_the_server_says_of_a_store_that_does_not_open_is_masked_of_the_workspaces_secrets(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from cerebro.fakes import FakeSecrets
+    from cerebro.mcp import http_app
+    from cerebro.store import StoreError
+
+    secret = "made-up-db-password-0123456789"
+
+    def down(self: Tokens, authorization: str | None) -> Token | None:
+        raise StoreError(f"the database does not open (password {secret} was refused)")
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        pass
+
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    monkeypatch.setattr(Tokens, "check", down)
+    with Cerebro(tmp_path, trusted=True, secrets=FakeSecrets({"postgres": secret})) as workspace:
+        anyio.run(http_app(workspace), {"type": "http", "path": "/mcp", "method": "POST", "headers": [HOST, AUTH]},
+                  receive, send)
+    said = capsys.readouterr().err
+    assert "the database does not open" in said and secret not in said
+
+
 # -- binding another address --------------------------------------------------------------------------------------
 
 @pytest.fixture
