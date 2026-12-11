@@ -236,10 +236,12 @@ def proposal_from(data: dict[str, Any]) -> Proposal:
                     applied=dict(data.get("applied") or {}))
 
 
-def proposals(store: Store, status: str | None = None) -> list[Proposal]:
-    """Every proposal at its latest row, oldest first, or those of one status."""
-    found = [proposal_from(row.data) for row in store.latest("proposals")]
-    return [p for p in found if status is None or p.status == status]
+def proposals(store: Store, status: str | None = None, kind: str | None = None) -> list[Proposal]:
+    """Every proposal at its latest row, oldest first, or those of one status, or of one kind: a row is read as a
+    proposal only once it is kept."""
+    return [proposal_from(row.data) for row in store.latest("proposals")
+            if (status is None or str(row.data.get("status") or WAITING) == status)
+            and (kind is None or _kind(str(row.data.get("kind", ""))) == kind)]
 
 
 def propose(store: Store, proposal: Proposal) -> Proposal:
@@ -392,7 +394,7 @@ def _may_take_back(store: Store, extraction: Extraction | None, caller: Caller, 
 def instructions_on(store: Store, article: str) -> list[Proposal]:
     """The instructions that stand on an article for its writers, oldest first: each accepted one a person or an
     outside agent gave it, and the one a curator's admit gave it, which a person's takes the place of."""
-    return [p for p in proposals(store, ACCEPTED) if p.kind == "article.instruct" and p.target == article]
+    return [p for p in proposals(store, ACCEPTED, "article.instruct") if p.target == article]
 
 
 def set_by(store: Store, article: str) -> list[str]:
@@ -464,10 +466,9 @@ def retracted_records(store: Store) -> dict[str, tuple[str, str]]:
     """When the latest accepted `record.retract` of each record it names was decided, and when the latest a caller
     decided was, or "" when no caller decided one, by record id."""
     found: dict[str, tuple[str, str]] = {}
-    for p in proposals(store, ACCEPTED):
-        if p.kind == "record.retract":
-            latest, by_caller = found.get(p.target, ("", ""))
-            found[p.target] = (max(latest, p.decided_at), max(by_caller, p.decided_at if decided_by_caller(p) else ""))
+    for p in proposals(store, ACCEPTED, "record.retract"):
+        latest, by_caller = found.get(p.target, ("", ""))
+        found[p.target] = (max(latest, p.decided_at), max(by_caller, p.decided_at if decided_by_caller(p) else ""))
     return found
 
 
