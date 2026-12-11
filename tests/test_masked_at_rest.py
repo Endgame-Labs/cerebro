@@ -15,7 +15,7 @@ from typing import Any, ClassVar
 import anyio
 import pytest
 from click.testing import CliRunner
-from conftest import DESK, desk
+from conftest import DESK, desk, requests_logged
 from keyring.backend import KeyringBackend
 from mcp import Client
 from mcp.types import Implementation
@@ -120,7 +120,7 @@ def test_a_told_key_never_read_is_masked_in_the_record_its_facts_an_agents_query
 # a model's key, a plan's sign-in, a header Factoid adds to a provider's requests, and a variable an MCP source's env:
 # names, before its first listing
 @pytest.mark.parametrize("variable, value", [("FIREWORKS_API_KEY", KEY), ("CLAUDE_CODE_OAUTH_TOKEN", KEY),
-                                             ("FIREWORKS_HEADERS", json.dumps({"x-gateway-key": KEY})),
+                                             ("OPENROUTER_HEADERS", json.dumps({"x-gateway-key": KEY})),
                                              ("WIKI_TOKEN", KEY)])
 def test_a_key_in_the_environment_never_read_is_masked_in_a_told_record(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, value: str) -> None:
@@ -190,7 +190,7 @@ def test_a_decide_reason_and_a_retract_reason_holding_a_key_never_read_are_maske
         decided = workspace.lookup.decide(YOU, reject=[Decision("p_dates", f"it said {KEY}")])
         told = workspace.tell(YOU, "The review moved to Friday.", as_="fact")
         taken = workspace.lookup.retract(YOU, told.record, f"it held {KEY}")
-        rows = str([row.data for log in ("proposals", "mcp-requests") for row in workspace.store.rows(log)])
+        rows = str([row.data for row in [*workspace.store.rows("proposals"), *requests_logged(workspace.store)]])
     assert asked.record and "[secret]" in rows and KEY not in rows and at_rest(root) == []
     assert any("secrets store holds was masked" in n for n in [*taken.notes, *decided.notes.values()])
 

@@ -412,14 +412,14 @@ def _decisions(name: str, entries: Any) -> list[str | Decision] | None:
 
 def environment_mask() -> Mask:
     """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, of each
-    value of the headers Factoid adds to a provider's requests from its `<PROVIDER>_HEADERS`, as Factoid names the
-    variable, and of every token by its shape: what masks a line even when no workspace opens."""
+    value of the headers Factoid adds to a provider's requests from its `<PROVIDER>_HEADERS`, and of every token by
+    its shape: what masks a line even when no workspace opens. Every such variable is read, whatever provider it
+    names, so Factoid's own list is not loaded for a command that reads no facts."""
     mask = Mask()
     mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
-    for name in PROVIDERS:
+    for name, given in os.environ.items():
         with contextlib.suppress(ValueError):  # not JSON: Factoid refuses it in a line that never quotes it
-            given = os.environ.get(f"{name.upper().replace('-', '_')}_HEADERS") or "{}"
-            if isinstance(headers := json.loads(given), dict):
+            if name.endswith("_HEADERS") and isinstance(headers := json.loads(given or "{}"), dict):
                 mask.add(*(str(value) for value in headers.values()))
     return mask
 
