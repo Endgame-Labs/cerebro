@@ -497,3 +497,14 @@ def test_every_article_of_a_named_workspace_is_clean_and_stays_so() -> None:
         assert out.removed == [], (text, out.removed)
         assert _marks_and_spaces_out(out.text) == _marks_and_spaces_out(text)
         assert clean(out.text).text == out.text
+
+
+def test_landing_reads_each_citations_label_once_however_many_markers_cite(monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import clean as module
+
+    ids = [f"fact_{k:03d}" for k in range(60)]
+    text = "\n\n".join(f"Sentence {k} says a thing. [^{id}]" for k, id in enumerate(ids))
+    made, label = [], module.label
+    monkeypatch.setattr(module, "label", lambda id: made.append(id) or label(id))
+    assert module.land(text, lambda s: s, cited=ids).text == text + "\n"
+    assert len(made) <= 2 * len(ids)  # a land cleans at most twice, and each cleaning labels each citation once

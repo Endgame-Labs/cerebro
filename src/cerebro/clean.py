@@ -449,7 +449,7 @@ def _language(info: str) -> str:
 
 class _Pass:
     def __init__(self, out: Cleaned, images: frozenset[str], links: frozenset[str] | None, top: int,
-                 cited: frozenset[str] = frozenset(), labels: frozenset[str] = frozenset()):
+                 cited: frozenset[str], labels: frozenset[str]):
         self.out, self.images, self.links, self.top, self.cited, self.labels = out, images, links, top, cited, labels
         self.refs: dict[str, dict[str, str]] = {}
 
