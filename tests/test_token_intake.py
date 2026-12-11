@@ -14,7 +14,7 @@ from cerebro.article import Identity
 from cerebro.connector import Record
 from cerebro.facts import Extracted
 from cerebro.fakes import FakeExtraction
-from cerebro.records import Decision
+from cerebro.records import Decision, told_landed
 from cerebro.tokens import HIDDEN, MASKED
 
 PERSON = Caller("ana", "person")
@@ -59,6 +59,7 @@ def test_a_token_told_over_http_is_masked_before_the_record_its_facts_the_store_
     assert HIDDEN in reply["notes"] and pasted not in str(reply)
     record = workspace.store.record(reply["record"])
     assert record is not None and pasted not in record.body and MASKED in record.body
+    told_landed(workspace.store)  # its facts come out after it answers
     facts = [fact for fact in workspace.lookup.read(PERSON, ["projects/apollo"]).facts]
     assert facts and not any(pasted in str(fact) for fact in facts)
     assert seen.bodies and not any(pasted in body for body in seen.bodies)
