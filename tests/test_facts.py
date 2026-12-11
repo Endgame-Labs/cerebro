@@ -622,6 +622,13 @@ def test_factoid_reads_each_key_through_the_workspace_and_never_from_the_environ
                        "choose": "Bearer kept-typesafe"}
     assert models["choose"].name == "typesafe/jev-1.13.0" and set(asked) == {"fireworks", "typesafe"}
     assert (os.environ.get("FIREWORKS_API_KEY"), os.environ.get("TYPESAFE_API_KEY")) == (None, None)
+    from factoid.models import ModelError
+
+    for wrong, said in (("{not json", "FIREWORKS_HEADERS must be a JSON object of header names and values: "),
+                        ('["x-key"]', "FIREWORKS_HEADERS must be a JSON object of header names and values")):
+        monkeypatch.setenv("FIREWORKS_HEADERS", wrong)  # said in Factoid's own words, which name the variable
+        with pytest.raises(ModelError, match=f"^{re.escape(said)}"):
+            models["generate"].provider.headers()
 
 
 @pytest.mark.parametrize("named", ["rune", "rune-9", "accounts/acme/routers/rune"])
