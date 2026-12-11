@@ -766,6 +766,45 @@ def test_after_a_failed_facts_call_the_next_opens_factoids_store_and_index_afres
     assert held() == 0
 
 
+def test_reads_of_facts_on_a_role_capped_below_what_a_process_holds_fail_in_a_line_and_answer_once_the_load_ends(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsn: str) -> None:
+    import threading
+    import uuid
+
+    from cerebro.caller import Caller
+    from cerebro.errors import CerebroError
+
+    you, role = Caller("you", "person"), f"capped_{uuid.uuid4().hex[:8]}"
+    with psycopg.connect(dsn, autocommit=True) as db:  # as a hosted plan or a session pooler caps a client
+        db.execute(f'create role "{role}" login connection limit 6')
+        db.execute(f'grant all on database "{conninfo_to_dict(dsn)["dbname"]}" to "{role}"; '
+                   f'grant create on schema public to "{role}"; create extension if not exists vector schema public')
+    workspace(tmp_path / "wiki", monkeypatch, make_conninfo(dsn, user=role))
+    failed: list[BaseException] = []
+    try:
+        with Cerebro(tmp_path / "wiki", trusted=True) as cerebro:
+            cerebro.store.create(Identity("things/a", "things", "A", {"code": ["C1"]}))
+
+            def reads() -> None:
+                for _ in range(4):
+                    try:
+                        cerebro.query(you, "facts", {"about": "things/a"}), cerebro.read(you, ["things/a"])
+                    except BaseException as error:  # noqa: BLE001 - each is kept, to check how it is said
+                        failed.append(error)
+
+            threads = [threading.Thread(target=reads) for _ in range(12)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            assert all(cerebro.query(you, "facts", {"about": "things/a"}) for _ in range(3))
+    finally:
+        with psycopg.connect(dsn, autocommit=True) as db:
+            db.execute("select pg_terminate_backend(pid) from pg_stat_activity where usename = %s", (role,))
+            db.execute(f'drop owned by "{role}"; drop role "{role}"')
+    assert all(isinstance(error, CerebroError) for error in failed), {type(e).__name__ for e in failed}
+
+
 def test_a_failed_facts_call_leaves_each_call_under_way_its_store_until_it_ends_and_then_closes_it(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dsn: str) -> None:
     import threading

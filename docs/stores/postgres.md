@@ -157,6 +157,8 @@ A connection pooler sits between Cerebro and Postgres, and shares a few connecti
 
 A pooler in session mode keeps one connection to the database for Cerebro while Cerebro stays connected. Cerebro works through it, such as PgBouncer in session mode or Supabase's session pooler on port 5432.
 
+One `cerebro serve` or `cerebro mcp` holds up to 9 connections to the database, 4 of Cerebro's and 5 of the facts layer's. Each command holds its own while it runs, so check that your plan's or your pooler's connection limit allows 9 for each process.
+
 A pooler in transaction mode can swap the connection between one step and the next. Cerebro loses what it set on the connection, and stops with this line:
 
 ```text
