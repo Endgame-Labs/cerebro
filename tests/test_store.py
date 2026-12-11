@@ -252,7 +252,7 @@ class ShelfStore(MemoryStore):
 
 
 class OlderShelfStore(ShelfStore):
-    contract = CONTRACT - 1
+    contract = 2  # its changed_since may give the cursor it was passed, not its own
 
 
 class UnmarkedShelfStore(ShelfStore):
@@ -286,9 +286,9 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
             assert type(store) is ShelfStore
     named = f"{__name__}:ShelfStore"  # as module:Class, its package found once it says it holds this module
     for name, made, then in (
-            ("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1", "shelf"),
+            ("older", "shelf 0.1.0, made for store contract 2 and cerebro-core<99,>=0.0.1", "shelf"),
             ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later"),
-            (f"{__name__}:OlderShelfStore", f"made for store contract {CONTRACT - 1}", "version of it"),
+            (f"{__name__}:OlderShelfStore", "made for store contract 2", "version of it"),
             (named, f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later")):
         if name == named:
             (tmp_path / "later-0.1.0.dist-info" / "top_level.txt").write_text(f"{__name__}\n")
