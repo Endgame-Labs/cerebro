@@ -115,6 +115,8 @@ each line says what it is, an article or a fact, then its id: read takes either 
 
 Time ranges include `last_30_days`, `next_30_days`, `last_12_weeks`, `this_quarter` and `last_quarter`. A fiscal range such as `this_fiscal_year` works once `workspace.md` says when your fiscal year starts, as [Workspace](workspace.md#workspacemd-and-profilemd) shows.
 
+A fact's quote in `query` stops at about 300 characters. A cut quote ends with `…` and its line says so, as `[quote cut: read fact_173qeej9188evygsx0 for the whole quote]`. In JSON, the fact has `"quote_cut": true`. `read` gives the whole quote.
+
 ### read
 
 `read` takes up to 20 ids and gives back each article whole. The text keeps its citations:
@@ -130,7 +132,7 @@ compiled_at: 2026-11-20T07:07:58Z
 Lena Ortiz said the Atlas launch moves from 2 December to 9 December, because the security review is not finished. [^fact_bhaqr9g8x4fwzw0qb6] Sam Reyes owns the Atlas security review and expects to finish it by 4 December. [^fact_173qeej9188evygsx0]
 ```
 
-Read a fact's id to see where it came from and the exact words behind it:
+Read a fact's id to see where it came from and the exact words behind it, whole:
 
 ```json
 {

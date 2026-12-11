@@ -7,8 +7,9 @@ written, its status when it is not active, its properties, and its whole text as
 in place, so a caller reads a fact by the id the text names. A read adds the facts Cerebro learned since the article was
 last written, and never the rest of its facts. A fact is its id, its text, its date, its record and the words of the
 source that hold it: when another record holds some, each record's words in their own quotation marks, another's after
-its name. A fact whose subject its record marks as the workspace's own side names it under `of_this_workspaces_own_side`.
-A search hit on an article is its id and the passage that matched.
+its name. A read gives those words whole. Elsewhere they stop where a citation's do, and a fact whose words were cut
+says `quote_cut`, so a caller reads it for the rest. A fact whose subject its record marks as the workspace's own side
+names it under `of_this_workspaces_own_side`. A search hit on an article is its id and the passage that matched.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Any
 from .article import Article, body, compiled_at, fields, passages, pending
 from .connector import Record
 from .facts import REPLACED, Fact
-from .ground import quote_named
+from .ground import QUOTE_BOUND, WHOLE, quote_named
 from .held import OWN_SIDE
 from .lookup import QueryResult, ReadResult
 from .records import DecideResult
@@ -46,11 +47,13 @@ def article_text(article: Article) -> str:
     return body(article)
 
 
-def _fact(fact: Fact, stale: dict[str, str], quote: bool = True, own: dict[str, str] | None = None) -> dict[str, Any]:
+def _fact(fact: Fact, stale: dict[str, str], quote: bool = True, own: dict[str, str] | None = None,
+          bound: int = QUOTE_BOUND) -> dict[str, Any]:
+    said = quote_named(fact, bound) if quote else None
     return {"id": fact.id, "text": fact.text, "kind": fact.kind if fact.kind != PLAIN_KIND else None,
             OWN_SIDE: (own or {}).get(fact.id), "at": fact.at, "source": fact.source, "record": fact.record,
-            "quote": quote_named(fact) if quote else None, "status": fact.status,
-            "retired_by": [o.id for o in fact.retired_by], "out_of_date": stale.get(fact.id),
+            "quote": said, "quote_cut": True if said and said != quote_named(fact, WHOLE) else None,
+            "status": fact.status, "retired_by": [o.id for o in fact.retired_by], "out_of_date": stale.get(fact.id),
             **({"replaced_at": fact.replaced_at} if fact.status == REPLACED else {})}
 
 
@@ -111,7 +114,7 @@ def outside(result: Any) -> Any:
     if isinstance(result, ReadResult):
         return pruned({"missing": result.missing, "warnings": result.warnings,
                        "articles": [_article(a, result) for a in result.articles],
-                       "facts": [_fact(f, result.stale, own=result.own_side) for f in result.facts]})
+                       "facts": [_fact(f, result.stale, own=result.own_side, bound=WHOLE) for f in result.facts]})
     if isinstance(result, QueryResult):
         return pruned({"source": result.source, "count": result.count, "ordered_by": result.ordered_by,
                        "best_first": result.best_first, "warnings": result.warnings, "read_as": result.read_as,

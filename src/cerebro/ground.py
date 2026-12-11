@@ -27,6 +27,7 @@ unscored: it lands with the `UNSCORED` mark of why, and `scores` says why too.
 from __future__ import annotations
 
 import re
+import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
@@ -43,7 +44,7 @@ from .evidence import CITE
 from .facts import REPLACED, Fact, earlier_save, stated_on
 from .models import Answer, Decider, DecisionError, DecisionTooLarge, DecisionUnread, Score
 
-__all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "Editor", "Judge", "Verdict", "abbreviated",
+__all__ = ["CONTRACT", "FLOOR", "MARK", "SCALE", "UNSUPPORTED", "WHOLE", "Editor", "Judge", "Verdict", "abbreviated",
            "bounded_quote", "citation_of", "counted", "fields_of", "own_sides", "quote_for", "quote_line", "quote_named",
            "split_sentences", "stated_on", "tallied", "unmarked"]
 
@@ -203,6 +204,7 @@ LEVELS = [said for _, said in SCALE]
 # -- what the judge reads of the evidence
 
 QUOTE_BOUND = 300  # the most of a fact's quotes a citation shows
+WHOLE = sys.maxsize  # a bound no quote reaches: a read gives a fact's quotes whole
 
 
 def bounded_quote(text: str, bound: int = QUOTE_BOUND) -> str:
@@ -215,16 +217,16 @@ def bounded_quote(text: str, bound: int = QUOTE_BOUND) -> str:
     return cut.rstrip(" ,;:") + "…"
 
 
-def _quoted(fact: Fact) -> list[tuple[str, str]]:
+def _quoted(fact: Fact, bound: int = QUOTE_BOUND) -> list[tuple[str, str]]:
     """The words of the source a citation of `fact` shows, by the record they are in, the fact's own first, each on one
     line: its quotes of that record, each once, in the record's order when their passages are known, quotes next to
-    each other joined with a space and others with ` … `. Up to `QUOTE_BOUND` characters of words in all, cut at a
-    word: another record none of whose words fit is left out. No code guesses which sentence holds a fact."""
+    each other joined with a space and others with ` … `. Up to `bound` characters of words in all, cut at a word:
+    another record none of whose words fit is left out. No code guesses which sentence holds a fact."""
     kept: dict[str, dict[str, int]] = {fact.record: {}}
     for q in fact.quotes:
         if q.text.strip():
             kept.setdefault(q.record or fact.record, {}).setdefault(" ".join(q.text.split()), q.passage)
-    out, room = [], QUOTE_BOUND
+    out, room = [], bound
     for record, said in kept.items():
         quotes = sorted(said.items(), key=lambda kv: kv[1]) if all(said.values()) else list(said.items())
         words = quotes[0][0] if quotes else ""
@@ -236,26 +238,27 @@ def _quoted(fact: Fact) -> list[tuple[str, str]]:
     return out
 
 
-def quote_for(fact: Fact) -> str:
+def quote_for(fact: Fact, bound: int = QUOTE_BOUND) -> str:
     """The words `_quoted` gives, on one line, as they follow the name of the first record they are in: another
     record's after ` · `, its name as `inert` shows it and a quotation mark, so a footnote reads
     `a.md "…" · b.md "…"`."""
-    quoted = _quoted(fact)
+    quoted = _quoted(fact, bound)
     return "".join(words if n == 0 else f'" · {inert(record)} "{words}' for n, (record, words) in enumerate(quoted))
 
 
-def citation_of(fact: Fact) -> Citation:
+def citation_of(fact: Fact, bound: int = QUOTE_BOUND) -> Citation:
     """A citation of `fact`: the record named before its words, the fact's own unless none of the words `quote_for`
     gives are its own, and those words."""
-    return Citation("fact", fact.id, next((record for record, _ in _quoted(fact)), fact.record), quote_for(fact))
+    return Citation("fact", fact.id, next((record for record, _ in _quoted(fact, bound)), fact.record),
+                    quote_for(fact, bound))
 
 
-def quote_named(fact: Fact) -> str:
+def quote_named(fact: Fact, bound: int = QUOTE_BOUND) -> str:
     """`quote_for` as it stands beside the fact's record: as it is when all its words are the fact's own, else each
     record's words in their own quotation marks, another's after its name, as the footnote has it: `"…" · b.md "…"`,
     or `b.md "…"` when none are the fact's own."""
-    cited = citation_of(fact)
-    if all(record == fact.record for record, _ in _quoted(fact)):
+    cited = citation_of(fact, bound)
+    if all(record == fact.record for record, _ in _quoted(fact, bound)):
         return cited.quote
     return f'"{cited.quote}"' if cited.source == fact.record else f'{inert(cited.source)} "{cited.quote}"'
 
