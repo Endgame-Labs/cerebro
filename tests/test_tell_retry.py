@@ -473,7 +473,7 @@ def test_a_claim_on_this_machine_holds_until_it_lapses_while_its_pid_answers(tmp
     assert workspace.store.state(RETRY) == [] and not workspace.store.state(CLAIMED)
 
 
-def test_a_claim_of_a_dead_process_on_a_record_taken_back_is_dropped(tmp_path: Path) -> None:
+def test_a_claim_of_a_dead_process_and_a_passs_failed_try_on_a_record_taken_back_are_dropped(tmp_path: Path) -> None:
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone.wait(10)
     workspace = in_memory(tmp_path, FakeExtraction())
@@ -482,5 +482,7 @@ def test_a_claim_of_a_dead_process_on_a_record_taken_back_is_dropped(tmp_path: P
     workspace.store.set_state(RETRY, [said.record])
     workspace.store.set_state(CLAIMED, {said.record: {"by": "x", "host": socket.gethostname(), "pid": gone.pid,
                                                   "until": "2099-01-01T00:00:00Z"}})
+    workspace.store.set_state(TRIED, [said.record])
     workspace.retract(YOU, said.record or "", "wrong")
     assert not workspace.store.state(CLAIMED) and workspace.store.state(RETRY) == []
+    assert not workspace.store.state(TRIED)

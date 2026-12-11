@@ -529,6 +529,8 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal,
     if id in (store.state(RETRY) or []):  # taken back before its facts came out: no pass extracts it now
         with store.exclusive():
             store.set_state(RETRY, [w for w in store.state(RETRY) or [] if w != id])
+            if id in (tried := store.state(TRIED) or []):
+                store.set_state(TRIED, [w for w in tried if w != id] or None)
             claims = store.state(CLAIMED) or {}
             if id in claims and not _lives(claims[id], datetime.fromisoformat(at)):  # its facts are retracted below
                 store.set_state(CLAIMED, {k: v for k, v in claims.items() if k != id})
