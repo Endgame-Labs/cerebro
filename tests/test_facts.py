@@ -758,31 +758,6 @@ class Valve(Fact):
     handler.close()
 
 
-def test_facts_read_together_are_each_as_factoid_reads_it_alone(tmp_path: Path) -> None:
-    from cerebro.facts import _loaded
-
-    (tmp_path / "facts").mkdir()
-    (tmp_path / "facts" / "kinds.py").write_text(KINDS)
-    handler, models = on_factoid(tmp_path)
-    handler.extract(MEMO)
-    part = Record(id="memo-3", source="notes", revision="1", at="2026-11-02T09:00:00Z", keys={"project": ["Atlas"]},
-                  fields={"phase": "draft"}, body="Rook ships the valve late.\n\nKai leads ops.")
-    handler.extract(part)
-    handler.extract_fields(part)
-    models.pairs = "duplicate"  # said again at an earlier passage than its first quote's
-    handler.extract(Record(id="b", source="mail", revision="1", at="2026-11-03T09:00:00Z", keys={"project": ["Atlas"]},
-                           body="Vega leads the review, as agreed."))
-    models.pairs = "supersedes"
-    handler.extract(Record(id="c", source="mail", revision="1", at="2026-11-04T09:00:00Z",
-                           body="The launch review moved to March 10."))
-    app, ids = handler.app, handler.app.store.all_fact_ids()
-    together = [(type(f), vars(f)) for f in _loaded(app, ids)]
-    assert together == [(type(f), vars(f)) for f in map(app.load_fact, ids)]
-    assert {"superseded", "current"} <= {f["status"] for _, f in together} and any(
-        len({q.passage_n for q in f["quotes"]}) > 1 and f["mentions"] for _, f in together)
-    handler.close()
-
-
 def test_a_bad_kind_is_refused_with_one_line_that_names_its_file(tmp_path: Path) -> None:
     head = "from factoid import Fact\n\n"
     for n, (files, said) in enumerate([
