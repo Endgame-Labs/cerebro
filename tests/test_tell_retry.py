@@ -20,7 +20,7 @@ from cerebro.article import Identity
 from cerebro.facts import Extracted, ExtractionFailed
 from cerebro.fakes import FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import reads
-from cerebro.records import CLAIMED, RETRY, TOLD, told_landed
+from cerebro.records import CLAIMED, RETRY, TOLD, TRIED, told_landed
 
 YOU = Caller("you", "person")
 HERE = Path(__file__).resolve().parent
@@ -325,15 +325,19 @@ class Failing(FakeExtraction):
         return super().extract(record)
 
 
-def test_a_model_error_mid_extraction_keeps_the_tell_waiting(tmp_path: Path) -> None:
+def test_a_model_error_mid_extraction_keeps_the_tell_waiting_and_failed_once_a_pass_fails_it(tmp_path: Path) -> None:
     layer = Failing(ExtractionFailed("record r of tell: factoid failed: the model answered 529"))
     workspace = in_memory(tmp_path, layer)
     said = workspace.tell(YOU, SAID, "projects/harbor", "fact")
     told_landed(workspace.store)
     assert said.record is not None and workspace.status()["tells_waiting"] == 1 and not workspace.store.state(CLAIMED)
+    assert not workspace.store.state(TRIED)  # its own try is no pass's: status names it as waiting alone
+    layer.error = ExtractionFailed("record r of tell: factoid failed: the model answered 529")
+    workspace.run_once(agents=False)
+    assert workspace.store.state(TRIED) == [said.record] and workspace.status()["tells_waiting"] == 1
     workspace.run_once(agents=False)
     assert len(layer.facts(record=said.record)) == 1 and workspace.status()["tells_waiting"] == 0
-    assert layer.calls == [said.record, said.record]
+    assert layer.calls == [said.record] * 3 and not workspace.store.state(TRIED)
 
 
 def test_a_tell_with_no_facts_layer_says_its_facts_wait(tmp_path: Path) -> None:

@@ -142,6 +142,7 @@ from .records import (
     ACCEPTED,
     RETRACTS,
     RETRY,
+    TRIED,
     Claimed,
     decided_by_caller,
     extract_told,
@@ -2027,7 +2028,7 @@ def _retracted_notice(record: Record) -> str:
 def _retry_told(workspace: Cerebro, result: PassResult) -> None:
     """Extract each told record whose facts did not come out when it was told, such as one the cap stopped. One
     that fails again waits for the next pass."""
-    done = set()
+    done, failed = set(), []
     result.tried[RETRY] = list(workspace.store.state(RETRY) or [])
     for id in result.tried[RETRY]:
         record = workspace.store.record(id)
@@ -2052,8 +2053,12 @@ def _retry_told(workspace: Cerebro, result: PassResult) -> None:
                 _waits(result, RETRY, id)
             else:
                 result.failed[f"tell/{id}"] = f"{type(error).__name__}: {error}"
+                failed.append(id)
     if done:  # only what this pass handled leaves the list: a tell that failed meanwhile stays on it
         update_state(workspace.store, RETRY, lambda now: [id for id in now or [] if id not in done])
+    if done or failed:
+        update_state(workspace.store, TRIED, lambda now: [id for id in dict.fromkeys([*(now or []), *failed])
+                                                          if id not in done] or None)
 
 
 def _retract(workspace: Cerebro, name: str, id: str, result: PassResult) -> None:
