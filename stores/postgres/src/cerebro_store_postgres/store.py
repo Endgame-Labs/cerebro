@@ -70,7 +70,11 @@ class NoServer(StoreError):
     string."""
 
 
-def refused(error: psycopg.Error, dsn: str) -> StoreError:
+class Refused(StoreError):
+    """A statement the server refused or ended on a sound connection, in the server's own words."""
+
+
+def refused(error: psycopg.Error | Refused, dsn: str) -> StoreError:
     """What a person is told of a database that does not open, in one line with the connection string masked: the
     driver's common failures in plain words, which match only a server's English messages, and any other as the driver
     says its last try, less the statement it points into. One that does not read as a connection string, which the
@@ -137,7 +141,7 @@ class PostgresStore(Store):
         self._idle, self._slots = [connected(dsn)], threading.BoundedSemaphore(CONNECTIONS)
         try:
             self._stamp()
-        except psycopg.Error as error:
+        except (psycopg.Error, Refused) as error:
             self.close()
             raise refused(error, dsn) from None
         except BaseException:
@@ -248,16 +252,17 @@ class PostgresStore(Store):
         """The `vector` type made in `public`, where Factoid's index looks: Factoid makes it on a path that starts with
         the role's own schema, which for a role named cerebro is this store's, and a restore drops that schema."""
         where = "select extnamespace::regnamespace::text from pg_extension where extname = 'vector'"
-        try:
-            with self._connection() as db:
+        with self._connection() as db:
+            try:
                 if (found := db.execute(where).fetchone()) is None:
                     db.execute("create extension if not exists vector schema public")
                     found = db.execute(where).fetchone()
-                schema = found[0]
-        except psycopg.Error as error:
-            raise owner_runs(f"the {self.title} database has no vector extension, which search needs "
-                             f"({error_line(error, self.dsn)})", "create extension vector schema public") from None
-        if schema != "public":
+            except psycopg.Error as error:
+                if db.broken:
+                    raise
+                raise owner_runs(f"the {self.title} database has no vector extension, which search needs "
+                                 f"({error_line(error, self.dsn)})", "create extension vector schema public") from None
+        if (schema := found[0]) != "public":
             raise owner_runs(f"the vector extension is in the schema {schema}, where search can't find it",
                              "alter extension vector set schema public")
 
@@ -398,9 +403,7 @@ class PostgresStore(Store):
             raise self._missing(error) from None
         except psycopg.Error as error:  # through a pooler, a drop can arrive as another error on a broken connection
             if not conn.broken:
-                if isinstance(error, errors.OperationalError):  # the server ended the statement, as a timeout does
-                    raise StoreError(error_line(error, self.dsn)) from None
-                raise
+                raise Refused(error_line(Exception(error.diag.message_primary or error), self.dsn)) from None
             raise StoreLost(f"lost the connection to the {self.title} database ({error_line(error, self.dsn)})",
                             self.docs_url) from None
         finally:

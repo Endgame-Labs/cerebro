@@ -157,6 +157,16 @@ def test_a_statement_the_server_ends_on_a_sound_connection_is_said_in_a_line_wit
         wired.state("n")
 
 
+def test_a_write_to_a_read_only_database_is_refused_in_a_plain_line(dsn: str) -> None:
+    PostgresStore(dsn, "wiki-1").close()
+    with psycopg.connect(dsn, autocommit=True) as db:  # as a hosted database whose disk is full turns read-only
+        db.execute(sql.SQL("alter database {} set default_transaction_read_only = on").format(
+            sql.Identifier(conninfo_to_dict(dsn)["dbname"])))
+    with PostgresStore(dsn, "wiki-1") as store, pytest.raises(
+            StoreError, match="^cannot execute [A-Z]+ in a read-only transaction$"):
+        store.set_state("n", 1)
+
+
 def test_a_database_that_refuses_the_vector_extension_is_told_in_a_line_with_the_password_masked(
         wired: PostgresStore, wires: list[Wire], monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: object) -> None:  # as a server whose refusal quotes the password
@@ -638,7 +648,7 @@ def test_a_nested_write_the_server_refuses_is_undone_alone_and_the_write_around_
                    "function cerebro.refuse()")
     with store.exclusive():
         store.set_state("a", 1)
-        with pytest.raises(psycopg.errors.RaiseException):
+        with pytest.raises(StoreError, match="^refused$"):
             store.keep_drops("doc", {"dropped": 1})
         store.set_state("c", 1)
     assert (store.state("a"), store.state("c"), store.drops()) == (1, 1, {})
