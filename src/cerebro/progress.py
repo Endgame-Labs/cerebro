@@ -38,6 +38,7 @@ from .output import (
     _climb,
     accent_commands,
     cut,
+    fold,
     hide_cursor,
     show_cursor,
     spinner,
@@ -531,7 +532,7 @@ class FirstRunScreen:
             elif event.kind == "end":
                 self.listed[event.key] = event.total
                 if event.mark == "failed":
-                    self.failed[event.key] = f"{shown(event.key, NAME_CAP)}: {shown(event.why, NAME_CAP)}"
+                    self.failed[event.key] = f"{shown(event.key, NAME_CAP)}: {shown(event.why)}"
                 else:
                     self.read += 1
             self._counts()
@@ -546,9 +547,11 @@ class FirstRunScreen:
                 step.clear()
 
     def _counts(self) -> None:
-        if self.reading is not None:
-            self.reading.lines(*(self.failed.get(name) or f"{shown(name, NAME_CAP)}: {_records(n)}"
-                                 for name, n in sorted(self.listed.items())))
+        if self.reading is not None:  # each line whole, wrapped at its spaces, as a failed source's can be long
+            room = self.p.width() - 5  # past a sub-line's four spaces in, and the column a live line leaves free
+            self.reading.lines(*(row for name, n in sorted(self.listed.items())
+                                 for row in fold(self.failed.get(name) or f"{shown(name, NAME_CAP)}: {_records(n)}",
+                                                 room, "  ")))
 
     def _discover(self, event: Any) -> None:
         if event.kind == "open":  # a round: its block under the last, headed Discovery, then Discovery round 2

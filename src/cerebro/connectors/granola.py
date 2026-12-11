@@ -15,7 +15,7 @@ needs: the start, the attendees and those from outside your company, and the cal
 
 A listing asks `search_meetings` as far back as the source's depth, 90 days unless it says otherwise, once for each
 folder `select` names or once in all, and follows every page it gives. That listing has no bodies and costs one call a
-page, and a meeting still to come, which it gives apart, is not listed. Only a meeting that is new, that
+page, and a meeting still to come is not listed, given apart or not. Only a meeting that is new, that
 Granola says changed, or that changed less than three days before the last check with nothing to tell by, is read
 with `get_meetings`, ten ids a call, and has its transcript asked for; a record is listed when its revision moved.
 A meeting the listing no longer holds, deleted, out of the login's sight or older than the window, is in `removed`.
@@ -292,10 +292,13 @@ class GranolaConnector(Connector):
                 if reply.is_error:
                     raise self._failed("search_meetings")
                 for meeting in parse_meetings(reply.text, reply.structured):
-                    # Granola reads a range by whole days, so a meeting before the floor comes back too.
-                    if meeting.start is None or meeting.start >= floor:
+                    # Granola reads a range by whole days, so a meeting before the floor, or still to come, comes back too.
+                    if meeting.start is None or floor <= meeting.start <= now:
                         found.setdefault(meeting.id, meeting)
-                after = next_page(reply.text)
+                after = next_page(reply.text, reply.structured)
+                if after is None:
+                    raise ToolError(f"{self.name}: granola said search_meetings has more but gave no cursor for it, "
+                                    "which would leave meetings out: list again later, and report it if it repeats")
                 if after in seen:
                     raise ToolError(f"{self.name}: granola gave the same page cursor twice for search_meetings, which "
                                     "would page forever: list again later, and report it if it repeats")

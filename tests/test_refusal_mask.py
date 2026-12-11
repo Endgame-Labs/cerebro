@@ -90,6 +90,41 @@ def test_a_refused_mcp_session_whose_reopen_fails_answers_its_line_masked_and_ke
     CliRunner().invoke(main, ["mcp", "--workspace", str(root)])
     assert len(answered) == 2 and all("[secret]" in a and VALUE not in a and "\x1b" not in a for a in answered), answered
     assert left == [True, None]
+
+
+def test_a_refused_mcp_session_reopened_while_its_facts_layer_does_not_open_stays_refused(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Broken(FakeExtraction):
+        def open(self) -> None:
+            raise CerebroError("the facts layer does not open (its index is not a database)")
+
+    root = tmp_path / "ws"
+    made(root, monkeypatch)
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "settings.yaml").write_text("timezone: UTC\n")
+    opens = iter([CerebroError("cerebro upgrade is running on this workspace"),
+                  Cerebro(tmp_path / "other", trusted=True, extraction=Broken(), secrets=FakeSecrets())])
+
+    def opening(at: Path | None) -> Cerebro:
+        if isinstance(opened := next(opens), Exception):
+            raise opened
+        return opened
+
+    answered: list[str] = []
+
+    def serving(at: Path, line: str, reopen: Callable[[], object]) -> bool:
+        try:
+            reopen()
+        except Refusal as refused:
+            answered.append(str(refused))
+        return False
+
+    monkeypatch.setattr(cli, "open_workspace", opening)
+    monkeypatch.setattr(mcp, "serve_refused", serving)
+    CliRunner().invoke(main, ["mcp", "--workspace", str(root)])
+    assert answered == ["the facts layer does not open (its index is not a database)"], answered
+
+
 @pytest.mark.parametrize(("file", "name", "login", "secret"), LOGINS)
 def test_a_refusal_that_quotes_a_secret_part_of_a_stored_login_is_printed_masked(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file: str, name: str, login: str, secret: list[str]) -> None:

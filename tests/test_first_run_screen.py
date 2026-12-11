@@ -102,6 +102,17 @@ def test_a_source_that_fails_its_listing_takes_the_warning_mark_with_why_and_one
     assert screen_of(out.getvalue()) == "! Listed 1 record from 1 source; west: ConnectError: refused  12s"
 
 
+def test_a_failed_sources_line_shows_whole_wrapped_at_its_spaces_while_the_others_list() -> None:
+    screen, out, _ = still(width=60)
+    why = ("NotLoggedIn: west: the west login is gone or expired past renewing: run cerebro connect west --replace, "
+           "sign in as the account that owns it, then list again")
+    screen(Progress("read", "start"))
+    screen(Progress("check", "end", "west", mark="failed", why=why))
+    rows = screen_of(out.getvalue()).split("\n")
+    assert " ".join(" ".join(rows[4:]).split()) == f"west: {why}", rows
+    assert all(len(row) < 60 for row in rows), rows
+
+
 def test_a_read_that_lists_nothing_leaves_no_line() -> None:
     screen, out, _ = still()
     screen(Progress("read", "start"))

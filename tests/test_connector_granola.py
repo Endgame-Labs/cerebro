@@ -318,6 +318,16 @@ def test_the_window_lists_by_start_and_a_meeting_that_ages_out_is_dropped_not_re
     assert "notes:55555555-5555-4555-8555-555555555555" in [r.id for r in whole.records]
 
 
+def test_a_meeting_still_to_come_in_the_search_itself_is_listed_only_once_it_starts(server: StandIn) -> None:
+    server.meetings["m-later"] = Meeting(id="m-later", title="Later today", start="2026-11-17T15:00:00Z")
+    clock = [NOW]
+    connector = GranolaConnector(granola_source(), server, now=lambda: clock[0])
+    first = every_page(connector)
+    assert "notes:m-later" not in [r.id for r in first.records]
+    clock[0] = datetime(2026, 11, 17, 16, tzinfo=UTC)
+    assert "notes:m-later" in [r.id for r in every_page(connector, first.cursor).records]
+
+
 def test_folders_are_found_by_title_or_id_and_one_granola_does_not_hold_is_refused(server: StandIn) -> None:
     every_page(GranolaConnector(granola_source("customers", "fold-internal"), server, now=lambda: NOW))
     assert [args.get("folder_id") for tool, args in server.calls if tool == "search_meetings"] == [
@@ -352,6 +362,32 @@ def test_a_login_that_is_gone_and_a_tool_error_stop_with_a_line_that_says_what_t
                                               "\n</meetings_data>")
     with pytest.raises(ToolError, match="granola gave the same page cursor twice for search_meetings"):
         connector.list()
+    server.replies["search_meetings"] = Reply('<pagination has_more="true"/>\n<meetings_data count="0">\n</meetings_data>')
+    with pytest.raises(ToolError, match="granola said search_meetings has more but gave no cursor for it"):
+        connector.list()
+
+
+def test_a_search_that_answers_in_json_is_followed_to_its_last_page(server: StandIn) -> None:
+    tagged = '<pagination has_more="true" next_cursor="c-4"/>\n<meetings_data count="0">\n</meetings_data>'
+    pages = [{"meetings": [{"id": "11111111-1111-4111-8111-111111111111", "meeting_at": "2026-11-12T15:00:00Z"}],
+              "has_more": True, "next_cursor": "c-2"},
+             {"meetings": [{"id": "44444444-4444-4444-8444-444444444444", "meeting_at": "2026-11-15T11:00:00Z"}],
+              "pagination": {"has_more": True, "next_cursor": "c-3"}},
+             Reply(tagged, structured={"result": tagged}),  # JSON with no paging in it: the tagged text says it
+             {"meetings": []}]  # no paging at all: the last page
+
+    def call(tool: str, arguments: dict[str, Any]) -> Any:  # a search gives plain data, as the MCP client gives JSON
+        if tool != "search_meetings":
+            return server(tool, arguments)
+        server.calls.append((tool, arguments))
+        return pages.pop(0)
+
+    listing = every_page(GranolaConnector(granola_source(), call, now=lambda: NOW))
+    assert [args for tool, args in server.calls if tool == "search_meetings"][1:] == [{"cursor": "c-2"},
+                                                                                     {"cursor": "c-3"},
+                                                                                     {"cursor": "c-4"}]
+    assert {r.id.partition(":")[2] for r in listing.records} == {"11111111-1111-4111-8111-111111111111",
+                                                                 "44444444-4444-4444-8444-444444444444"}
 
 
 def test_a_cursor_from_elsewhere_is_refused_and_a_changed_source_file_lists_every_record_anew(server: StandIn) -> None:

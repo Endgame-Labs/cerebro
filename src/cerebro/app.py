@@ -1230,9 +1230,11 @@ class Cerebro:
     def decide(self, caller: Caller, accept: list[str | Decision] | None = None,
                reject: list[str | Decision] | None = None) -> DecideResult:
         """Accept or reject proposals."""
+        self.open_facts()
         return self.masked(self.lookup.decide(caller, accept, reject))
 
     def retract(self, caller: Caller, id: str, reason: str = "") -> RetractResult:
+        self.open_facts()
         return self.masked(self.lookup.retract(caller, id, reason))
 
     def act(self, caller: Caller, name: str, args: dict[str, Any]) -> dict[str, Any]:
