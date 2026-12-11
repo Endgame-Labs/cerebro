@@ -5,10 +5,16 @@ What changed in each release, newest first.
 ## 0.1.13 (unreleased)
 
 - **Every command loads the whole engine before it prints a line.** `cerebro --help`, `cerebro version` and each `cerebro <command> --help` loaded every connector, the store and the MCP library first, about half a second. They now take about a tenth of a second. `cerebro admit` and the other acts no longer load the MCP library: on a new workspace `admit` takes 0.55 s where it took 1.5. A command loads a source's connector only when the workspace has a source of that kind, Factoid only when it reads facts, and the Markdown parser only when it reads an article's text. `cerebro connect --help` still loads every connector, and `cerebro mcp` starts as fast as before.
+- **On a hosted Postgres, an MCP call waited on its database round trips one after another.** A `read` now sends its own reads in one round trip, and so does a `query` for what it reads after the facts. A curator act, as `admit`, `edit`, `archive`, `merge` or `split`, is one write with no undo point for each step. The answer goes out before its request log row is written, and the count of proposals after a call takes one read where it took two. On a database 36 ms away, `read` of an account with 1,465 facts takes 0.75 s where it took 1.19, `query` 0.78 s where it took 0.95, and `admit` 0.63 s where it took 0.97, over standard input. Over HTTP they take 0.82, 0.86 and 0.67 s where they took 1.28, 1.05 and 1.05: `serve` now sends each reply at once, where it waited about 40 ms for the client. Replies are the same, byte for byte. A query of `mcp-requests` still shows the call before it.
+- **`cerebro status` read each article for its grounding once for every agent that wrote on it.** It now reads each collection once. On 140 accounts 36 ms away, it takes 7.2 s where it took 32.7.
+- **A header Factoid sends a provider could be printed in the clear.** Factoid 0.1.38 adds the headers in a provider's `<PROVIDER>_HEADERS` variable, such as `FIREWORKS_HEADERS`, to its requests. A gateway that quoted one in an error had `cerebro serve` print it. Each value of those variables is now masked, as a key in the environment is. A header set only in Factoid's own key file, `~/.factoid/.env`, is not.
+- **Cerebro runs on Factoid 0.1.39.** Factoid 0.1.38 changed how it extracts, so the same record can give somewhat different facts than it did on 0.1.12.
 
 ### Upgrading
 
 - The module `cerebro.evidence` is now `cerebro.gather`. Code that imports from the module, such as `from cerebro.evidence import gather`, now fails with `ModuleNotFoundError: No module named 'cerebro.evidence'`: import from `cerebro.gather` instead. An app's `from cerebro import evidence` still gives the decorator, unchanged.
+- A store class of your own may implement two new methods, each with a default that works. `ahead(*reads)` sends the reads a call makes together, and by default each read asks the store itself. A read after a write inside the block must see the write. `whole_write()` is a write whose nested writes need no undo point of their own, and by default it runs `exclusive()`.
+- `changed_since(cursor)` now must return your store's own cursor with what changed, even when it is below the one passed, as after a restore. Cerebro calls it after every MCP call that succeeds.
 
 ## 0.1.12
 
