@@ -838,6 +838,7 @@ LEASE = 1800  # seconds an agent's lease holds, after which a pass that died let
 RENEW = 300.0  # seconds between two renewals of the leases a run holds, while it runs
 WAKE = 0.25  # seconds a pass waits on a run before it looks again, so a Ctrl-C another thread took still stops it
 _TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given up
+_LEFT: dict[tuple[str, str], None] = {}  # likewise, each given up whose release did not land: `let_go` gives it back
 # the stores of workspaces this process is stopping: no lease is taken
 _STOPPING: weakref.WeakSet[Any] = weakref.WeakSet()
 _SAID: set[tuple[str, int]] = set()  # (pass token, process id) of each takeover said once
@@ -944,9 +945,11 @@ def _free(file: os.PathLike[str]) -> bool:
 def _release(workspace: Cerebro, agents: list[Agent], token: str) -> None:
     for agent in agents:
         _TAKEN.pop((f"lease:{agent.id}", token), None)  # given up first, so one whose release fails is taken back
+        _LEFT[(f"lease:{agent.id}", token)] = None
         with workspace.store.exclusive():
             if (workspace.store.state(f"lease:{agent.id}") or {}).get("by") == token:
                 workspace.store.set_state(f"lease:{agent.id}", None)
+        _LEFT.pop((f"lease:{agent.id}", token), None)
 
 
 def let_go(workspace: Cerebro) -> int:
@@ -955,11 +958,12 @@ def let_go(workspace: Cerebro) -> int:
     given = 0
     with workspace.store.exclusive():
         _STOPPING.add(workspace.store)
-        for key, token in list(_TAKEN):
+        for key, token in [*_TAKEN, *_LEFT]:
             if (workspace.store.state(key) or {}).get("by") == token:
                 workspace.store.set_state(key, None)
                 given += key != f"lease:{SERVING.id}"  # serve's own lease is no lease of a pass
                 _TAKEN.pop((key, token), None)
+                _LEFT.pop((key, token), None)
     return given
 
 

@@ -1021,6 +1021,10 @@ def test_a_pass_whose_leases_were_not_given_back_leaves_them_to_the_next_pass_of
     again = cerebro.run_once()
     assert again.listed == {"notes": 0} and "sources" not in again.skipped  # listed again, with none new
     assert not [line for line in again.notices if "took over" in line]
+    monkeypatch.setattr(runner, "_release", busy)
+    with pytest.raises(StoreBusy):
+        cerebro.run_once()
+    assert runner.let_go(cerebro) == 1 and cerebro.store.state("lease:#sources") is None  # given back at a stop
 
 
 def test_a_pass_whose_store_stops_opening_as_it_compiles_fails_once_in_the_stores_line_and_the_next_pass_runs(
