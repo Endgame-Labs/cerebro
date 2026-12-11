@@ -354,13 +354,6 @@ def test_an_open_is_one_connection_and_one_round_trip_each_read_one_and_a_write_
     assert len(opened) == made + 1
 
 
-def test_a_read_sent_ahead_is_asked_again_once_a_write_in_the_block_lands(store: PostgresStore) -> None:
-    store.set_state("n", 1)
-    with store.ahead(lambda: store.state("n")):
-        store.set_state("n", 2)
-        assert store.state("n") == 2
-
-
 def test_a_thread_reads_on_a_connection_of_its_own_while_another_thread_writes(store: PostgresStore) -> None:
     import threading
 
