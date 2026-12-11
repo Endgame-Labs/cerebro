@@ -1079,7 +1079,8 @@ class _Later:
     def __init__(self, store: Store, seconds: float):
         self.store, self.seconds = store, seconds
         self.rows: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue()
-        self.lock, self.dropped = threading.Lock(), 0
+        self.lock, self.dropped, self.waiting = threading.Lock(), 0, 0  # rows put and not yet landed or dropped
+        self.done = threading.Condition(self.lock)
         self.thread: threading.Thread | None = None
 
     def append(self, log: str, data: dict[str, Any]) -> None:
@@ -1088,6 +1089,7 @@ class _Later:
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._write, name="cerebro-log-rows", daemon=True)
                 self.thread.start()
+            self.waiting += 1
             self.rows.put((log, data))
 
     def _drop(self, rows: int, why: str) -> None:
@@ -1116,12 +1118,19 @@ class _Later:
             for _ in batch:
                 self.rows.task_done()
             with self.lock:  # the lock `append` puts under, so no row is left with no thread to write it
+                self.waiting -= len(rows)
+                self.done.notify_all()
                 if len(rows) == len(batch) and not self.rows.empty():
                     continue
                 self.thread = None
             if own is not None and own is not self.store:
                 own.close()
             return
+
+    def landed(self) -> None:
+        """Wait until the rows waiting have landed or been dropped, as long as a write of them may wait."""
+        with self.lock:
+            self.done.wait_for(lambda: self.waiting == 0, self.seconds + 1)
 
     def finish(self) -> None:
         """Let rows still waiting land in their wait, as the process ends."""
@@ -1142,6 +1151,13 @@ def append_later(store: Store, log: str, data: dict[str, Any]) -> None:
         if later is None or later.store is not store:
             later = _later[id(store)] = _Later(store, OPEN_WAIT)
     later.append(log, data)
+
+
+def landed(store: Store) -> None:
+    """Wait for the rows `append_later` put for `store` in this process to land, so a read of their log sees them."""
+    later = _later.get(id(store))
+    if later is not None and later.store is store:
+        later.landed()
 
 
 def _finish_later() -> None:

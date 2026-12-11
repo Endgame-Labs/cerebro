@@ -75,6 +75,7 @@ from .store import (
     Where,
     check_where,
     compares,
+    landed,
     order_key,
     scrubbed,
 )
@@ -980,6 +981,7 @@ class StoreLookup(Lookup):
         literal = {k: v for k, v in filters.items() if k not in windows}
         zone = self.zone
         if source in LOGS:
+            landed(self.store)  # a caller's last call is logged after its answer: its row is read once it lands
             rows = self.store.latest(source) if source in BY_ID else self.store.rows(source)
             if source == "agent-runs":  # a run's later rows restate it whole with what it gained: its latest is the run
                 rows = sorted({row.data.get("run") or row.seq: row for row in rows}.values(),

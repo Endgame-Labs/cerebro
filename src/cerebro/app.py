@@ -136,6 +136,7 @@ from .store import (
     SchemaError,
     Store,
     behind_line,
+    landed,
     login_parts,
     open_store,
     release,
@@ -647,6 +648,7 @@ class Cerebro:
         the HTTP client if one was opened here."""
         if self._own_extraction and self.extraction is not None:
             self.extraction.close()  # type: ignore[attr-defined]
+        landed(self.store)  # the request log rows still being written land before the store closes
         self.store.close()
         with self._mcp_lock:
             sessions, self._mcp = list(self._mcp.values()), {}
