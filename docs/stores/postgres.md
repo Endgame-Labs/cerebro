@@ -157,6 +157,8 @@ A connection pooler sits between Cerebro and Postgres, and shares a few connecti
 
 A pooler in session mode keeps one connection to the database for Cerebro while Cerebro stays connected. Cerebro works through it, such as PgBouncer in session mode or Supabase's session pooler on port 5432.
 
+One `cerebro serve` or `cerebro mcp` holds up to 9 connections to the database, 4 of Cerebro's and 5 of the facts layer's. Each command holds its own while it runs, so check that your plan's or your pooler's connection limit allows 9 for each process.
+
 A pooler in transaction mode can swap the connection between one step and the next. Cerebro loses what it set on the connection, and stops with this line:
 
 ```text
@@ -223,6 +225,23 @@ Error executing tool query: lost the connection to the PostgreSQL database (term
 ```
 
 Nothing half-written is kept: each write lands whole or not at all. Try the call again, and Cerebro connects anew. `cerebro serve` says `failed    the pass: lost the connection to the PostgreSQL database (...): the next pass tries again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting`, and the next pass does. A line that starts `a facts call failed` or `a facts search failed` means the same for a call to the facts, and you try it again the same way.
+
+### Too many connections
+
+A call to the facts fails with a line like this one:
+
+```text
+Error executing tool query: a facts call failed (connection failed: connection to server at "127.0.0.1", port 5432 failed: FATAL: too many connections for role "cerebro"): try again, or see https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md#troubleshooting
+```
+
+Each `cerebro serve` and each `cerebro mcp` holds up to 9 connections: 4 of Cerebro's and 5 of the facts layer's. Raise the limit to 9 for each process on the workspace. A `serve` and two MCP clients need 27, for example.
+
+| Limit | How to check it | How to raise it |
+|---|---|---|
+| A role's limit | `select rolconnlimit from pg_roles where rolname = 'cerebro';` | `alter role cerebro connection limit 30;` |
+| The server's limit | `show max_connections;` | Set `max_connections = 100` in `postgresql.conf`, then restart Postgres |
+| A pooler in session mode | Its pool size, such as `default_pool_size` in PgBouncer | Raise the pool size to 9 for each process |
+| A hosted plan | The plan's page, such as Neon's or Supabase's | Move to a plan with more connections, or run fewer processes |
 
 ### The server is down
 

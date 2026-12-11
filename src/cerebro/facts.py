@@ -1181,8 +1181,16 @@ class FactoidExtraction(Extraction):
         asked, new = self._failed, {}
         if asked:  # opened outside `_lock`, which every workspace's calls take, since it may wait on the network
             fresh = self.store.facts_settings()
-            new = ({"store": fresh["store"].open(self.root)} if "store" in fresh else {}) | (
-                {"index": fresh["search"]} if "search" in fresh else {})
+            with _lock:  # those it replaces are closed first while no call reads on them, so a cap on connections has room
+                for name, setting in (("store", "store"), ("index", "search")) if self._failed and not self._calls else ():
+                    if setting in fresh:
+                        getattr(self.app, name).close()
+            try:
+                new = ({"store": fresh["store"].open(self.root)} if "store" in fresh else {}) | (
+                    {"index": fresh["search"]} if "search" in fresh else {})
+            except Exception as error:
+                self.store.cursor()  # a store whose database dropped its connection raises its own line here
+                raise Dropped(f"a facts call failed ({' '.join(str(error).split())})", self.store.docs_url) from error
         with _lock:
             if asked and self._failed:
                 self._retired[self._opened] = [getattr(self.app, name) for name in new]
