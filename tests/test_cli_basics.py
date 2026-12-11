@@ -102,11 +102,12 @@ def test_a_command_loads_only_what_it_runs(tmp_path: Path) -> None:
               "import cerebro.secrets\ncerebro.secrets._default_backend = type('NoKeychain', (), {'priority': 0})\n"
               "run('admit', 'things/alder')\nrun('review')\n"
               f"print(sorted(set(sys.modules) & {{'factoid', 'markdown_it', 'mcp', *{kinds!r}}}))")
+    # the update check on, as a person runs it: version reads the kept check, and only status and serve ask GitHub
+    on = {k: v for k, v in os.environ.items() if k != "CEREBRO_NO_UPDATE_CHECK"}
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True,
-                          cwd=tmp_path / "w")
+                          cwd=tmp_path / "w", env=on)
     assert done.stdout.splitlines()[-4:] == ["[]", "things/alder is a new article in the working set.",
                                              "Nothing is awaiting review.", "[]"], done.stdout + done.stderr
-
 
 
 def test_import_cerebro_offers_its_public_names_and_its_modules() -> None:
