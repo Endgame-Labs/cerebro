@@ -153,7 +153,7 @@ class PostgresStore(Store):
     a connection for each call, an idle one else a new one, so no call waits behind another thread's, and a connection
     is kept for the next call once its own ends."""
 
-    contract = 2
+    contract = 3
     title, login_name = "PostgreSQL", "postgres"  # the secret the connection string is kept under: the store's name
     docs_url = "https://github.com/Endgame-Labs/cerebro/blob/main/docs/stores/postgres.md"
 

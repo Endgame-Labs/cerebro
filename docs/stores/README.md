@@ -87,7 +87,7 @@ Set the store contract it implements, `cerebro.store.CONTRACT`, on the class:
 
 ```python
 class CustomStore(SQLiteStore):
-    contract = 2
+    contract = 3
 ```
 
 Then `settings.yaml` can set `class: custom`. Cerebro checks the contract and the releases as it loads the class, and refuses a store built for another Cerebro with what to install. For a name no installed package gives, it lists the names that are installed, so you can check the spelling.
