@@ -837,7 +837,7 @@ def failing(workspace: Cerebro, id: str) -> bool:
 LEASE = 1800  # seconds an agent's lease holds, after which a pass that died lets go of it
 RENEW = 300.0  # seconds between two renewals of the leases a run holds, while it runs
 WAKE = 0.25  # seconds a pass waits on a run before it looks again, so a Ctrl-C another thread took still stops it
-_TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given back
+_TAKEN: dict[tuple[str, str], None] = {}  # (lease key, token) of each lease taken in this process and not given up
 # the stores of workspaces this process is stopping: no lease is taken
 _STOPPING: weakref.WeakSet[Any] = weakref.WeakSet()
 _SAID: set[tuple[str, int]] = set()  # (pass token, process id) of each takeover said once
@@ -856,7 +856,10 @@ def _lease(workspace: Cerebro, agent: Agent, token: str, result: PassResult | No
             return stamp(now)
         held = workspace.store.state(key)
         gone = bool(held) and held["by"] != token and _gone(workspace, held)
-        if held and held["by"] != token and datetime.fromisoformat(held["until"]) > now and not gone:
+        # one this process took and gave up, whose release failed, as when the store was busy, holds no run
+        left = bool(held) and (key, held["by"]) not in _TAKEN and held.get("holder") == _HOLDERS.get(
+            str(workspace.root), ("", None))[0] != ""
+        if held and held["by"] != token and datetime.fromisoformat(held["until"]) > now and not gone and not left:
             return held["until"]
         workspace.store.set_state(key, _held_by(workspace, token, now + timedelta(seconds=LEASE)))
         _TAKEN[(key, token)] = None
@@ -940,10 +943,10 @@ def _free(file: os.PathLike[str]) -> bool:
 
 def _release(workspace: Cerebro, agents: list[Agent], token: str) -> None:
     for agent in agents:
+        _TAKEN.pop((f"lease:{agent.id}", token), None)  # given up first, so one whose release fails is taken back
         with workspace.store.exclusive():
             if (workspace.store.state(f"lease:{agent.id}") or {}).get("by") == token:
                 workspace.store.set_state(f"lease:{agent.id}", None)
-        _TAKEN.pop((f"lease:{agent.id}", token), None)
 
 
 def let_go(workspace: Cerebro) -> int:

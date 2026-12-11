@@ -998,6 +998,31 @@ def test_a_lease_renewal_that_fails_is_said_in_one_line_and_a_busy_store_is_not(
         ("renewing the leases of a run failed: the disk is full", None)]
 
 
+def test_a_pass_whose_leases_were_not_given_back_leaves_them_to_the_next_pass_of_its_own_process(
+        tmp_path: Path, monkeypatch: Any) -> None:
+    from cerebro import runner
+    from cerebro.store import StoreBusy
+
+    cerebro = workspace(tmp_path, "[manual]", FakeExtraction(), clock=Hands(datetime(2026, 11, 18, 9, tzinfo=UTC)))
+    real = runner._release
+
+    def busy(workspace: Any, agents: list[Any], token: str) -> None:  # the store is busy as the leases go back
+        kind, held = type(workspace.store), type(workspace.store).exclusive
+        kind.exclusive = lambda store: (_ for _ in ()).throw(StoreBusy("the store is busy")) if agents else held(store)
+        try:
+            real(workspace, agents, token)
+        finally:
+            kind.exclusive = held
+
+    monkeypatch.setattr(runner, "_release", busy)
+    with pytest.raises(StoreBusy):
+        cerebro.run_once()
+    monkeypatch.undo()
+    again = cerebro.run_once()
+    assert again.listed == {"notes": 0} and "sources" not in again.skipped  # listed again, with none new
+    assert not [line for line in again.notices if "took over" in line]
+
+
 def test_a_pass_leaves_the_sources_to_a_pass_in_another_process_that_lists_them(tmp_path: Path) -> None:
     hands = Hands(datetime(2026, 11, 18, 9, tzinfo=UTC))
     extraction = FakeExtraction()
