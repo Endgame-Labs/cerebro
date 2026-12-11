@@ -56,7 +56,7 @@ BUDGETS = {
     "secrets unset": (1, 4, 0), "serve": (1, 164, 44), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
     "status": (1, 45, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
     "tools": (1, 9, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
-    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 9, 0), "mcp tell": (0, 28, 37),
+    "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 9, 0), "mcp tell": (0, 28, 30),
     "mcp query matching": (0, 20, 0), "mcp decide": (0, 22, 1), "mcp retract": (0, 17, 32), "mcp admit": (0, 19, 0),
     "mcp edit": (0, 17, 0), "mcp archive": (0, 18, 0), "mcp merge": (0, 22, 0), "mcp split": (0, 24, 0),
 }
@@ -153,11 +153,13 @@ def _counted_store() -> MemoryStore:
 @pytest.fixture(autouse=True)
 def factoid_counted(monkeypatch: pytest.MonkeyPatch) -> None:
     """Factoid as it ships, on its own files, with its model client stood in for, each call on its store and its index
-    counted. A transaction counts once, and the calls of its store that open one count once each."""
+    counted. A transaction counts once, and the calls of its store that open one count once each, but for
+    `entities_named`, whose two queries count as two."""
     monkeypatch.setattr("cerebro.app.FactoidExtraction",
                         lambda *args, **kwargs: FactoidExtraction(*args, client=ScriptedModels(), **kwargs))
     for name, value in vars(factoid.store.Store).items():
-        if callable(value) and name != "close" and (name == "__init__" or not name.startswith("_")):
+        if callable(value) and name not in ("close", "entities_named") and (
+                name == "__init__" or not name.startswith("_")):
             monkeypatch.setattr(factoid.store.Store, name, _counting(f"factoid {name}", value))
     for name in FACTOID_INDEXED:
         monkeypatch.setattr(factoid.search.LocalIndex, name,
