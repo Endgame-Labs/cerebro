@@ -1175,9 +1175,9 @@ class FactoidExtraction(Extraction):
                 self._opened, self._failed, new = self._opened + 1, False, {}
             mine = self._opened
             self._calls[mine] += 1
-        for spare in new.values():  # another call opened them afresh first
-            spare.close()
-        try:
+        try:  # counted from here, so the count falls whatever follows
+            for spare in new.values():  # another call opened them afresh first
+                spare.close()
             with _active(self.app) as app:
                 yield app
         except CerebroError:
