@@ -24,9 +24,9 @@ import cerebro.trust
 from cerebro import Cerebro, cli, scaffold
 from cerebro.agent import Agent, Budget
 from cerebro.cli import main
-from cerebro.evidence import Evidence
 from cerebro.facts import FactoidExtraction
 from cerebro.fakes import FakeExtraction, FakeSecrets, ScriptedRun
+from cerebro.gather import Evidence
 from cerebro.run import AgentRun, Run
 from cerebro.shown import shown
 from cerebro.trust import trust

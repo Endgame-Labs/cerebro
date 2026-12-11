@@ -66,8 +66,8 @@ from .curate import (
     proposing,
 )
 from .errors import CerebroError
-from .evidence import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .facts import Extracted
+from .gather import DecisionKeepJudge, Evidence, Finished, Item, KeepScores, Launch, digest, gather
 from .held import BUILDING
 from .models import INCLUDED, PROVIDERS
 from .reach import unread_first, unread_keys

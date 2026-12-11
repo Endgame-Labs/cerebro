@@ -29,7 +29,7 @@ from cerebro.connectors.database import (
 )
 from cerebro.connectors.files import FilesConnector
 from cerebro.connectors.postgres import PostgresEngine
-from cerebro.evidence import SqlError, digest, gather, render
+from cerebro.gather import SqlError, digest, gather, render
 from cerebro.lookup import Lookup
 from cerebro.secrets import MARK, Mask
 from cerebro.source import SourceError, SourceFile, load_sources, read_source

@@ -83,8 +83,8 @@ def stand_in_pass(plain: bool, pause: float = 1.0) -> int:
     from cerebro.agent import Agent, Budget
     from cerebro.app import Cerebro
     from cerebro.article import Identity
-    from cerebro.evidence import Evidence
     from cerebro.fakes import FakeExtraction, ScriptedRun
+    from cerebro.gather import Evidence
     from cerebro.run import AgentRun, Run
 
     class Slow(AgentRun):

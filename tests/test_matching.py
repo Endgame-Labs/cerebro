@@ -156,7 +156,7 @@ def test_matching_ranks_an_evidence_line_and_a_writers_own_query_tool_as_it_rank
         store: Store, tmp_path: Path) -> None:
     from cerebro.agent import load_agent
     from cerebro.compile import agent_surface
-    from cerebro.evidence import gather
+    from cerebro.gather import gather
 
     lookup = StoreLookup(store, clock=lambda: NOW)
     ranked = ids(lookup.query(YOU, "projects", matching="launch"))

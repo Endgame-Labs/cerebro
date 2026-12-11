@@ -15,12 +15,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .caller import Caller, describe
-from .connector import one_line
 from .errors import CerebroError
-from .records import DecideResult, Decision, Review, proposals
 
 if TYPE_CHECKING:
     from .app import Cerebro
+    from .records import DecideResult, Review
 
 __all__ = [
     "ANSWERS",
@@ -107,6 +106,7 @@ def held_lines(workspace: Cerebro) -> list[str]:
     """A line for each accepted proposal its curator has not carried out yet, and the line that counts the proposals
     a person is not asked about because a curator holds them, or none."""
     from .curate import carried_out
+    from .records import proposals
 
     left = [p for p in proposals(workspace.store, "accepted") if not carried_out(p)]
     lines = [workspace.mask_every()(f"{p.id} {p.kind.partition('.')[2]} of {p.target}: accepted, not carried out "
@@ -136,6 +136,8 @@ def waiting(workspace: Cerebro, caller: Caller) -> list[dict[str, Any]]:
 def lines(item: Review, n: int, of: int) -> list[str]:
     """How one proposal shows to a person: its id and place, its kind and target, the name and keys an admit gives,
     what it would change, who filed it and when, why, what it cites, and the proposals that cite it."""
+    from .connector import one_line
+
     p = item.proposal
     shown = [f"{p.id}  {n} of {of}, awaiting review",
              f"  {p.kind.removeprefix('article.').removeprefix('record.'):<8} {p.target}"]
@@ -189,6 +191,8 @@ def walk(workspace: Cerebro, caller: Caller, ask: Callable[[str], str] | None, s
     With no `ask`, as off a terminal, nothing is asked: a review with proposals awaiting it says each, its id
     included so it can be named with a flag, then refuses in one line that names the flags; one with none returns an
     empty walk."""
+    from .records import Decision, proposals
+
     found = workspace.review(caller)
     walked = Walked()
     if not found:
@@ -252,6 +256,8 @@ def summary(walked: Walked) -> str:
 def standing(workspace: Cerebro, result: DecideResult, accept: list[str], reject: list[str]) -> dict[str, str]:
     """The ids of a decide by id that stood already as asked, each with its state: one accepted that `accept` names,
     or one rejected that `reject` names. There is nothing to do for them, and no refusal."""
+    from .records import proposals
+
     state = {p.id: p.status for p in proposals(workspace.store)}
     asked = dict.fromkeys(accept, "accepted") | dict.fromkeys(reject, "rejected")
     return {id: state[id] for id, said in result.answers.items()

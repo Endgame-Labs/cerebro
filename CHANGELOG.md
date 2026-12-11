@@ -2,6 +2,14 @@
 
 What changed in each release, newest first.
 
+## 0.1.13 (unreleased)
+
+- **Every command loads the whole engine before it prints a line.** `cerebro --help`, `cerebro version` and each `cerebro <command> --help` loaded every connector, the store and the MCP library first, about half a second. They now take about a tenth of a second. `cerebro admit` and the other acts no longer load the MCP library: on a new workspace `admit` takes 0.55 s where it took 1.5. A command loads a source's connector only when the workspace has a source of that kind, Factoid only when it reads facts, and the Markdown parser only when it reads an article's text. `cerebro connect --help` still loads every connector, and `cerebro mcp` starts as fast as before.
+
+### Upgrading
+
+- The module `cerebro.evidence` is now `cerebro.gather`. Code that imports from the module, such as `from cerebro.evidence import gather`, now fails with `ModuleNotFoundError: No module named 'cerebro.evidence'`: import from `cerebro.gather` instead. An app's `from cerebro import evidence` still gives the decorator, unchanged.
+
 ## 0.1.12
 
 - **A workspace can keep its data only in SQLite files.** It can now keep it in Postgres, through the separate package `cerebro-store-postgres`, installed with `uv tool install cerebro-core --with cerebro-store-postgres`. One database per workspace holds Cerebro's tables and Factoid's facts, and `cerebro upgrade` backs both up inside that database. The store is early, so expect changes before 1.0. [docs/stores/postgres.md](docs/stores/postgres.md) says how to run Postgres with pgvector, and how to start or move a workspace there.

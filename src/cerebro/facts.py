@@ -1092,7 +1092,7 @@ class FactoidExtraction(Extraction):
         self.data = self.root / STATE
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         self.model = model or DEFAULTS["extraction"]
-        self._models = factoid_models(self.model, key, gateway, decision, bridge)
+        self._key = key
         self._client, self._mask, self._app, self._opening = client, mask, None, threading.Lock()
         self._in_database = False  # whether Factoid keeps its data in the store's database, as `_made` finds
         self._lock_ahead, self._failed = threading.RLock(), False
@@ -1123,7 +1123,8 @@ class FactoidExtraction(Extraction):
         # its folder named on the settings, since one handed to Factoid makes it keep SQLite files whatever they name
         given = self.store.facts_settings()
         self._in_database = "store" in given
-        settings = type("WorkspaceSettings", (Settings,), {"models": self._models, "concurrency": at_once,
+        models = factoid_models(model, self._key, gateway, self.decision, bridge)
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": at_once,
                                                            "data_dir": str(self.data), **given})
         make_folder(self.data)
         # one app made at a time, since its files are made under the process's creation mask, and apart from `_lock`,
@@ -1257,10 +1258,10 @@ class FactoidExtraction(Extraction):
 
     def close(self) -> None:
         """Stop Factoid's worker threads, close its store and index, and drop this app from Factoid's list of apps."""
-        from factoid import runtime
-
         with _lock:
             if (app := self._app) is not None:
+                from factoid import runtime
+
                 runtime._global[:] = [other for other in runtime._global if other is not app]
                 app.close()
                 app.store.close()

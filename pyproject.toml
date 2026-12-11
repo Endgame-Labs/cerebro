@@ -68,7 +68,7 @@ markers = ["untrusted: the test's temp folders are not trusted, as a cloned work
 source_paths = ["src/cerebro"]
 only_mutate = [
     "src/cerebro/fakes.py", "src/cerebro/api.py", "src/cerebro/rerank.py", "src/cerebro/compile.py",
-    "src/cerebro/evidence.py",
+    "src/cerebro/gather.py",
     "src/cerebro/lookup.py",
     "src/cerebro/store.py", "src/cerebro/article.py", "src/cerebro/app.py", "src/cerebro/mcp.py",
     "src/cerebro/identity.py", "src/cerebro/runner.py", "src/cerebro/agent.py", "src/cerebro/window.py",

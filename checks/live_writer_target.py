@@ -23,8 +23,8 @@ from pathlib import Path
 from cerebro import Record, scaffold
 from cerebro.app import Cerebro
 from cerebro.article import Identity, body
-from cerebro.evidence import CITE
 from cerebro.fakes import FakeConnector, FakeExtraction
+from cerebro.gather import CITE
 
 THINGS = {  # record id: the thing's name and what its record says, one fact a paragraph
     "kiln": ("North Kiln", ["North Kiln fires glazed tiles on Mondays.", "North Kiln's chimney cracked on 9 November.",

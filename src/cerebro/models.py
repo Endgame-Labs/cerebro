@@ -18,13 +18,12 @@ small general model is the judge (see `judge`).
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
 import os
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -34,6 +33,8 @@ from .errors import CerebroError
 from .shown import shown
 
 if TYPE_CHECKING:
+    import urllib.request
+
     from .gateway import Route
 
 __all__ = [
@@ -533,21 +534,27 @@ def _answer(name: str, question: Question, raw: Any) -> Answer:
 Send = Callable[[str, dict[str, str], bytes], tuple[int, dict[str, str], bytes]]
 
 
-class _NoRedirects(urllib.request.HTTPRedirectHandler):
-    """A redirect is refused: following one would send the key to whatever host it names."""
+@functools.cache
+def _opener() -> urllib.request.OpenerDirector:
+    """The one opener every call sends with, which refuses a redirect: following one would send the key to whatever
+    host it names."""
+    import urllib.request
 
-    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
-        return None
+    class NoRedirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+            return None
 
-
-_OPENER = urllib.request.build_opener(_NoRedirects)
+    return urllib.request.build_opener(NoRedirects)
 
 
 def _urllib_send(url: str, headers: dict[str, str], body: bytes,
                  timeout: float = 90) -> tuple[int, dict[str, str], bytes]:
+    import urllib.error
+    import urllib.request
+
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with _OPENER.open(request, timeout=timeout) as response:
+        with _opener().open(request, timeout=timeout) as response:
             return response.status, dict(response.headers), response.read(16 << 20)
     except urllib.error.HTTPError as error:
         return error.code, dict(error.headers or {}), error.read(16 << 20)

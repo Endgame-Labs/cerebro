@@ -29,7 +29,7 @@ from test_tokens import (
     taken_port,
 )
 
-from cerebro import Caller, Cerebro, cli
+from cerebro import Caller, Cerebro, runner
 from cerebro.api import CODES, INTERNAL, Api
 from cerebro.cli import main
 from cerebro.mcp import OPERATIONS as SIX
@@ -404,7 +404,7 @@ def test_serve_refuses_a_pattern_for_an_origin_in_one_line_from_the_flag_or_the_
     root = _workspace_folder(tmp_path)
     passes: list[Any] = []
     served: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: passes.append(kwargs))
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: passes.append(kwargs))
     monkeypatch.setattr("cerebro.mcp.serve", lambda *a, **k: served.append(a))
     taken_port(monkeypatch)
     refused = CliRunner().invoke(main, ["serve", "--allowed-origin", "*", "--workspace", str(root)])
@@ -421,7 +421,7 @@ def test_serve_hands_the_listed_origins_to_the_server_and_says_which(tmp_path: P
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
     root = _workspace_folder(tmp_path)
     served: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: None)
     monkeypatch.setattr("cerebro.mcp.serve", lambda *a, **k: served.append(a[1:]))
     taken_port(monkeypatch)
     flagged = CliRunner().invoke(main, ["serve", "--allowed-origin", APP, "--allowed-origin", "http://127.0.0.1:5173",
