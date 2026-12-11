@@ -55,6 +55,7 @@ from ..connector import (
     NOBODY,
     PUBLIC_MAIL,
     Connector,
+    GivenCursor,
     Listing,
     Ours,
     QuestionError,
@@ -983,6 +984,7 @@ class SalesforceConnector(Connector):
         self._kept: Any = None  # this pass's login, asked of the CLI again only once the org refuses it
         config = json.dumps([source.settings], sort_keys=True, default=str)
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
+        self._given = GivenCursor()  # what the cursor last given holds
 
     # -- reaching the org
     def _say(self, text: str) -> str:
@@ -1343,9 +1345,11 @@ class SalesforceConnector(Connector):
     # -- the cursor
     def _cursor(self, state: _State) -> str:
         text = json.dumps(vars(state), sort_keys=True, separators=(",", ":"))
-        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
+        return self._given.keep(_CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode(), state)
 
     def _state(self, cursor: str | None) -> _State:
+        if (given := self._given.take(cursor)) is not None:
+            return given
         if cursor is None:
             return _State(self._config)
         try:

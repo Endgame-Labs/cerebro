@@ -50,6 +50,7 @@ from ..connector import (
     Ask,
     Choice,
     Connector,
+    GivenCursor,
     Listing,
     Offer,
     QuestionError,
@@ -473,6 +474,7 @@ class GithubConnector(Connector):
         self._api = _Api(source.name, client, token, base, sleep, self.now)
         config = json.dumps([source.extract, "", self.bots], sort_keys=True)  # "": into, never set
         self._config = hashlib.sha256(config.encode()).hexdigest()[:16]
+        self._given = GivenCursor()  # what the cursor last given holds
 
     # -- what is read
     def _read_set(self, repos: Iterable[str] | None, notices: list[str]) -> list[str]:
@@ -554,9 +556,11 @@ class GithubConnector(Connector):
     # -- the cursor
     def _encode(self, state: dict[str, Any]) -> str:
         text = json.dumps(state, sort_keys=True, separators=(",", ":"))
-        return _CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode()
+        return self._given.keep(_CURSOR + base64.urlsafe_b64encode(zlib.compress(text.encode())).decode(), state)
 
     def _decode(self, cursor: str) -> dict[str, Any]:
+        if (given := self._given.take(cursor)) is not None:
+            return given
         try:
             if not cursor.startswith(_CURSOR):
                 raise ValueError

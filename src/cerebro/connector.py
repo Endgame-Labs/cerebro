@@ -202,6 +202,23 @@ class CursorError(CerebroError, ValueError):
     full in the same pass."""
 
 
+class GivenCursor:
+    """What the cursor a connector last gave holds, kept with it so a listing's next page takes it back without
+    decoding it. It is taken once, whichever cursor is asked for, since the page that takes it changes it."""
+
+    def __init__(self) -> None:
+        self._kept: tuple[str, Any] | None = None
+
+    def keep(self, cursor: str, holds: Any) -> str:
+        self._kept = (cursor, holds)
+        return cursor
+
+    def take(self, cursor: str | None) -> Any:
+        """What `cursor` holds when it is the one last kept, else None."""
+        kept, self._kept = self._kept, None
+        return kept[1] if kept is not None and kept[0] == cursor else None
+
+
 class QuestionError(CerebroError, ValueError):
     """A question a source does not answer, or one asked with params it does not take. Its line names the source,
     and the questions it answers or the params the question takes."""
