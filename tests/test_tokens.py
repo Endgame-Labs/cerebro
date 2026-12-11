@@ -493,6 +493,7 @@ def test_a_body_within_the_cap_reaches_the_app_whole_and_the_app_still_hears_the
 
 
 def test_a_store_that_does_not_open_as_a_token_is_checked_is_refused_with_503_and_the_stores_line() -> None:
+    from cerebro.api import CODES
     from cerebro.store import StoreError
 
     line = "the PostgreSQL database does not open (server closed the connection unexpectedly)"
@@ -517,7 +518,8 @@ def test_a_store_that_does_not_open_as_a_token_is_checked_is_refused_with_503_an
                                       "headers": [HOST, AUTH]}, receive, send)
     bodies = [m["body"] for m in sent if m["type"] == "http.response.body"]
     assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [503, 503] and reached == []
-    assert bodies[0].decode() == line + "\n" and json.loads(bodies[1])["error"]["message"] == line
+    assert bodies[0].decode() == line + "\n" and json.loads(bodies[1])["error"] == {"code": "unavailable", "message": line}
+    assert CODES["unavailable"] == 503  # the code the JSON API lists, with its status
 
 
 # -- binding another address --------------------------------------------------------------------------------------
