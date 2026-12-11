@@ -54,7 +54,7 @@ BUDGETS = {
     "forget": (0, 0, 0), "help": (0, 0, 0), "init": (1, 7, 0), "mcp": (1, 11, 1), "prompts eject": (1, 2, 0),
     "prompts list": (1, 2, 0), "review": (1, 24, 1), "secrets list": (1, 4, 0), "secrets set": (1, 2, 0),
     "secrets unset": (1, 4, 0), "serve": (1, 164, 44), "sources check": (1, 18, 0), "sources new": (1, 2, 0),
-    "status": (1, 44, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
+    "status": (1, 45, 3), "tokens list": (1, 5, 0), "tokens new": (1, 7, 0), "tokens revoke": (1, 8, 0),
     "tools": (1, 9, 0), "trust": (2, 4, 0), "upgrade": (2, 10, 0), "version": (0, 0, 0),
     "mcp find": (0, 11, 0), "mcp query": (0, 7, 0), "mcp read": (0, 9, 0), "mcp tell": (0, 28, 37),
     "mcp query matching": (0, 20, 0), "mcp decide": (0, 22, 1), "mcp retract": (0, 17, 32), "mcp admit": (0, 19, 0),
@@ -184,8 +184,11 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
                                             body="The review moved.\n\nVega leads it.\n\nThe budget is set."))
         for id, title in (("projects/apollo", "Apollo"), ("projects/vega", "Vega")):
             workspace.store.create(Identity(id, "projects", title))
-        workspace.store.write_compilation(Compilation("projects/apollo", "Overview", "It moved.",
-                                                      by="projects/article", at="2026-11-02T09:00:00Z"))
+        for id in ("projects/apollo", "projects/vega"):  # two graded articles, as status counts their grounding
+            workspace.store.write_compilation(Compilation(id, "Overview", "It moved.", by="projects/article",
+                                                          at="2026-11-02T09:00:00Z"))
+            workspace.store.append("agent-runs", {"agent": "projects/article", "article": id, "status": "done",
+                                                  "grounding": {"weak": 1}})
         propose(workspace.store, Proposal("p_0a1f", "article.archive", "projects/vega",
                                           Caller("projects/curator", "agent"), "2026-11-03T09:00:00Z", reason="x"))
     yield root
