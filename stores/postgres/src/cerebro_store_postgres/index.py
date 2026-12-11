@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Any
 
 from cerebro.store import DurableIndex, Hit, compares
+
+from .store import as_json
 
 if TYPE_CHECKING:
     from .store import PostgresStore
@@ -25,7 +26,7 @@ class PostgresIndex(DurableIndex):
                 attributes = {k: v for k, v in row.items() if k not in ("id", "text")}
                 db.execute("delete from search_rows where namespace = %s and id = %s", (namespace, str(row["id"])))
                 db.execute("insert into search_rows (namespace, id, attributes, text) values (%s, %s, %s, %s)",
-                           (namespace, str(row["id"]), json.dumps(attributes), str(row.get("text", ""))))
+                           (namespace, str(row["id"]), as_json(attributes), str(row.get("text", ""))))
 
     def delete(self, namespace: str, ids: list[str]) -> None:
         with self.store._tx() as db:

@@ -194,6 +194,8 @@ Cerebro doesn't copy a workspace's SQLite data into Postgres. A workspace you al
 
 Cerebro creates its tables in the schema `cerebro`, and Factoid creates its own in the schema `factoid`.
 
+Postgres can't store the NUL character, so Cerebro stores "�" in its place.
+
 `cerebro upgrade` backs up both schemas in the same database, named for the upgrade's backup folder, such as `cerebro@0.1.11-20261209-120000` and `factoid@0.1.11-20261209-120000`. `cerebro upgrade --revert` puts them back.
 
 ## Change the connection string

@@ -492,6 +492,17 @@ def _own(record: Record) -> Any:
     return FactoidMention(_line(record_name(record)), keys=own) if own and named else None
 
 
+def _without_nul(value: Any) -> Any:
+    """`value`, each text in it with U+FFFD in place of each NUL."""
+    if isinstance(value, str):
+        return value.replace("\x00", "\ufffd")
+    if isinstance(value, dict):
+        return {_without_nul(k): _without_nul(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_nul(v) for v in value]
+    return value
+
+
 def _carried(record: Record) -> list[Any]:
     """What every fact of a record's text carries as Factoid's context entities: its own id, as `_own` gives it, each
     value of each other key it holds, its own id among them when `_own` gives none, as its text, and each id it links,
@@ -1079,6 +1090,7 @@ class FactoidExtraction(Extraction):
         self.model = model or DEFAULTS["extraction"]
         self._models = factoid_models(self.model, key, gateway, decision, bridge)
         self._client, self._mask, self._app, self._opening = client, mask, None, threading.Lock()
+        self._in_database = False  # whether Factoid keeps its data in the store's database, as `_made` finds
         self._lock_ahead, self._failed = threading.RLock(), False
         self._flying: dict[str, threading.Event] = {}  # each request under way, by its key in Factoid's call log
 
@@ -1102,8 +1114,10 @@ class FactoidExtraction(Extraction):
         # a call queued past Factoid's own wait is asked again, so it runs no more at once than its providers do
         at_once = min(PROVIDERS[s.provider].at_once for s in (model, self.decision) if s is not None)
         # its folder named on the settings, since one handed to Factoid makes it keep SQLite files whatever they name
+        given = self.store.facts_settings()
+        self._in_database = "store" in given
         settings = type("WorkspaceSettings", (Settings,), {"models": self._models, "concurrency": at_once,
-                                                           "data_dir": str(self.data), **self.store.facts_settings()})
+                                                           "data_dir": str(self.data), **given})
         make_folder(self.data)
         with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its files or tables
             try:
@@ -1231,12 +1245,22 @@ class FactoidExtraction(Extraction):
 
     # -- taking a record in
 
+    def _sent(self, record: Record) -> Record:
+        """`record` as Factoid is sent it: where Factoid keeps its data in the store's database, as on Postgres, whose
+        text holds no NUL, with U+FFFD in place of each, as the store keeps it."""
+        self.open()  # which finds where Factoid keeps its data
+        if not self._in_database:
+            return record
+        return replace(record, body=_without_nul(record.body), keys=_without_nul(record.keys),
+                       links=_without_nul(record.links), fields=_without_nul(record.fields))
+
     def _document(self, record: Record) -> Any:
         """The Factoid document a record becomes, at its turn and for the calls asked ahead of it alike: its body,
         its time, the keys it carries, its details as data, what it carries as context, and a uri that fixes its id,
         so a record sent again is a new save of it."""
         if record.body is None:
             raise NoBody(f"record {record.id} has no body: fetch it whole with the connector's get")
+        record = self._sent(record)
         carried = _carried(record)
         metadata: dict[str, Any] = {}
         if at := _utc(record.at):
@@ -1276,6 +1300,7 @@ class FactoidExtraction(Extraction):
 
     def extract_fields(self, record: Record) -> Extracted:
 
+        record = self._sent(record)
         rows, carried = field_rows(record), _carried(record)
         # a row ahead, such as a meeting to come, is dated now: Factoid ranks a fact low until its time comes
         now = stamp(system_clock())

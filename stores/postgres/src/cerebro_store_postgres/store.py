@@ -25,6 +25,7 @@ from typing import Any
 import psycopg
 from psycopg import errors, pq, sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.types.string import StrDumperUnknown
 
 from cerebro.store import (
     OPEN_WAIT,
@@ -123,11 +124,28 @@ def lively(dsn: str, **more: Any) -> str:
     return make_conninfo(dsn, **{k: v for k, v in (LIVENESS | more).items() if k in unset and k not in given})
 
 
+class _Text(StrDumperUnknown):
+    """Text as the driver sends it, with U+FFFD in place of each NUL, which a PostgreSQL text holds none of."""
+
+    def dump(self, obj: str) -> Any:
+        return super().dump(obj.replace("\x00", "\ufffd"))
+
+
+_NUL = re.compile(r"(?<!\\)((?:\\\\)*)\\u0000")  # a NUL's escape in JSON: after no backslash, or after pairs
+
+
+def as_json(value: Any, **options: Any) -> str:
+    """`value` as JSON for a body, with U+FFFD in place of each NUL, as `_Text` sends text."""
+    return _NUL.sub(r"\1\\ufffd", json.dumps(value, **options))
+
+
 def connected(dsn: str) -> psycopg.Connection[Any]:
     try:
-        return psycopg.connect(lively(dsn, application_name=APPLICATION), autocommit=True, prepare_threshold=None)
+        conn = psycopg.connect(lively(dsn, application_name=APPLICATION), autocommit=True, prepare_threshold=None)
     except psycopg.Error as error:
         raise refused(error, dsn) from None
+    conn.adapters.register_dumper(str, _Text)
+    return conn
 
 
 class PostgresStore(Store):
@@ -445,7 +463,7 @@ class PostgresStore(Store):
                 raise StoreError(f"article {identity.id} exists already: write its parts or set its fields")
             db.execute("insert into articles values (%s, %s, %s, %s, %s)", (
                 identity.id, identity.collection, identity.title.casefold(), self._names(identity),
-                json.dumps(asdict(identity))))
+                as_json(asdict(identity))))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -456,7 +474,7 @@ class PostgresStore(Store):
                 raise StoreError(f"article {identity.id} is in {collection}, and its collection cannot change: "
                                  "create an article in the other collection")
             db.execute("update articles set title = %s, names = %s, body = %s where id = %s", (
-                identity.title.casefold(), self._names(identity), json.dumps(asdict(identity)), identity.id))
+                identity.title.casefold(), self._names(identity), as_json(asdict(identity)), identity.id))
             self._index_keys(db, identity)
             self._changed(db, "article", identity.id)
 
@@ -473,7 +491,7 @@ class PostgresStore(Store):
             db.execute(
                 "insert into compilations values (%s, %s, (select coalesce(max(position), -1) + 1 from compilations "
                 "where article_id = %s), %s) on conflict (article_id, heading) do update set body = excluded.body",
-                (compilation.article, compilation.heading, compilation.article, json.dumps(asdict(compilation))))
+                (compilation.article, compilation.heading, compilation.article, as_json(asdict(compilation))))
             self._changed(db, "article", compilation.article)
 
     def delete_compilation(self, article: str, heading: str) -> None:
@@ -487,7 +505,7 @@ class PostgresStore(Store):
         with self._tx() as db:
             collection = self._collection(db, article)
             db.execute("insert into properties values (%s, %s, %s) on conflict (article_id, field) do update set "
-                       "body = excluded.body", (article, name, json.dumps(body)))
+                       "body = excluded.body", (article, name, as_json(body)))
             self._reindex(db, collection, article, name, body["value"])
             self._changed(db, "article", article)
 
@@ -590,7 +608,7 @@ class PostgresStore(Store):
             seq = self._changed(db, "record", record.id).fetchone()[0]
             db.execute("insert into records values (%s, %s, %s, %s) on conflict (id) do update set source = "
                        "excluded.source, seq = excluded.seq, body = excluded.body",
-                       (record.id, record.source, seq, json.dumps(asdict(record), default=str)))
+                       (record.id, record.source, seq, as_json(asdict(record), default=str)))
 
     def record(self, id: str) -> Record | None:
         row = self._all("select body from records where id = %s", (id,))
@@ -602,7 +620,7 @@ class PostgresStore(Store):
 
     # -- records a source listed and a pass has not read yet
     def _keep_unread(self, source: str, records: Sequence[Record], drop: Collection[str] = ()) -> None:
-        rows = [(source, record.id, utc_text(record.at), json.dumps(asdict(record), default=str)) for record in records]
+        rows = [(source, record.id, utc_text(record.at), as_json(asdict(record), default=str)) for record in records]
         with self._tx() as db:
             if drop:
                 db.execute("delete from unread where source = %s and id = any(%s)", (source, list(drop)))
@@ -623,7 +641,7 @@ class PostgresStore(Store):
     def _append(self, log: str, data: dict[str, Any]) -> LogRow:
         with self._tx() as db:
             seq = db.execute("insert into logs (log, body) values (%s, %s) returning seq",
-                             (log, json.dumps(data))).fetchone()[0]
+                             (log, as_json(data))).fetchone()[0]
             self._changed(db, "log", log)
         return LogRow(log, seq, data)
 
@@ -679,7 +697,7 @@ class PostgresStore(Store):
     def _set_state(self, key: str, value: Any) -> None:
         with self._tx() as db:
             db.execute("insert into state values (%s, %s) on conflict (key) do update set value = excluded.value",
-                       (key, json.dumps(value)))
+                       (key, as_json(value)))
             self._changed(db, "state", key)
 
     # -- what the facts layer dropped
@@ -689,7 +707,7 @@ class PostgresStore(Store):
                 db.execute("delete from drops where document = %s", (document,))
             else:
                 db.execute("insert into drops values (%s, %s) on conflict (document) do update set body = "
-                           "excluded.body", (document, json.dumps(drops)))
+                           "excluded.body", (document, as_json(drops)))
 
     def drops(self) -> dict[str, dict[str, Any]]:
         return {document: body for document, body in self._all("select document, body from drops")}

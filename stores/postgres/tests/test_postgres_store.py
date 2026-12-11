@@ -157,6 +157,13 @@ def test_a_statement_the_server_ends_on_a_sound_connection_is_said_in_a_line_wit
         wired.state("n")
 
 
+def test_a_nul_which_postgres_text_cannot_hold_lands_as_the_replacement_character(store: PostgresStore) -> None:
+    from cerebro.article import Identity
+
+    store.create(Identity("things/alder", "things", "Alder\x00 Gate"))
+    assert store.article("things/alder").identity.title == "Alder\ufffd Gate"
+
+
 def test_a_write_to_a_read_only_database_is_refused_in_a_plain_line(dsn: str) -> None:
     PostgresStore(dsn, "wiki-1").close()
     with psycopg.connect(dsn, autocommit=True) as db:  # as a hosted database whose disk is full turns read-only
