@@ -400,6 +400,13 @@ def reads(store: Store, extraction: Extraction, ids: str | list[str], **filters:
     moved = redirects(store)
     articles = [found for id in sorted({follow(id, moved) for id in ([ids] if isinstance(ids, str) else ids)})
                 if (found := store.article(id)) is not None]
+    return articles_read(store, extraction, articles, moved, **filters)
+
+
+def articles_read(store: Store, extraction: Extraction, articles: list[Article], moved: dict[str, str],
+                  **filters: Any) -> list[Fact]:
+    """The facts these articles read, as `reads` gives them, for articles already read and the `redirects` read with
+    them."""
     wanted = {a.identity.id for a in articles}
     source, record, limit = filters.pop("source", None), filters.pop("record", None), filters.pop("limit", None)
     found = [f for a in articles if a.identity.keys for f in extraction.facts(keys=a.identity.keys, **filters)]
@@ -1111,7 +1118,7 @@ class StoreLookup(Lookup):
             return facts if place is None else _found_first(facts, place, lambda f: f.id)
 
         shown: set[str] = set()  # the ids of the facts the reply holds
-        moved, taken = redirects(self.store), retracted_records(self.store)
+        moved, taken = redirects(self.store), None
         for id in ids:
             article = self.store.article(_path(id))
             gone = article.identity.id if article is not None and article.identity.status == "merged" else \
@@ -1126,7 +1133,7 @@ class StoreLookup(Lookup):
                 result.articles.append(article)
                 if not facts:  # nor with its compiled_at or facts_since_compiled
                     continue
-                mine = reads(self.store, self.extraction, article.identity.id) if self.extraction else []
+                mine = articles_read(self.store, self.extraction, [article], moved) if self.extraction else []
                 if linked or place is not None:
                     result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
                 if compiled := compiled_at(article):
@@ -1141,6 +1148,8 @@ class StoreLookup(Lookup):
             found = self._facts_named(id.strip(), record)
             if record is not None and self._facts_only(caller, record.source):
                 result.warnings.append(_facts_of(record, self.store.scrubbing()))
+            if record is not None and taken is None:  # read for a record alone: an article's read needs none
+                taken = retracted_records(self.store)
             if retracted := record is not None and was_retracted(record, taken):
                 result.warnings.append(f"record {record.id} was retracted")
             if found:
