@@ -1591,11 +1591,12 @@ def test_the_lines_init_says_of_a_store_and_its_login_say_no_section_brain_or_pa
     from cerebro_store_postgres.store import refused
     from test_init_store import Typed, made, shelf
 
-    from cerebro.cli import FIRST_WAITS, STORE_KEPT, STORE_LOGIN, _store_login
+    from cerebro.cli import DAYS_NOT_KEPT, FIRST_WAITS, STORE_KEPT, STORE_LOGIN, _store_login
 
     words = re.compile(r"\bsections?\b|\bbrains?\b|\bpages?\b", re.IGNORECASE)
     lines = [line.format("PostgreSQL", "postgres", "/home/you/wikis/team-wiki") for line in (STORE_LOGIN, FIRST_WAITS)]
-    lines += [STORE_KEPT.format("PostgreSQL"), *(str(refused(psycopg.OperationalError(driver), "")) for driver in (
+    lines += [STORE_KEPT.format("PostgreSQL"), DAYS_NOT_KEPT.format(7, "PostgreSQL"),
+              *(str(refused(psycopg.OperationalError(driver), "")) for driver in (
         "password authentication failed", "Connection refused", 'database "wiki" does not exist', "SSL required")),
               str(refused(psycopg.ProgrammingError('missing "=" after "x"'), ""))]
     root = shelf(tmp_path, monkeypatch)

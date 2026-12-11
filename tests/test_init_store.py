@@ -14,7 +14,7 @@ from click.testing import CliRunner
 
 from cerebro import __version__
 from cerebro.app import Cerebro
-from cerebro.cli import FIRST_WAITS, STORE_KEPT, STORE_LOGIN, _store_login, main
+from cerebro.cli import DAYS_NOT_KEPT, FIRST_WAITS, STORE_KEPT, STORE_LOGIN, _store_login, main
 from cerebro.fakes import MemoryStore
 from cerebro.guided import TerminalScreen
 from cerebro.output import Printer, strip_escapes
@@ -106,14 +106,18 @@ def test_init_with_a_store_it_cannot_use_yet_is_refused_and_writes_nothing(
     assert sorted(tmp_path.rglob("*")) == before
 
 
-def test_init_with_a_store_and_preview_days_begins_the_first_run_once_its_login_is_piped_in(
+def test_init_with_a_store_and_preview_days_begins_the_first_run_once_its_login_is_piped_in_or_says_they_were_not_kept(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from cerebro.first_run import KEY
 
     root = shelf(tmp_path, monkeypatch)
     done = run("init", str(root), "--store", "shelf", "--template", "gtm", "--preview-days", "7", input=LOGIN + "\n")
-    assert done.exit_code == 0, done.output
+    assert done.exit_code == 0 and DAYS_NOT_KEPT.format(7, "Shelf DB") not in done.output, done.output
     assert ShelfStore.held[root.resolve()].state(KEY)["days"] == 7
+    other = tmp_path / "other-wiki"
+    refused = run("init", str(other), "--store", "shelf", "--template", "gtm", "--preview-days", "7",
+                  input="shelf://other\n")
+    assert refused.exit_code == 1 and refused.output.splitlines()[1] == DAYS_NOT_KEPT.format(7, "Shelf DB"), refused.output
 
 
 @pytest.mark.parametrize(("store", "piped"), [([], LOGIN), (["--store", "shelf"], None)],
@@ -225,8 +229,8 @@ def test_at_a_terminal_the_stores_view_is_drawn_apart_its_failed_try_said_until_
            "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring", "TZ": "UTC",
            "CEREBRO_CLAUDE": "/nonexistent/stand-in", "CEREBRO_CODEX": "/nonexistent/stand-in"}
     step, answer, wrong = 0.5, b"\x1b]11;rgb:0000/0000/0000\x1b\\", b"shelf://other\r"
-    asked = [(b" select", 2, b"\r", step), (b"Your name", 1, b"Ada Lovelace\r", step),
-             (b"Your work email", 1, b"ada@quillmoor.example\r", step)] + [
+    asked = [(b" select", 2, b"\r", step), (b"Your name", 1, b"Tamsin Vellacourt\r", step),
+             (b"Your work email", 1, b"tamsin@quillmoor.example\r", step)] + [
         (marker, 1, b"\r", step) for marker in (b"Team or organization name", b"Team or organization web domain",
                                                 b"fact extraction", b"article compilation", b"Time zone")]
     text = on_a_pty(code, env, answer=answer, seconds=40, keys=(
