@@ -296,6 +296,9 @@ class GranolaConnector(Connector):
                     if meeting.start is None or floor <= meeting.start <= now:
                         found.setdefault(meeting.id, meeting)
                 after = next_page(reply.text, reply.structured)
+                if after is None:
+                    raise ToolError(f"{self.name}: granola said search_meetings has more but gave no cursor for it, "
+                                    "which would leave meetings out: list again later, and report it if it repeats")
                 if after in seen:
                     raise ToolError(f"{self.name}: granola gave the same page cursor twice for search_meetings, which "
                                     "would page forever: list again later, and report it if it repeats")
