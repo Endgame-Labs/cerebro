@@ -107,6 +107,15 @@ def test_a_command_loads_only_what_it_runs(tmp_path: Path) -> None:
                                              "Nothing is awaiting review.", "[]"], done.stdout + done.stderr
 
 
+
+def test_import_cerebro_offers_its_public_names_and_its_modules() -> None:
+    """The package loads a name when first asked for, yet `help(cerebro)` lists its classes and `cerebro.store`
+    reaches the module, as each did when the package loaded them all."""
+    script = ("import cerebro\nprint(cerebro.store.Store.__name__, 'Cerebro' in dir(cerebro), "
+              "hasattr(cerebro, 'no_such_name'))")
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    assert done.stdout.split() == ["Store", "True", "False"], done.stderr
+
 # -- --plain and --workspace at any place on a command's line
 
 def _placed(path: tuple[str, ...], given: list[str]) -> list[list[str]]:

@@ -67,7 +67,8 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    """A name of the package's, loaded from its module when first asked for, so a command imports only what it runs."""
+    """A name of the package's, or one of its modules, loaded when first asked for, so a command imports only what it
+    runs."""
     if name == "__version__":
         from importlib import metadata
 
@@ -78,6 +79,15 @@ def __getattr__(name: str) -> Any:
     elif name in _MODULE:
         value = getattr(importlib.import_module(f".{_MODULE[name]}", __name__), name)
     else:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        try:
+            value = importlib.import_module(f".{name}", __name__)
+        except ModuleNotFoundError as error:
+            if error.name != f"{__name__}.{name}":  # a module the submodule imports is missing: say that
+                raise
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
     globals()[name] = value
     return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})
