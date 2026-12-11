@@ -114,7 +114,7 @@ def test_import_cerebro_offers_its_public_names_and_its_modules() -> None:
     """The package loads a name when first asked for, yet `help(cerebro)` lists its classes and `cerebro.store`
     reaches the module, as each did when the package loaded them all."""
     script = ("import cerebro\nprint(cerebro.store.Store.__name__, 'Cerebro' in dir(cerebro), "
-              "hasattr(cerebro, 'no_such_name'))")
+              "any(hasattr(cerebro, name) for name in ('no_such_name', '', 'store.Store')))")
     done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
     assert done.stdout.split() == ["Store", "True", "False"], done.stderr
 

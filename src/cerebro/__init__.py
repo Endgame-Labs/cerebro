@@ -79,12 +79,15 @@ def __getattr__(name: str) -> Any:
     elif name in _MODULE:
         value = getattr(importlib.import_module(f".{_MODULE[name]}", __name__), name)
     else:
+        missing = AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        if not name.isidentifier():  # "" or "a.b" names no module of the package's own
+            raise missing
         try:
             value = importlib.import_module(f".{name}", __name__)
         except ModuleNotFoundError as error:
             if error.name != f"{__name__}.{name}":  # a module the submodule imports is missing: say that
                 raise
-            raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+            raise missing from None
     globals()[name] = value
     return value
 
