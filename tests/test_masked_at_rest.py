@@ -398,3 +398,26 @@ def test_search_words_with_no_secret_say_nothing_of_a_mask(tmp_path: Path) -> No
         workspace.tell(YOU, "The launch moved to Friday.", as_="fact")
         reply = workspace.call(YOU, "query", {"from": "facts", "matching": "launch"})
     assert SEARCH_MASKED not in str(reply)
+
+
+def test_a_part_is_cleaned_once_as_it_lands_and_writes_what_a_fresh_landing_gives(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cerebro import clean
+    from cerebro.article import Citation, Compilation
+
+    root = lay_out_workspace(tmp_path / "ws")
+    cleaned, land = [], clean.land
+    monkeypatch.setattr(clean, "land", lambda *args, **kwargs: cleaned.append(args[0]) or land(*args, **kwargs))
+    with Cerebro(root, trusted=True, extraction=FakeExtraction(), secrets=FakeSecrets({"fireworks": KEY}),
+                 agent_run=ScriptedRun(lambda p: {}), clock=lambda: DAY) as workspace:
+        workspace.store.create(Identity("projects/said", "projects", "Said"))
+        part = Compilation("projects/said", "Said", f"The key is {KEY} [^f_1] and [^f%2].", by="projects/said",
+                           citations=[Citation("fact", "f_1"), Citation("fact", "f%2")])
+        first = workspace.store.landed(part)[0]  # as compile lands each part, then writes what landed
+        workspace.store.write_compilation(first)
+        written = next(c for c in workspace.store.article("projects/said").compilations if c.heading == "Said")
+        workspace.store._landing = {}  # type: ignore[attr-defined]
+        fresh = workspace.store.landed(part)[0]
+    assert cleaned.count(part.text) == len(cleaned) / 2 == 2  # the first landing and the fresh one, not the write
+    assert (written.text, written.citations) == (first.text, first.citations) == (fresh.text, fresh.citations)
+    assert first.text == "The key is [secret] [^f_1] and [^f%252]."
