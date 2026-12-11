@@ -545,7 +545,6 @@ class Ledger:
         self._kept: dict[Any, list[tuple[Any, str, float]]] = {}  # by day, each row's layer, time and dollars, in order
         self._summed_in = zone  # the zone the sums count days in
         self._from = "\uffff"  # the UTC text the rows read start at: a read from earlier sums them again
-        self._waiting: list[dict[str, Any]] = []  # rows of extractions under way, counted before they are written
 
     def _read(self, at: datetime | None) -> None:
         """Add the rows any process kept since the last read to the sums, those of the day of `at` and later, or with
@@ -557,20 +556,16 @@ class Ledger:
             self._summed_in, self._from = self.zone, start
         while page := self.store.rows(LOG, since=self._seq, limit=ROWS_READ, at_from=self._from):
             for row in page:
-                self._add(row.data, self._sums, self._runs, self._planned, self._kept)
+                usd, run = row.data.get("usd"), row.data.get("run")
+                if isinstance(usd, (int, float)) and not isinstance(usd, bool):
+                    key = (self.day(datetime.fromisoformat(row.data["at"])), row.data.get("layer"),
+                           decides(str(row.data.get("provider")), str(row.data.get("model"))))
+                    self._sums[key] = self._sums.get(key, 0.0) + usd
+                    self._runs[run] = self._runs.get(run, 0.0) + usd
+                    plan = PROVIDERS.get(str(row.data.get("provider")))
+                    self._planned[key[:2]] = self._planned.get(key[:2], True) and bool(plan and plan.program)
+                    self._kept.setdefault(key[0], []).append((key[1], str(row.data["at"]), usd))
             self._seq = page[-1].seq
-
-    def _add(self, data: dict[str, Any], sums: dict[tuple[Any, Any, bool], float], runs: dict[Any, float],
-             planned: dict[tuple[Any, Any], bool], kept: dict[Any, list[tuple[Any, str, float]]]) -> None:
-        usd, run = data.get("usd"), data.get("run")
-        if isinstance(usd, (int, float)) and not isinstance(usd, bool):
-            key = (self.day(datetime.fromisoformat(data["at"])), data.get("layer"),
-                   decides(str(data.get("provider")), str(data.get("model"))))
-            sums[key] = sums.get(key, 0.0) + usd
-            runs[run] = runs.get(run, 0.0) + usd
-            plan = PROVIDERS.get(str(data.get("provider")))
-            planned[key[:2]] = planned.get(key[:2], True) and bool(plan and plan.program)
-            kept.setdefault(key[0], []).append((key[1], str(data["at"]), usd))
 
     def day(self, at: datetime) -> date:
         """The day a daily cap counts `at` toward: its date in the workspace's zone."""
@@ -587,12 +582,9 @@ class Ledger:
         day = self.day(at)
         with self._lock:
             self._read(at)
-            every, planned_by, kept = dict(self._sums), dict(self._planned), {day: list(self._kept.get(day, []))}
-            for data in self._waiting:
-                self._add(data, every, {}, planned_by, kept)
-            sums = {(kind, decided): usd for (d, kind, decided), usd in every.items() if d == day}
-            planned = {kind: on for (d, kind), on in planned_by.items() if d == day}
-            rows = kept[day]
+            sums = {(kind, decided): usd for (d, kind, decided), usd in self._sums.items() if d == day}
+            planned = {kind: on for (d, kind), on in self._planned.items() if d == day}
+            rows = list(self._kept.get(day, []))
         return Spend(sums, planned, rows, self.caps, stamp(self.day_ends(at)))
 
     def spent(self, at: datetime, layer: str | None = None, decisions: bool = False) -> float:
@@ -605,10 +597,7 @@ class Ledger:
         """Dollars the ledger holds for these runs, by their ids, whatever the day."""
         with self._lock:
             self._read(None)
-            by_run = dict(self._runs)
-            for data in self._waiting:
-                self._add(data, {}, by_run, {}, {})
-            return sum(by_run.get(run, 0.0) for run in dict.fromkeys(runs) if run)
+            return sum(self._runs.get(run, 0.0) for run in dict.fromkeys(runs) if run)
 
     def check(self, layer: str, at: datetime, model: ModelSpec | None = None) -> None:
         """Refuse a call `layer` would start at `at`: `BudgetSpent` past a cap, but not a compilation call under an
@@ -631,15 +620,12 @@ class Ledger:
                               f"model calls wait for {self.day_ends(at):%H:%M %Z}, or raise budget.{layer}_daily_usd",
                               layer)
 
-    def record(self, layer: str, at: datetime, model: ModelSpec, usage: Tokens, run: str = "",
-               waiting: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    def record(self, layer: str, at: datetime, model: ModelSpec, usage: Tokens, run: str = "") -> dict[str, Any]:
         """Keep what one call or run cost, priced on the model it asked for. Gives the row kept."""
-        return self.keep(layer, at, model, cost(model.provider, model.model, usage), run, waiting)
+        return self.keep(layer, at, model, cost(model.provider, model.model, usage), run)
 
-    def keep(self, layer: str, at: datetime, model: ModelSpec, usd: float, run: str = "",
-             waiting: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        """Keep `usd` spent on `model` at `at` as a row of the log, or with `waiting`, hold it there for `held` to
-        write, counted from now on as if written. Gives the row kept."""
+    def keep(self, layer: str, at: datetime, model: ModelSpec, usd: float, run: str = "") -> dict[str, Any]:
+        """Keep `usd` spent on `model` at `at` as a row of the log. Gives the row kept."""
         when = _utc(at)
         row: dict[str, Any] = {"at": stamp(when), "layer": _layer(layer), "usd": usd, "provider": model.provider,
                                "model": model.model, "run": run}
@@ -647,14 +633,9 @@ class Ledger:
             row["unpriced"] = True
         with self._lock:
             self.recorded += 1
-            if waiting is not None:
-                waiting.append(row)
-                self._waiting.append(row)
-                return row
         return self.store.append(LOG, row).data
 
-    def record_extracted(self, at: datetime, model: ModelSpec, spent: Extracted, run: str = "",
-                         waiting: list[dict[str, Any]] | None = None) -> None:
+    def record_extracted(self, at: datetime, model: ModelSpec, spent: Extracted, run: str = "") -> None:
         """Keep what an extraction spent under extraction, a row for each model that spent it, priced on that model.
         What no model is named for, or a model with no known price spent, is `model`'s, so no row of Factoid's work
         counts $0 under a cap. One row is kept when nothing was spent."""
@@ -669,41 +650,29 @@ class Ledger:
         if rest != TokenCount() or not rows:
             rows.insert(0, (model, rest))
         for spec, usage in rows:
-            self.record("extraction", at, spec, usage, run, waiting)
+            self.record("extraction", at, spec, usage, run)
 
-    def billed(self, clock: Callable[[], datetime], model: ModelSpec, run: str,
-               waiting: list[dict[str, Any]] | None = None) -> Callable[[str, int, int], None]:
+    def billed(self, clock: Callable[[], datetime], model: ModelSpec, run: str) -> Callable[[str, int, int], None]:
         """What keeps one extraction call's cost the moment it ends, as the facts layer's `settle` hands it over: a
         row under `run`, priced on the model that billed it, its `provider/model`."""
 
         def kept(name: str, given: int, taken: int) -> None:
             if given or taken:
-                self.record_extracted(clock(), model, Extracted([], given, taken, models={name: (given, taken)}), run,
-                                      waiting)
+                self.record_extracted(clock(), model, Extracted([], given, taken, models={name: (given, taken)}), run)
 
         return kept
 
     @contextmanager
     def held(self, model: ModelSpec, clock: Callable[[], datetime], run: str) -> Iterator[None]:
         """Hold each extraction model call the block makes to the cap: checked before it starts, and kept as a row
-        under `run` the moment it ends, counted at once and written in one write as the block ends. A call the cap
-        refused ends the block as that refusal, not as a failed read."""
-        waiting: list[dict[str, Any]] = []
-        with held_calls(_Hooks(lambda _: self.check("extraction", clock(), model),
-                               self.billed(clock, model, run, waiting))):
+        under `run` the moment it ends. A call the cap refused ends the block as that refusal, not as a failed read."""
+        with held_calls(_Hooks(lambda _: self.check("extraction", clock(), model), self.billed(clock, model, run))):
             try:
                 yield
             except ExtractionFailed as error:
                 if isinstance(error.__cause__, BudgetSpent):
                     raise error.__cause__ from None
                 raise
-            finally:
-                with self._lock:  # written and let go in one step, so a check counts each row once
-                    if waiting:
-                        with self.store.whole_write():
-                            for row in waiting:
-                                self.store.append(LOG, row)
-                    self._waiting = [row for row in self._waiting if all(row is not mine for mine in waiting)]
 
 
 class Held(Decider):

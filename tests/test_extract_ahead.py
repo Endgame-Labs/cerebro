@@ -433,21 +433,6 @@ def test_a_call_whose_landing_the_store_is_too_busy_to_keep_still_counts_against
         assert workspace.ledger.spent(workspace.clock(), "extraction") > 0
 
 
-def test_an_extractions_calls_count_against_the_cap_before_their_rows_are_written_in_one_write(tmp_path: Path) -> None:
-    from cerebro.budget import LOG
-
-    workspace, _ = _workspace(tmp_path / "ws", 1, 1)
-    with workspace:
-        slow_models.install(workspace, 0)
-        model, client = workspace.models["extraction"], _factoid(workspace).app.client
-        with workspace.ledger.held(model, workspace.clock, "r000"):
-            client.embed(["The review moved to March."])
-            client.embed(["The launch moved to May."])
-            assert workspace.ledger.spent(workspace.clock(), "extraction") > 0
-            assert workspace.store.rows(LOG) == []
-        assert len(workspace.store.rows(LOG)) == 2
-
-
 def test_a_stall_heard_through_the_calls_asked_ahead_shows_their_429_and_starts_over_once_a_call_lands(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Through Factoid's own client, with the record's calls asked ahead: a 429 try is heard as it happens and lands
