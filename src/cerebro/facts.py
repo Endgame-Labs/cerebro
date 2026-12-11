@@ -1047,6 +1047,7 @@ STATE = Path(".cerebro") / "factoid"
 # Factoid falls back to the last app made on a thread that has none active. This lock holds while its list of apps
 # changes.
 _lock = threading.RLock()
+_making = threading.Lock()
 
 
 @contextmanager
@@ -1125,7 +1126,9 @@ class FactoidExtraction(Extraction):
         settings = type("WorkspaceSettings", (Settings,), {"models": self._models, "concurrency": at_once,
                                                            "data_dir": str(self.data), **given})
         make_folder(self.data)
-        with _lock, owner_only():  # making an app makes it Factoid's active one, and opens its files or tables
+        # one app made at a time, since its files are made under the process's creation mask, and apart from `_lock`,
+        # since making it may wait on the network: `_active` lists it, should Factoid's own listing of it be lost
+        with _making, owner_only():
             try:
                 app = Factoid(settings, documents=[], entities=[], facts=self.classes, root=self.root)
             except PermissionError as error:
