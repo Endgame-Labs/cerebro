@@ -312,6 +312,27 @@ def test_taking_back_a_told_record_leaves_a_fact_another_record_also_states_stan
     handler.close()
 
 
+def test_taking_back_every_told_record_of_a_fact_in_one_decide_retracts_it(tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+    from cerebro.records import decide, tell, told_landed
+
+    you, app = Caller("you", "person"), Caller("items", "app")
+    handler, models = on_factoid(tmp_path)
+    store = MemoryStore()
+    first = tell(store, handler, app, "Orla leads the review.", as_="fact").record
+    told_landed(store)
+    models.pairs = "duplicate"
+    second = tell(store, handler, app, "Orla leads the review.", as_="fact").record
+    told_landed(store)
+    [shared] = handler.facts(record=first)
+    asked = [tell(store, handler, app, "not so", target=r, as_="proposal", kind="record.retract").proposals[0]
+             for r in (first, second)]
+    done = decide(store, you, accept=asked, extraction=handler)
+    assert handler.facts(ids=[shared.id])[0].status == "retracted"
+    assert any(shared.id in note for note in done.notes.values())
+    handler.close()
+
+
 def test_taking_back_a_record_takes_back_the_fact_its_later_save_retired_so_none_stands_again(tmp_path: Path) -> None:
     from cerebro.caller import Caller
     from cerebro.records import retract
