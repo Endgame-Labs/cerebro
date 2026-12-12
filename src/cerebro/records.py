@@ -998,8 +998,10 @@ def _revoke(extraction: Extraction, id: str) -> list[str]:
     it stated, as a caller took it back, which a take-back cut partway left replaced and not yet retracted. Gives
     their ids."""
     extraction.withdraw(TOLD, id)
-    taken = [f.id for f in extraction.facts(source=TOLD, record=id, latest=False) if f.status != "retracted"
-             and {f.record, *(q.record for q in f.quotes if q.record)} == {id}]  # read before a held withdraw lands
+    # a held write reads before its withdraws land, so the told records it took back already count as gone too
+    gone = {r for s, r in extraction.records if s == TOLD} if isinstance(extraction, _HeldFacts) else {id}
+    taken = list(dict.fromkeys(f.id for r in sorted(gone) for f in extraction.facts(source=TOLD, record=r, latest=False)
+                               if f.status != "retracted" and {f.record, *(q.record for q in f.quotes if q.record)} <= gone))
     for fact_id in taken:
         extraction.retract(fact_id)
     return taken
