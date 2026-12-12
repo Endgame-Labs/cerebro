@@ -186,6 +186,35 @@ def test_two_processes_writing_fields_compilations_and_log_rows_to_one_file_lose
             (name, n) for name in ("cli", "serve") for n in range(40))
 
 
+CLOSER = """
+import fcntl, os, sqlite3, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+try:  # the bytes a close takes before it deletes the WAL, which is all an older SQLite checks, such as 3.45
+    fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 510, 0x40000002)
+    print("taken")
+except (BlockingIOError, PermissionError):
+    print("held")
+os.close(fd)
+db = sqlite3.connect(sys.argv[1])
+db.execute("select count(*) from sqlite_master")
+db.close()
+"""
+
+
+def test_a_command_in_another_process_leaves_the_wal_of_a_store_held_open_here(tmp_path: Path) -> None:
+    path = tmp_path / "cerebro.sqlite"
+    with SQLiteStore(path) as store:
+        store.set_state("seen", 1)
+        append_later(store, "mcp-requests", {"tool": "read"})  # its thread opens a writer on the file, as mcp does
+        landed(store)
+        other = subprocess.run([sys.executable, "-c", CLOSER, str(path)], capture_output=True, text=True, check=True,
+                               timeout=30)
+        assert other.stdout == "held\n"
+        assert path.with_name(path.name + "-wal").exists() and path.with_name(path.name + "-shm").exists()
+        store.set_state("seen", 2)
+        assert store.state("seen") == 2
+
+
 def test_a_file_of_another_schema_version_or_program_is_refused_with_what_to_do(tmp_path: Path) -> None:
     old = tmp_path / "old.sqlite"
     SQLiteStore(old).close()

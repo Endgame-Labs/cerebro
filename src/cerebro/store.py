@@ -1002,15 +1002,11 @@ def _look(path: Path) -> None:
     another program's file keeps its bytes and is never called busy. A file that cannot be read so is left to the
     open, which says what is wrong with it."""
     try:
-        with path.open("rb") as file:
-            head = file.read(100)
+        if not path.stat().st_size:
+            return
     except OSError:
         return
-    if not head:
-        return
-    if not head.startswith(b"SQLite format 3\x00"):
-        raise _not_a_store(path, "file is not a database")
-    try:
+    try:  # through SQLite: on POSIX, closing any other descriptor of the file drops every lock this process holds on it
         db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=OPEN_WAIT)
         try:
             owner = db.execute("pragma application_id").fetchone()[0]
@@ -1018,7 +1014,16 @@ def _look(path: Path) -> None:
             tables = {row[0] for row in db.execute("select name from sqlite_master where type = 'table'")}
         finally:
             db.close()
-    except sqlite3.Error:
+    except sqlite3.Error as error:
+        if getattr(error, "sqlite_errorname", "") == "SQLITE_NOTADB":
+            raise _not_a_store(path, "file is not a database") from None
+        if path.with_name(path.name + "-wal").exists():
+            return  # in WAL mode, so maybe held open by this process, and a raw read would drop its locks
+        try:
+            with path.open("rb") as file:
+                head = file.read(100)
+        except OSError:
+            return
         # Unread, as while its program holds it exclusively: its header still names its owner, and a store is never
         # in a rollback journal, so a file in one that is not marked as a store is another program's.
         owner = int.from_bytes(head[68:72], "big")
