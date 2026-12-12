@@ -60,7 +60,6 @@ from .budget import BudgetSpent, Held, Ledger
 from .caller import Caller
 from .clock import Clock, pinned, seconds, system_clock
 from .connector import Connector, Record, masked_first, masking, one_line
-from .connectors.database import Rows, row_text
 from .errors import CerebroError
 from .facts import FIELD_KIND, LIVE, REPLACED, Fact, earlier_save, said_last, stated_on
 from .file import File
@@ -1601,9 +1600,10 @@ class _Gatherer:
             raise SqlError(f"{self.name}: evidence {n}, sql: source {name} is not a database source: name a source of "
                            "kind database")
         try:
-            rows: Rows = select(query)
+            rows = select(query)
         except CerebroError as error:
             raise SqlError(f"{self.name}: evidence {n}, sql {name}: {error}") from None
+        from .connectors.database import row_text  # loaded by the source that answered, never at a workspace's open
         from .ground import bounded_quote  # grounding imports this module, so its helper loads at the call
 
         key = hashlib.sha256(source.folded(query).encode()).hexdigest()[:8]

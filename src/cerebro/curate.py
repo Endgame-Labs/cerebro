@@ -46,9 +46,9 @@ from .clock import Clock, stamp, system_clock
 from .compile import agent_surface, drop_material, keep_judge, run_agent, unmirrored
 from .connector import Connector
 from .errors import CerebroError
-from .evidence import Evidence, Item, KeepJudge, Starter, digest, gather
 from .facts import SAVED, Extraction, _utc
 from .fetch import askable, fetch_tool
+from .gather import Evidence, Item, KeepJudge, Starter, digest, gather
 from .held import (
     FIRST_RUN_KEY,
     passed_first_run,
@@ -439,8 +439,7 @@ def brought_back(store: Store, a: Article | None, b: Article | None) -> str:
     if sorted(status) != ["active", "archived"]:
         return ""
     gone = next(f.identity.id for f in (a, b) if f is not None and f.identity.status == "archived")
-    row = next((p for p in reversed(proposals(store, "accepted")) if p.kind == "article.archive" and p.target == gone),
-               None)
+    row = next((p for p in reversed(proposals(store, "accepted", "article.archive")) if p.target == gone), None)
     by = f", archived in {row.id} by {row.decided_by.name if row.decided_by else row.by.name}" if row else ""
     return f"{gone} is archived{by}, and it comes back into the working set in the merged article"
 
@@ -630,8 +629,7 @@ def _proposal_id() -> str:
 def standing(store: Store, article: str) -> Proposal | None:
     """The curator's instruction that stands on an article: its newest from an agent that no person's instruction
     took the place of."""
-    agents = [p for p in proposals(store, "accepted") if p.kind == "article.instruct" and p.target == article
-              and p.by.kind == "agent"]
+    agents = [p for p in proposals(store, "accepted", "article.instruct") if p.target == article and p.by.kind == "agent"]
     return agents[-1] if agents else None
 
 
@@ -650,7 +648,7 @@ def note(store: Store, article: str, text: str, by: Caller, at: str) -> str:
     `withdrawn`, or `superseded` when a caller's note took the place of these words."""
     if by.kind == "agent" and text and superseded(store, article, text, by):
         return "superseded"
-    rows = [p for p in proposals(store, "accepted") if p.kind == "article.instruct" and p.target == article]
+    rows = [p for p in proposals(store, "accepted", "article.instruct") if p.target == article]
     if text and [p.payload.get("text") for p in rows if p.by == by][-1:] == [text]:
         return "standing"
     for p in rows:
@@ -849,7 +847,7 @@ class _Curation:
         may answer that asks for the same act, checked before anything is filed: each row the act files cites them,
         and they are accepted with it or wait with it. The act reads the store as it lands, in one write. Its reply
         gives the ids it took."""
-        with self.store.exclusive():
+        with self.store.whole_write():
             rows = {p.id: p for p in proposals(self.store)} if ids else {}
             named = cited(rows.values()) | for_a_person(self.store, rows.values()) if ids else set()
             if wrong := [id for id in ids or [] if id not in rows or not self.may_answer(rows[id], named)]:

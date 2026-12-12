@@ -1,6 +1,6 @@
 [project]
 name = "cerebro-core"
-version = "0.1.12"
+version = "0.1.13"
 description = "Builds a wiki from your sources and keeps it current."
 readme = "README.md"
 license = "MIT"
@@ -8,7 +8,7 @@ requires-python = ">=3.13"
 authors = [{ name = "Endgame Labs, Inc." }]
 dependencies = [
     "click==8.5.1",
-    "factoid==0.1.37",  # from PyPI, pinned exactly: a release, never the repository's main
+    "factoid==0.1.40",  # from PyPI, pinned exactly: a release, never the repository's main
     "httpx>=0.28.1",
     "jsonschema>=4.26.0",
     "keyring>=25.7.0",
@@ -68,7 +68,7 @@ markers = ["untrusted: the test's temp folders are not trusted, as a cloned work
 source_paths = ["src/cerebro"]
 only_mutate = [
     "src/cerebro/fakes.py", "src/cerebro/api.py", "src/cerebro/rerank.py", "src/cerebro/compile.py",
-    "src/cerebro/evidence.py",
+    "src/cerebro/gather.py",
     "src/cerebro/lookup.py",
     "src/cerebro/store.py", "src/cerebro/article.py", "src/cerebro/app.py", "src/cerebro/mcp.py",
     "src/cerebro/identity.py", "src/cerebro/runner.py", "src/cerebro/agent.py", "src/cerebro/window.py",

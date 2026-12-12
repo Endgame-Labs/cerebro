@@ -50,8 +50,8 @@ def test_todays_models_block_reads_as_one_model_per_job_and_names_each_key() -> 
 
 
 def test_the_default_models_are_named_to_the_version_and_the_decision_one_has_a_measured_keep_bar() -> None:
-    from cerebro.evidence import KEEP_BAR, keep_bar
     from cerebro.facts import FACTOID_DECISION
+    from cerebro.gather import KEEP_BAR, keep_bar
 
     assert DEFAULTS == {"extraction": ModelSpec("fireworks", "glm-5p3-flash", "low", "extraction"),
                         "decision": ModelSpec("typesafe", "jev-1.13.0", "", "decision"),

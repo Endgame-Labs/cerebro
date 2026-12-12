@@ -169,7 +169,7 @@ def marks(store: Store, extraction: Extraction | None, facts: Iterable[Fact]) ->
     """The mark on each of `facts` whose document an expire covers, by fact id: the newest expire that covers it
     decides, and only one that waits or that a person accepted marks it, so a newer rejection lifts an older accept.
     One a person took back decides nothing, so an older expire they accepted marks the fact again."""
-    rows = [p for p in proposals(store) if p.kind == KIND and p.status != WITHDRAWN]
+    rows = [p for p in proposals(store, kind=KIND) if p.status != WITHDRAWN]
     if not rows:
         return {}
     current = _Current(extraction)

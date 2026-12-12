@@ -49,7 +49,7 @@ uv tool install cerebro-core
 
 If it says `cerebro` already exists, an older Cerebro was installed from a clone. Ask the person, then run `uv tool uninstall cerebro` and install again.
 
-**Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.12`.
+**Check:** `cerebro version` prints `cerebro` and a version number, such as `cerebro 0.1.13`.
 
 If the command is not found, `uv tool dir --bin` prints the folder it installed into, such as `~/.local/bin`. Use the full path, such as `~/.local/bin/cerebro`, in every command from here on, and in every command you hand the person. `uv tool update-shell` fixes it for good, but it edits their shell profile, so run it only with their yes.
 

@@ -18,7 +18,7 @@ from .compile import FAILED_WAIT, FAILED_WAIT_MOST
 from .lookup import REQUESTS
 from .models import ModelSpec, price_of
 from .project import zone_of
-from .records import RETRY
+from .records import CLAIMED, RETRY, TRIED, told_extracting
 from .run import WROTE_NOTHING
 from .runner import KEPT_FAILED, STOPPED
 
@@ -85,9 +85,11 @@ def grounding(workspace: Cerebro, runs: dict[str, list[dict[str, Any]]]) -> dict
         for row in rows:
             if "article" in row:  # a run whose text landed, with no `grounding` when it was clean
                 latest[(agent, str(row["article"]))] = row.get("grounding") or {}
+    read = {a.identity.id: a for collection in {article.rpartition("/")[0] for _, article in latest}
+            for a in workspace.store.query(collection)}  # one read per collection, not one per (agent, article)
     out: dict[str, dict[str, int]] = {}
     for (agent, article), tally in latest.items():
-        if not holds_text_of(workspace.store.article(article), [agent]):
+        if not holds_text_of(read.get(article), [agent]):
             continue  # its text is no longer on the article
         for kind, n in tally.items():
             kept = out.setdefault(article, {})
@@ -177,7 +179,9 @@ def failed_records(workspace: Cerebro, states: dict[str, Any]) -> list[dict[str,
     for id in tried(KEPT_FAILED):
         record = workspace.store.record(id)
         out.append({"source": record.source if record is not None else "kept", "id": id})
-    out += [{"source": "told", "id": id} for id in tried(RETRY)]
+    extracting = told_extracting(states.get(CLAIMED), workspace.clock())  # a tell's own, after its reply, or a pass's
+    failed_told = set(states.get(TRIED) or [])  # a tell's own try that did not end is no failure: a pass's is
+    out += [{"source": "told", "id": id} for id in tried(RETRY) if id in failed_told and id not in extracting]
     return out
 
 
@@ -261,7 +265,7 @@ def gather(workspace: Cerebro, status: dict[str, Any], spend: Spend) -> dict[str
     waiting = {f"failing:{agent}:{article}": (agent, article, target)  # where compile keeps a wait after a failure
                for (agent, target), articles in on.items() for article in articles}
     states = workspace.store.states([STOPPED, *waiting, *(f"failed:{n}" for n in workspace.connectors), KEPT_FAILED,
-                                     RETRY])
+                                     RETRY, CLAIMED, TRIED])
     data: dict[str, Any] = {
         "id": str(workspace.settings.get("id") or ""),
         "timezone": str(workspace.settings.get("timezone") or "UTC"),

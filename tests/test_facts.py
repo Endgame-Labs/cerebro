@@ -224,7 +224,7 @@ def test_one_records_facts_read_by_its_source_and_id_are_its_text_and_field_fact
 
 def test_a_fact_shows_factoids_status_a_contradicted_one_the_fact_it_disagrees_with_and_a_retired_one_what_retired_it(
         tmp_path: Path) -> None:
-    from cerebro.evidence import _item
+    from cerebro.gather import _item
     from cerebro.ground import fields_of
 
     handler, models = on_factoid(tmp_path)
@@ -265,7 +265,7 @@ def test_a_fact_shows_factoids_status_a_contradicted_one_the_fact_it_disagrees_w
 def test_taking_back_a_tell_brings_back_the_fact_it_corrected(tmp_path: Path) -> None:
     from cerebro.article import Identity
     from cerebro.caller import Caller
-    from cerebro.records import retract, tell
+    from cerebro.records import retract, tell, told_landed
 
     handler, models = on_factoid(tmp_path)
     store = MemoryStore()
@@ -274,10 +274,62 @@ def test_taking_back_a_tell_brings_back_the_fact_it_corrected(tmp_path: Path) ->
                                      body="Vega leads the review.")).facts
     models.pairs = "corrects"
     told = tell(store, handler, Caller("you", "person"), "Vega chairs the review.", "projects/apollo", as_="fact")
-    assert told.facts and handler.facts(ids=[first.id])[0].status == "corrected"
+    told_landed(store)
+    gave = [f.id for f in handler.facts(record=told.record)]
+    assert gave and handler.facts(ids=[first.id])[0].status == "corrected"
     retract(store, handler, Caller("you", "person"), told.record)
     assert handler.facts(ids=[first.id])[0].status == "current"
-    assert {f.status for f in handler.facts(ids=told.facts)} == {"retracted"}
+    assert {f.status for f in handler.facts(ids=gave)} == {"retracted"}
+    handler.close()
+
+
+@pytest.mark.parametrize("other", ["tell", "source"])
+@pytest.mark.parametrize("taker", ["tell", "decide"])
+def test_taking_back_a_told_record_leaves_a_fact_another_record_also_states_standing(tmp_path: Path, other: str,
+                                                                                     taker: str) -> None:
+    from cerebro.caller import Caller
+    from cerebro.records import decide, tell, told_landed
+
+    you, app = Caller("you", "person"), Caller("items", "app")
+    handler, models = on_factoid(tmp_path)
+    store = MemoryStore()
+    first = tell(store, handler, you if taker == "tell" else app, "Orla leads the review.", as_="fact").record
+    told_landed(store)
+    models.pairs = "duplicate"
+    if other == "tell":
+        tell(store, handler, you, "Orla leads the review.", as_="fact")
+        told_landed(store)
+    else:
+        handler.extract(Record(id="memo-9", source="notes", revision="1", at="2026-11-02T09:00:00Z",
+                               body="Orla leads the review."))
+    [shared] = handler.facts(record=first)
+    if taker == "tell":
+        tell(store, handler, you, "not so", target=first, as_="proposal", kind="record.retract")
+    else:
+        asked = tell(store, handler, app, "not so", target=first, as_="proposal", kind="record.retract").proposals
+        decide(store, you, accept=asked, extraction=handler)
+    assert handler.facts(ids=[shared.id])[0].status == "current"
+    handler.close()
+
+
+def test_taking_back_every_told_record_of_a_fact_in_one_decide_retracts_it(tmp_path: Path) -> None:
+    from cerebro.caller import Caller
+    from cerebro.records import decide, tell, told_landed
+
+    you, app = Caller("you", "person"), Caller("items", "app")
+    handler, models = on_factoid(tmp_path)
+    store = MemoryStore()
+    first = tell(store, handler, app, "Orla leads the review.", as_="fact").record
+    told_landed(store)
+    models.pairs = "duplicate"
+    second = tell(store, handler, app, "Orla leads the review.", as_="fact").record
+    told_landed(store)
+    [shared] = handler.facts(record=first)
+    asked = [tell(store, handler, app, "not so", target=r, as_="proposal", kind="record.retract").proposals[0]
+             for r in (first, second)]
+    done = decide(store, you, accept=asked, extraction=handler)
+    assert handler.facts(ids=[shared.id])[0].status == "retracted"
+    assert any(shared.id in note for note in done.notes.values())
     handler.close()
 
 
@@ -299,8 +351,8 @@ def test_taking_back_a_record_takes_back_the_fact_its_later_save_retired_so_none
 
 
 def test_a_fact_of_a_record_removed_at_its_source_reads_as_taken_back_there_on_its_day(tmp_path: Path) -> None:
-    from cerebro.evidence import _item
     from cerebro.facts import stated_on
+    from cerebro.gather import _item
     from cerebro.mcp import _fact_line
 
     handler, _ = on_factoid(tmp_path)
@@ -318,8 +370,8 @@ def test_a_fact_said_again_is_in_a_window_and_since_and_first_by_when_it_was_las
     from datetime import UTC, datetime
 
     from cerebro.caller import Caller
-    from cerebro.evidence import _item
     from cerebro.fakes import MemoryStore
+    from cerebro.gather import _item
     from cerebro.lookup import StoreLookup
 
     handler, models = on_factoid(tmp_path)
@@ -550,7 +602,7 @@ def test_a_transcripts_cited_passages_reach_the_checks_with_their_speakers_and_a
     assert spoken["[1:02:06] Alex Kim <alex.kim@them.example> (their side): We will cancel the contract in May."] \
         == spoken["Legal has the letter ready."] == "Alex Kim"
     assert [v for k, v in spoken.items() if "Friday" in k] == ["Alexandra Catherine J. Whitfield"]
-    assert {v for k, v in spoken.items() if k.startswith("Sync Started:")} == {None}
+    assert {v for k, v in spoken.items() if k.startswith(("Started:", "Attendees:"))} == {None}
     earlier = [seen.split("Earlier text")[1].split("Passages:")[0] for seen in models.seen if "Earlier text" in seen]
     assert earlier and all("(our side): Point number" in text for text in earlier)
     asked = len(models.seen)
@@ -622,6 +674,13 @@ def test_factoid_reads_each_key_through_the_workspace_and_never_from_the_environ
                        "choose": "Bearer kept-typesafe"}
     assert models["choose"].name == "typesafe/jev-1.13.0" and set(asked) == {"fireworks", "typesafe"}
     assert (os.environ.get("FIREWORKS_API_KEY"), os.environ.get("TYPESAFE_API_KEY")) == (None, None)
+    from factoid.models import ModelError
+
+    for wrong, said in (("{not json", "FIREWORKS_HEADERS must be a JSON object of header names and values: "),
+                        ('["x-key"]', "FIREWORKS_HEADERS must be a JSON object of header names and values")):
+        monkeypatch.setenv("FIREWORKS_HEADERS", wrong)  # said in Factoid's own words, which name the variable
+        with pytest.raises(ModelError, match=f"^{re.escape(said)}"):
+            models["generate"].provider.headers()
 
 
 @pytest.mark.parametrize("named", ["rune", "rune-9", "accounts/acme/routers/rune"])
@@ -755,31 +814,6 @@ class Valve(Fact):
                                                                       ("mail", "b")}
     assert {kind for _, _, kind, _ in counts} >= {"valve", "field_value"}
     assert {status for *_, status in counts} == {"current", "contradicted"}
-    handler.close()
-
-
-def test_facts_read_together_are_each_as_factoid_reads_it_alone(tmp_path: Path) -> None:
-    from cerebro.facts import _loaded
-
-    (tmp_path / "facts").mkdir()
-    (tmp_path / "facts" / "kinds.py").write_text(KINDS)
-    handler, models = on_factoid(tmp_path)
-    handler.extract(MEMO)
-    part = Record(id="memo-3", source="notes", revision="1", at="2026-11-02T09:00:00Z", keys={"project": ["Atlas"]},
-                  fields={"phase": "draft"}, body="Rook ships the valve late.\n\nKai leads ops.")
-    handler.extract(part)
-    handler.extract_fields(part)
-    models.pairs = "duplicate"  # said again at an earlier passage than its first quote's
-    handler.extract(Record(id="b", source="mail", revision="1", at="2026-11-03T09:00:00Z", keys={"project": ["Atlas"]},
-                           body="Vega leads the review, as agreed."))
-    models.pairs = "supersedes"
-    handler.extract(Record(id="c", source="mail", revision="1", at="2026-11-04T09:00:00Z",
-                           body="The launch review moved to March 10."))
-    app, ids = handler.app, handler.app.store.all_fact_ids()
-    together = [(type(f), vars(f)) for f in _loaded(app, ids)]
-    assert together == [(type(f), vars(f)) for f in map(app.load_fact, ids)]
-    assert {"superseded", "current"} <= {f["status"] for _, f in together} and any(
-        len({q.passage_n for q in f["quotes"]}) > 1 and f["mentions"] for _, f in together)
     handler.close()
 
 

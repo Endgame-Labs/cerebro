@@ -25,8 +25,8 @@ from pydantic_ai import Agent as LoopAgent
 
 from cerebro.agent import Agent, Budget
 from cerebro.article import Citation, cut
-from cerebro.evidence import Evidence
 from cerebro.file import File
+from cerebro.gather import Evidence
 from cerebro.run import PydanticRun, Run, model_name, model_settings
 
 pydantic_ai.BANNER_ENABLED = False

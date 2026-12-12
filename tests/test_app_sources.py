@@ -33,8 +33,8 @@ from cerebro.connectors.linear import READ_TOOLS as LINEAR_TOOLS
 from cerebro.connectors.linear import LinearConnector
 from cerebro.connectors.mcp_source_client import McpClient, McpError, Reach, ToolNotOffered, ToolRefused, reach
 from cerebro.connectors.salesforce import NotLoggedIn
-from cerebro.evidence import Evidence
 from cerebro.fakes import FakeDecider, FakeExtraction, FakeSecrets
+from cerebro.gather import Evidence
 from cerebro.run import AgentRun, Entry, Result, Run
 from cerebro.secrets import FileSecrets, SecretsError
 from cerebro.source import SourceFile
@@ -506,7 +506,7 @@ def test_each_source_that_answers_questions_gets_the_workspaces_zone_and_who_is_
 def test_a_script_and_a_sql_line_are_masked_of_every_secret_the_store_holds_read_or_not(tmp_path: Path) -> None:
     import sqlite3
 
-    from cerebro.evidence import Finished, Launch
+    from cerebro.gather import Finished, Launch
 
     root = make_workspace(tmp_path, {"warehouse": "kind: database\nurl: sqlite:data/w.sqlite\n"})
     (root / "data").mkdir()

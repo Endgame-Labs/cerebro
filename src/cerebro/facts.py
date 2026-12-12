@@ -264,6 +264,11 @@ class Extraction:
         unless the layer sends more."""
         return record.body or ""
 
+    def held_back(self) -> str:
+        """Why an extraction would make no model call now, as a missing key or a spent cap does, said as its error
+        would say it, or "" when it would make one."""
+        return ""
+
     def dropped(self) -> dict[str, dict[str, Any]]:
         """The candidate facts this layer's checks dropped from each record at its last extraction, by
         `<source>/<record>`: how many, as `candidates`, and how many failed each check, as `why`. Only records that
@@ -794,7 +799,7 @@ def _keyed() -> Any:
     `Model` and `Provider` are its public types, and each call reads `model.provider` afresh. The swap copies every
     field the provider has, whatever Factoid adds to it, and takes the host and headers of the model's route."""
     from factoid import Model
-    from factoid.models import Provider
+    from factoid.models import ModelError, Provider
 
     @dataclass(frozen=True)
     class KeyedProvider(Provider):
@@ -805,9 +810,19 @@ def _keyed() -> Any:
         def api_key(self) -> str | None:
             return self.read().strip() or None
 
-        def base_url(self) -> str:
-            own = super().base_url()
+        def base_url(self) -> str:  # Factoid's own loads its key files into the environment first, as `ready` does
+            own = os.environ.get(self.base_url_env, "").strip().rstrip("/") or self.vendor_url
             return self.route.url(own) if self.route is not None else own
+
+        def extra_headers(self) -> dict[str, str]:  # from the environment alone, as the key and the address
+            wrong = f"{self.headers_env} must be a JSON object of header names and values"  # Factoid's own words
+            try:
+                given = json.loads(os.environ.get(self.headers_env, "").strip() or "{}")
+            except json.JSONDecodeError as error:
+                raise ModelError(f"{wrong}: {error}") from error
+            if not isinstance(given, dict):
+                raise ModelError(wrong)
+            return {str(k): str(v) for k, v in given.items()}
 
         def headers(self) -> dict[str, str]:
             return self.route.over(super().headers(), self.call) if self.route is not None else super().headers()
@@ -1092,7 +1107,7 @@ class FactoidExtraction(Extraction):
         self.data = self.root / STATE
         self._origins: dict[str, tuple[str, str]] = {}  # each document's source and record, by its id
         self.model = model or DEFAULTS["extraction"]
-        self._models = factoid_models(self.model, key, gateway, decision, bridge)
+        self._key = key
         self._client, self._mask, self._app, self._opening = client, mask, None, threading.Lock()
         self._in_database = False  # whether Factoid keeps its data in the store's database, as `_made` finds
         self._lock_ahead, self._failed = threading.RLock(), False
@@ -1123,7 +1138,8 @@ class FactoidExtraction(Extraction):
         # its folder named on the settings, since one handed to Factoid makes it keep SQLite files whatever they name
         given = self.store.facts_settings()
         self._in_database = "store" in given
-        settings = type("WorkspaceSettings", (Settings,), {"models": self._models, "concurrency": at_once,
+        models = factoid_models(model, self._key, gateway, self.decision, bridge)
+        settings = type("WorkspaceSettings", (Settings,), {"models": models, "concurrency": at_once,
                                                            "data_dir": str(self.data), **given})
         make_folder(self.data)
         # one app made at a time, since its files are made under the process's creation mask, and apart from `_lock`,
@@ -1165,13 +1181,23 @@ class FactoidExtraction(Extraction):
         asked, new = self._failed, {}
         if asked:  # opened outside `_lock`, which every workspace's calls take, since it may wait on the network
             fresh = self.store.facts_settings()
-            new = ({"store": fresh["store"].open(self.root)} if "store" in fresh else {}) | (
-                {"index": fresh["search"]} if "search" in fresh else {})
+            with _lock:  # those it replaces are closed first while no call reads on them, so a cap on connections has room
+                for name, setting in (("store", "store"), ("index", "search")) if self._failed and not self._calls else ():
+                    if setting in fresh:
+                        getattr(self.app, name).close()
+            try:
+                new = ({"store": fresh["store"].open(self.root)} if "store" in fresh else {}) | (
+                    {"index": fresh["search"]} if "search" in fresh else {})
+            except Exception as error:
+                self.store.cursor()  # a store whose database dropped its connection raises its own line here
+                raise Dropped(f"a facts call failed ({' '.join(str(error).split())})", self.store.docs_url) from error
         with _lock:
             if asked and self._failed:
                 self._retired[self._opened] = [getattr(self.app, name) for name in new]
                 for name, opened in new.items():
                     setattr(self.app, name, opened)
+                # the new index reads on the new store's connections, as Factoid's app sets it up when it opens
+                getattr(self.app.index, "_share", lambda store: None)(self.app.store)
                 self._opened, self._failed, new = self._opened + 1, False, {}
             mine = self._opened
             self._calls[mine] += 1
@@ -1255,10 +1281,10 @@ class FactoidExtraction(Extraction):
 
     def close(self) -> None:
         """Stop Factoid's worker threads, close its store and index, and drop this app from Factoid's list of apps."""
-        from factoid import runtime
-
         with _lock:
             if (app := self._app) is not None:
+                from factoid import runtime
+
                 runtime._global[:] = [other for other in runtime._global if other is not app]
                 app.close()
                 app.store.close()
@@ -1355,7 +1381,7 @@ class FactoidExtraction(Extraction):
         """Mark `replaced` at `at` each current fact of a fields document whose field the record no longer gives,
         restoring nothing it replaced: Factoid updates a keyed table's rows in place, and leaves a row missing from a
         re-import as it was."""
-        for fact in _loaded(app, app.store.fact_ids(document_id=document_id, status="current")):
+        for fact in app.load_facts(app.store.fact_ids(document_id=document_id, status="current")):
             if str((fact.scores.get("cell") or {}).get("key")) not in kept:
                 app.store.replace_fact(fact.id, None, "its field is gone from its record", at)
 
@@ -1443,7 +1469,7 @@ class FactoidExtraction(Extraction):
                     ids = [id for doc in docs for id in app.store.fact_ids(document_id=doc)]
                 else:  # every fact, as for a record the workspace's store knows no source of
                     ids = [id for status in kept or (None,) for id in app.store.fact_ids(status=status)]
-                found = self._read_all(app, [f for f in _loaded(app, ids) if (kept is None or f.status in kept)
+                found = self._read_all(app, [f for f in app.load_facts(ids) if (kept is None or f.status in kept)
                                              and _stood(app, f)])
         found = [f for f in found if _meets(f, source, record, since, kinds)]
         found.sort(key=said_last, reverse=True)
@@ -1519,41 +1545,50 @@ class FactoidExtraction(Extraction):
     def _load(self, ids: list[str]) -> list[Fact]:
         """The facts with these ids, whatever their status, in that order. An id Factoid does not hold is left out."""
         with self._in() as app:
-            return self._read_all(app, _loaded(app, ids))
+            return self._read_all(app, app.load_facts(ids))
 
     def _read_all(self, app: Any, facts: list[Any]) -> list[Fact]:
         """Each of these Factoid facts as `_read` gives it, the kinds and the documents of the lot read in one call
-        each."""
-        classes = _classes(app, facts)
-        unseen = list({id for f in facts for id in (f.document_id, *(q.document_id for q in f.quotes))} - set(self._origins))
+        each, and the facts that retire or dispute any of them read together, as Factoid relates them."""
+        asked = [f.id for f in facts if f.status in RETIRED or f.status == "contradicted"]
+        touching: dict[str, list[Any]] = {}
+        for row in app.store.relations_of(asked) if asked else []:
+            for id in dict.fromkeys((row["fact_id"], row["other_id"])):
+                touching.setdefault(id, []).append(row)
+        related: dict[str, list[str]] = {}  # what retired each, or the other side of each contradiction
+        for f in facts:
+            rows = touching.get(f.id, [])
+            if f.status in RETIRED:
+                related[f.id] = [r["fact_id"] for r in rows if r["other_id"] == f.id and r["relation"] == RETIRED[f.status]]
+            elif f.status == "contradicted":
+                related[f.id] = [r["other_id"] if r["fact_id"] == f.id else r["fact_id"] for r in rows
+                                 if r["relation"] == "contradicts"]
+        wanted = list(dict.fromkeys(id for ids in related.values() for id in ids))
+        others = {f.id: f for f in app.load_facts(wanted)} if wanted else {}
+        classes = _classes(app, [*facts, *others.values()])
+        unseen = list({id for f in [*facts, *others.values()] for id in (f.document_id, *(q.document_id for q in f.quotes))}
+                      - set(self._origins))
         for row in app.store.document_rows(unseen) if unseen else []:
             self._origins[row["id"]] = _origin_of(row["uri"])
-        return [self._read(app, fact, classes) for fact in facts]
+        return [self._read(app, fact, classes, [others[id] for id in dict.fromkeys(related.get(fact.id, [])) if id in others])
+                for fact in facts]
 
-    def _read(self, app: Any, fact: Any, classes: Mapping[str, str]) -> Fact:
+    def _read(self, app: Any, fact: Any, classes: Mapping[str, str], related: list[Any]) -> Fact:
         """A Factoid fact as Cerebro's, and a replaced one with when it was replaced, as Factoid's `fact.replaced`
         event tells it: the replacing save's own time, or when its documents were withdrawn. A retired one comes with
-        the facts that retired it, as Factoid relates them, each with its own status, leaving out one a person
-        retracted, since Factoid undid what it did."""
+        `related`, the facts that retired it, each with its own status, leaving out one a person retracted, since
+        Factoid undid what it did, and a contradicted one with those of `related` that stand."""
         read = _fact(fact, self._origin, _kind(fact, classes))
         if fact.status in RETIRED:
-            by = [r["fact_id"] for r in app.store.relations(fact.id)
-                  if r["other_id"] == fact.id and r["relation"] == RETIRED[fact.status]]
-            return replace(read, retired_by=self._related(app, by, lambda f: f.status != "retracted"))
-        if fact.status == "contradicted":  # the other side of each contradiction Factoid paired it in
-            pairs = [r["other_id"] if r["fact_id"] == fact.id else r["fact_id"] for r in app.store.relations(fact.id)
-                     if r["relation"] == "contradicts"]
-            return replace(read, disputed_by=self._related(app, pairs, lambda f: f.status in LIVE))
+            return replace(read, retired_by=[_fact(f, self._origin, _kind(f, classes)) for f in related
+                                             if f.status != "retracted"])
+        if fact.status == "contradicted":
+            return replace(read, disputed_by=[_fact(f, self._origin, _kind(f, classes)) for f in related
+                                              if f.status in LIVE])
         if fact.status != REPLACED:
             return read
         last = _replaced(app, fact)
         return replace(read, replaced_at=_utc(last.get("replaced_at") or ""), taken_back=last.get("reason") == _TAKEN_BACK)
-
-    def _related(self, app: Any, ids: list[str], kept: Callable[[Any], bool]) -> list[Fact]:
-        """The facts with these ids that `kept` keeps, as a retired or disputed fact names them, each with its kind."""
-        found = [f for f in _loaded(app, list(dict.fromkeys(ids))) if kept(f)]
-        classes = _classes(app, found)
-        return [_fact(f, self._origin, _kind(f, classes)) for f in found]
 
     def _origin(self, document_id: str) -> tuple[str, str]:
         """The source and record of a Factoid document, from the uri Cerebro gave it, its text's or its fields'. A
@@ -1581,44 +1616,6 @@ class FactoidExtraction(Extraction):
         self.store.keep_drops(document_id, {"record": f"{record.source}/{record.id}", "candidates": len(rejected),
                                               "why": dict(sorted(why.items()))} if rejected and record is not None
                                 else None)
-
-
-def _loaded(app: Any, ids: list[str]) -> list[Any]:
-    """The Factoid facts with these ids, in that order, each as Factoid's `load_fact` builds it: their rows, then their
-    quotes and their mentions, each read in one call for them all. An id Factoid does not hold is left out."""
-    from factoid import Fact as FactoidFact
-    from factoid import Mention as FactoidMention
-    from factoid import Quote as FactoidQuote
-    from factoid.dates import parse_datetime
-
-    def when(value: str | None) -> datetime | None:
-        return parse_datetime(value) if value else None
-
-    held = {row["id"]: row for row in app.store.fact_rows(ids)} if ids else {}
-    rows = [held[id] for id in ids if id in held]
-    quotes: dict[str, list[Any]] = {row["id"]: [] for row in rows}
-    mentions: dict[str, list[Any]] = {row["id"]: [] for row in rows}
-    # by passage, and within one in the order they were saved, as Factoid reads one fact's quotes
-    for r in sorted(app.store.quotes_of(list(quotes)), key=lambda r: r["passage_n"]) if rows else []:
-        quotes[r["fact_id"]].append(FactoidQuote(
-            r["document_id"], r["passage_n"], r["start"], r["end"], r["text"] or None, r["speaker"], r["said_at"],
-            r["section"], json.loads(r["attrs"]) if r["attrs"] else {}, r["text_hash"]))
-    for r in app.store.mentions_of(list(mentions)) if rows else []:
-        mentions[r["fact_id"]].append(FactoidMention(r["text"], r["kind"], r["role"], r["entity_id"], r["method"],
-                                                     r["confidence"], document_id=r["document_id"]))
-    out = []
-    for row in rows:
-        klass = app.fact_class(row["class"])
-        fact = klass.__new__(klass)
-        FactoidFact.__init__(
-            fact, row["text"], id=row["id"], document_id=row["document_id"], chunk_id=row["chunk_id"],
-            status=row["status"], traits=json.loads(row["traits"]), trait_scores=json.loads(row["trait_scores"]),
-            valid_from=when(row["valid_from"]), expires=row["expires"], valid_until=when(row["valid_until"]),
-            lifetime=json.loads(row["lifetime"]) if row["lifetime"] else None,
-            source_datetime=when(row["source_datetime"]), extracted_at=when(row["extracted_at"]),
-            scores=json.loads(row["scores"]), quotes=quotes[row["id"]], mentions=mentions[row["id"]])
-        out.append(fact)
-    return out
 
 
 def _classes(app: Any, facts: list[Any]) -> dict[str, str]:

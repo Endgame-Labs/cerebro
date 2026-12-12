@@ -577,7 +577,7 @@ def test_a_re_ranking_decision_client_asks_once_and_gives_up_a_silent_connection
         waited.append(timeout)
         raise TimeoutError("the read timed out")
 
-    monkeypatch.setattr(models._OPENER, "open", silent)
+    monkeypatch.setattr(models._opener(), "open", silent)
     bounded = models.HttpDecider(JEV, key=lambda: "key-for-a-test", sleep=lambda s: None).bounded(2.5)
     with pytest.raises((TimeoutError, OSError, DecisionError)):
         bounded.decide({"x": 1}, {"q": models.YesNo("Is it?")})

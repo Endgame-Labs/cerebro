@@ -4,6 +4,7 @@ and the `Store` under it, so the suite can write articles through the store's pa
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -27,7 +28,7 @@ from cerebro.lookup import (
     RetractResult,
     TellResult,
 )
-from cerebro.records import InputError, NothingStands
+from cerebro.records import InputError, NothingStands, told_landed
 from cerebro.store import Store, Where
 
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -154,7 +155,7 @@ def test_tell_keeps_its_record_whole_and_its_target_reads_its_facts(parts: tuple
     assert isinstance(result, TellResult) and result.record and result.proposals == []
     kept = store.record(result.record)
     assert kept is not None and kept.body == "The review moved to April." and kept.by == YOU
-    assert len(result.facts) == 1
+    told_landed(store)
     assert lookup.read(YOU, "projects/apollo").facts[0].text == "The review moved to April."
 
 
@@ -171,13 +172,23 @@ def test_decide_lands_each_id_on_its_own_and_an_accept_is_left_for_the_curator(p
         lookup.decide(YOU, accept=["p_9"], reject=["p_9"])
 
 
-def test_retract_takes_back_a_tell_and_what_it_gave(parts: tuple[Lookup, Store]) -> None:
+def test_retract_takes_back_a_tell_and_what_it_gave_even_while_its_facts_come_out(parts: tuple[Lookup, Store]) -> None:
     lookup, store = parts
+    go, extract = threading.Event(), lookup.extraction.extract  # type: ignore[attr-defined]
+    lookup.extraction.extract = lambda record: (go.wait(10), extract(record))[1]  # type: ignore[attr-defined]
     told = lookup.tell(YOU, "The review moved to April.", "projects/apollo", as_="fact")
-    result = lookup.retract(YOU, told.record, "it was May")
+    taking: list[RetractResult] = []
+    retracting = threading.Thread(target=lambda: taking.append(lookup.retract(YOU, told.record, "it was May")))
+    retracting.start()
+    retracting.join(0.5)  # one that did not wait for the facts under way would be done by now
+    go.set()
+    retracting.join(10)
+    told_landed(store)
+    [result] = taking
+    gave = [f.id for f in lookup.extraction.facts(source="tell", record=told.record, latest=None)]  # type: ignore[attr-defined]
     assert isinstance(result, RetractResult) and result.id == told.record
-    assert result.withdrew == [told.record, *told.facts] and result.kind == "record.retract"
-    assert told.facts[0] not in [f.id for f in lookup.read(YOU, "projects/apollo").facts]
+    assert len(gave) == 1 and result.withdrew == [told.record, *gave] and result.kind == "record.retract"
+    assert gave[0] not in [f.id for f in lookup.read(YOU, "projects/apollo").facts]
     assert store.record(told.record) is not None
     with pytest.raises(NothingStands, match="nothing stands on"):
         lookup.retract(YOU, told.record)

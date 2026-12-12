@@ -40,7 +40,7 @@ requires-python = ">=3.13"
 Install the folder beside Cerebro, or Cerebro can't import the class. With `--with-editable`, an edit to `custom_store.py` takes effect at the next command.
 
 ```text
-$ uv tool install 'cerebro-core>=0.1.12' --with-editable ~/wikis/custom-store
+$ uv tool install 'cerebro-core>=0.1.13' --with-editable ~/wikis/custom-store
 ```
 
 Pass the same `--with-editable` each time you run `uv tool install` for Cerebro, or the store stops importing.
@@ -80,14 +80,14 @@ Set the Cerebro releases it runs on in its requirement on `cerebro-core`, from t
 
 ```toml
 [project]
-dependencies = ["cerebro-core>=0.1.12,<0.2"]
+dependencies = ["cerebro-core>=0.1.13,<0.2"]
 ```
 
 Set the store contract it implements, `cerebro.store.CONTRACT`, on the class:
 
 ```python
 class CustomStore(SQLiteStore):
-    contract = 2
+    contract = 3
 ```
 
 Then `settings.yaml` can set `class: custom`. Cerebro checks the contract and the releases as it loads the class, and refuses a store built for another Cerebro with what to install. For a name no installed package gives, it lists the names that are installed, so you can check the spelling.
@@ -116,7 +116,7 @@ Every store must also follow these rules:
 - **Raise `StoreError` for an article that isn't there** when `_write_compilation` or `_set_field` writes to it, and for a taken id in `_create`.
 - **Make `exclusive()` block every other writer,** in this process and in every other process that uses the store. If the block raises, nothing in it is written. Blocks nest, and a nested block that raises is undone even when the outer block catches the error. A read inside a block must see the block's writes, since `keep(unique=...)` reads `records` and calls `_keep` inside one.
 - **Share the state and `exclusive()` with every process that uses the store,** on this machine or another. `cerebro serve` and each run hold a lease in the state, and `cerebro upgrade` refuses while one is held.
-- **Record every write for `changed_since`,** with the kind `article`, `record`, `log` or `state`.
+- **Record every write for `changed_since`,** with the kind `article`, `record`, `log` or `state`. Return your own cursor with what changed, even when it is below the one passed, as after a restore.
 - **Sort `_query` results by `order_key`:** a list by its least item, numbers before text, and an article with no value last.
 
 Import only from `cerebro.store`. Its `__all__` is the store contract, numbered by `CONTRACT`. It holds `Store`, `SQLiteStore` to build on, the data your store keeps (`Article`, `Compilation`, `Identity`, `Property`, `Record`, `LogRow`, `Where`), `DurableIndex` and `Hit` for a search index of your own, and the errors Cerebro reads (`StoreError`, `SchemaError`, `StoreBusy`, `StoreLost`, `StoreUnwritable`). Raise `StoreLost` when your connection drops under a call, as `StoreLost("lost the connection to the database (reason)", self.docs_url)`, and Cerebro adds how to try again. It also holds these helpers:
@@ -143,6 +143,8 @@ Each of these has a default that works. Override one when your store can do bett
 | `exists(root, **keys)` | Returns True | Return False when the store doesn't exist yet, without creating it, so a check of whether a workspace is trusted creates nothing. `cerebro trust` itself creates the store |
 | `brief_wait(seconds)` | Writes wait as long as they always do | Cap how long this thread's writes wait, then raise `StoreBusy`, so a read never waits behind a run |
 | `states(keys)` | Reads each key with `state` | Read them all at once, such as in one query, since `cerebro status` reads many |
+| `ahead(*reads)` | Each read asks the store itself | Send the queries the reads make together, such as in one pipeline, and answer each read in the block from them once, since `read` makes several. A read after a write in the block must see the write |
+| `whole_write()` | Runs `exclusive()` | Skip each nested write's own undo point, so the block's writes go out together and only a read waits. A nested write that fails then undoes the whole block |
 | `writer()` | Returns this store | Return a second connection, for the thread that logs requests after it answers them |
 | `search_index()` | An index in memory, built again at each start | Return a `DurableIndex` your store keeps |
 | `facts_settings()` | Factoid keeps its own files under `.cerebro/factoid/` | Return Factoid's `store` and `search` settings, so Factoid keeps its data beside yours |
@@ -187,7 +189,7 @@ def reopen(tmp_path: Path) -> Callable[[], Store]:
 Run it from your store's folder:
 
 ```text
-$ PYTHONPATH=. uv run --with 'cerebro-core>=0.1.12' --with pytest pytest tests/test_custom_store.py
+$ PYTHONPATH=. uv run --with 'cerebro-core>=0.1.13' --with pytest pytest tests/test_custom_store.py
 ```
 
 - If your store loses its data when it closes, such as a store in memory, `reopen` can return the same `store`.

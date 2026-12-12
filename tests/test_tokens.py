@@ -21,9 +21,10 @@ import httpx
 import pytest
 import uvicorn.server
 from click.testing import CliRunner
+from conftest import requests_logged
 from test_mcp import workspace_at
 
-from cerebro import Caller, Cerebro, cli
+from cerebro import Caller, Cerebro, runner
 from cerebro.cli import main
 from cerebro.mcp import http_server
 from cerebro.mcp import serve as serve_mcp
@@ -307,7 +308,7 @@ def test_on_loopback_with_no_token_every_request_but_healthz_is_refused_whatever
     fresh = workspace_at(tmp_path / "moved")  # a store that never saw a token, as a moved store.path leaves a workspace
     with serving(fresh) as client:
         assert call_once(client, None).status_code == 401
-    assert counted.calls == [] and workspace.store.rows("mcp-requests") == fresh.store.rows("mcp-requests") == []
+    assert counted.calls == [] and requests_logged(workspace.store) == requests_logged(fresh.store) == []
 
 
 def test_serve_on_loopback_with_no_live_token_starts_and_says_every_http_caller_is_refused(
@@ -344,7 +345,7 @@ def test_once_a_token_exists_a_request_needs_it_and_the_caller_is_the_token_neve
         read = session.call("read", {"ids": ["projects/apollo"]})
     assert workspace.store.record(told["structuredContent"]["record"]).by == Caller("agent-a", "person")
     assert "# projects/apollo: Apollo" in read["content"][0]["text"]
-    assert [row.data["caller"] for row in workspace.store.rows("mcp-requests")] == ["agent-a", "agent-a"]
+    assert [row.data["caller"] for row in requests_logged(workspace.store)] == ["agent-a", "agent-a"]
     assert workspace.tokens()[0].used != ""
 
 
@@ -392,7 +393,7 @@ def test_a_refused_request_runs_no_tool_reads_no_article_and_a_revoke_holds_from
         assert revoked.text == ("this token is not accepted: it is unknown or was revoked: make a new one with "
                                 "cerebro tokens new <name>\n")
         assert call_once(client, None).status_code == 401  # revoking the last token does not open loopback again
-    assert counted.calls == [] and len(workspace.store.rows("mcp-requests")) == 1
+    assert counted.calls == [] and len(requests_logged(workspace.store)) == 1
 
 
 def test_healthz_answers_with_no_token_a_fixed_body_and_headers_that_name_nothing(tmp_path: Path) -> None:
@@ -409,7 +410,7 @@ def test_healthz_answers_with_no_token_a_fixed_body_and_headers_that_name_nothin
     assert answer.headers["content-type"] == "text/plain; charset=utf-8" and answer.headers["content-length"] == "3"
     assert (head.status_code, head.content, head.headers["content-length"]) == (200, b"", "3")
     assert (posted.status_code, posted.headers["allow"], posted.text) == (405, "GET, HEAD", "healthz answers GET\n")
-    assert workspace.store.rows("mcp-requests") == []
+    assert requests_logged(workspace.store) == []
 
 
 def test_a_body_over_the_cap_is_refused_by_its_length_before_any_of_it_is_read_and_no_tool_runs(
@@ -433,7 +434,7 @@ def test_a_body_over_the_cap_is_refused_by_its_length_before_any_of_it_is_read_a
     assert head.startswith("HTTP/1.1 413 ") and "larger than 1048576 bytes" in head
     assert chunked.request.headers["transfer-encoding"] == "chunked" and "content-length" not in chunked.request.headers
     assert chunked.status_code == 413
-    assert counted.calls == [] and workspace.store.rows("mcp-requests") == []
+    assert counted.calls == [] and requests_logged(workspace.store) == []
 
 
 def test_the_gate_stops_reading_a_body_with_no_length_as_soon_as_it_passes_the_cap() -> None:
@@ -573,7 +574,7 @@ def test_serve_on_an_address_not_loopback_with_no_token_is_refused_before_anythi
     root.mkdir()
     (root / "settings.yaml").write_text("{}\n")
     passes: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: passes.append(kwargs))
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: passes.append(kwargs))
     refused = CliRunner().invoke(main, ["serve", "--host", "0.0.0.0", "--workspace", str(root)])
     assert refused.exit_code == 1
     assert refused.output.splitlines()[-1] == (
@@ -592,7 +593,7 @@ def test_serve_on_another_address_with_a_token_says_it_does_not_end_tls(tmp_path
     (root / "settings.yaml").write_text("{}\n")
     CliRunner().invoke(main, ["tokens", "new", "agent-a", "--workspace", str(root)])
     served: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: None)
     taken_port(monkeypatch)
     monkeypatch.setattr("cerebro.mcp.serve", lambda workspace, port, host, allowed, **k: served.append((port, host,
                                                                                                     allowed)))
@@ -678,7 +679,7 @@ def test_a_token_planted_in_every_place_it_could_reach_is_absent_from_each(
     seen |= {"standard output": out, "standard error": err, "every log line of the process": caplog.text}
     trace = err + caplog.text  # uvicorn writes its own log to standard error
     assert "Exception in ASGI application" in trace and "the store went away mid-request" in trace
-    assert [row.data["caller"] for row in workspace.store.rows("mcp-requests")] == ["agent-a", "agent-a"]
+    assert [row.data["caller"] for row in requests_logged(workspace.store)] == ["agent-a", "agent-a"]
     for place, text in seen.items():
         assert token not in text and token[len(PREFIX):] not in text, place
 
@@ -693,7 +694,7 @@ def test_a_token_a_client_pastes_into_a_tools_arguments_is_masked_in_the_request
                               "as": "fact"})  # astride the 1 KiB cut of a logged string
         session.call("decide", {"accept": [{"id": token, "reason": f"see {token}"}], "reject": [token]})
         session.call("query", {"from": "projects", token: "open"})  # as a filter's key
-    rows = workspace.store.rows("mcp-requests")
+    rows = requests_logged(workspace.store)
     assert [row.data["tool"] for row in rows] == ["find", "tell", "decide", "query"]
     assert all(row.data["caller"] == "agent-a" for row in rows)
     logged = json.dumps([row.data for row in rows])
@@ -800,7 +801,7 @@ def test_serve_refuses_a_pattern_for_a_host_name_in_one_line_before_anything_is_
     root.mkdir()
     (root / "settings.yaml").write_text("{}\n")
     passes: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: passes.append(kwargs))
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: passes.append(kwargs))
     refused = CliRunner().invoke(main, ["serve", "--allowed-host", "*", "--workspace", str(root)])
     assert refused.exit_code == 1 and refused.output.splitlines()[-1] == (
         "Error: --allowed-host '*' is a pattern, and a host name is matched exactly: list each name this workspace is "
@@ -872,7 +873,7 @@ def taken_port(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _serve_stub(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     served: list[Any] = []
-    monkeypatch.setattr(cli, "run_forever", lambda **kwargs: None)
+    monkeypatch.setattr(runner, "run_forever", lambda **kwargs: None)
     taken_port(monkeypatch)
     monkeypatch.setattr("cerebro.mcp.serve", lambda workspace, port, host="127.0.0.1", allowed=None, **k: served.append(
         (port, host, allowed)))

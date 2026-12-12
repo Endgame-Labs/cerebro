@@ -267,8 +267,8 @@ def test_the_judge_and_a_writer_read_a_facts_status_an_earlier_save_an_out_of_da
 ) -> None:
     from dataclasses import replace
 
-    from cerebro.evidence import _item
     from cerebro.facts import earlier_save
+    from cerebro.gather import _item
 
     old = Fact("f_2", "The limit is 10%.", "", "", "2026-09-01", "local", "local/policy.md", status="replaced",
                replaced_at="2026-11-10T00:00:00Z")

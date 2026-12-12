@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus
 
 import pytest
-from conftest import DESK, desk
+from conftest import DESK, desk, requests_logged
 from pydantic import BaseModel
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
@@ -28,8 +28,8 @@ from cerebro import Caller, Cerebro
 from cerebro.agent import Agent, Budget
 from cerebro.article import Citation, Identity
 from cerebro.connector import Listing, Record, masking
-from cerebro.evidence import Evidence
 from cerebro.fakes import FakeConnector, FakeDecider, FakeExtraction, FakeSecrets, ScriptedRun
+from cerebro.gather import Evidence
 from cerebro.run import AgentRun, PydanticRun, Run, masked
 from cerebro.secrets import MARK, scrubber
 
@@ -326,7 +326,7 @@ def _over_raw(workspace: Cerebro, name: str, args: dict[str, Any]) -> Any:
 def test_the_keep_judge_a_rerank_the_request_log_and_the_runs_log_mask_before_they_cut(
         tmp_path: Path, name: str) -> None:
     from cerebro.compile import _wrote_nothing
-    from cerebro.evidence import KEEP_PASSAGE_BYTES, DecisionKeepJudge, Passage
+    from cerebro.gather import KEEP_PASSAGE_BYTES, DecisionKeepJudge, Passage
     from cerebro.mcp import ARG_CAP
     from cerebro.rerank import RERANK_PASSAGE_BYTES, DecisionReranker, _Asked, _Passage
 
@@ -364,8 +364,8 @@ def test_a_fact_kept_before_its_secret_was_saved_reaches_an_agent_masked_across_
         tmp_path: Path, name: str) -> None:
     from cerebro.agent import load_agent
     from cerebro.article import Property
-    from cerebro.evidence import TITLE_CAP, gather, render
     from cerebro.fakes import MemoryStore
+    from cerebro.gather import TITLE_CAP, gather, render
     from cerebro.ground import QUOTE_BOUND
     from cerebro.lookup import StoreLookup
 
@@ -548,7 +548,7 @@ def test_what_was_kept_before_its_secret_was_saved_reaches_a_curator_masked_acro
 def test_a_scripts_error_line_leaves_the_mask_no_part_of_a_secret(tmp_path: Path, name: str) -> None:
     from test_evidence import FakeStarter, StandIn, script_file, usage_agent
 
-    from cerebro.evidence import STDERR_BYTES, Finished, ScriptError, gather
+    from cerebro.gather import STDERR_BYTES, Finished, ScriptError, gather
 
     secret, mask = SECRETS[name], scrubber(FakeSecrets(SECRETS))
     root = tmp_path / "ws"
@@ -1319,7 +1319,7 @@ def test_an_unreadable_store_opens_the_session_refuses_the_call_and_leaves_no_ca
 def test_a_scripts_output_cut_at_its_limit_keeps_no_head_of_a_secret(tmp_path: Path) -> None:
     from test_evidence import FakeStarter
 
-    from cerebro.evidence import Finished, Launch
+    from cerebro.gather import Finished, Launch
 
     secret = SECRETS["plain"]
     root = tmp_path / "ws"
@@ -1342,7 +1342,7 @@ def test_a_scripts_long_error_keeps_its_own_line_masked_though_the_store_holds_a
 
     from test_evidence import FakeStarter, StandIn, script_file, usage_agent
 
-    from cerebro.evidence import STDERR_BYTES, Finished, ScriptError, gather
+    from cerebro.gather import STDERR_BYTES, Finished, ScriptError, gather
 
     rng = random.Random(5)
     letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -1563,7 +1563,7 @@ def test_masked_error_reaches_each_member_of_an_error_group() -> None:
 def test_a_scripts_cut_output_keeps_no_head_of_a_value_read_from_outside_the_store(tmp_path: Path) -> None:
     from test_evidence import FakeStarter
 
-    from cerebro.evidence import Finished, Launch
+    from cerebro.gather import Finished, Launch
 
     read = "env_read_Kq7Wz2Lp9Xm4Tb8Rv"
     root = tmp_path / "ws"
@@ -1794,7 +1794,7 @@ def test_the_store_keeps_no_part_of_a_record_a_files_header_or_an_argument_key_w
         with serving(workspace) as client:
             client.post("/api/v1/query", json={"from": "facts", f"y {values['api_key']}": "1"},
                         headers={"Authorization": f"Bearer {token}"})
-        logged = [r.data for r in workspace.store.rows("mcp-requests")]
+        logged = [r.data for r in requests_logged(workspace.store)]
     kept = "\n".join(p.read_bytes().decode("utf-8", "replace") for p in (root / ".cerebro").rglob("*") if p.is_file())
     assert len(logged) == 2 and not [p for p in places if values[p] in kept]
 
@@ -1988,7 +1988,7 @@ def test_a_scripts_cut_output_keeps_no_head_of_a_value_that_another_stored_value
         tmp_path: Path) -> None:
     from test_evidence import FakeStarter
 
-    from cerebro.evidence import Finished, Launch
+    from cerebro.gather import Finished, Launch
 
     values = {"site": "harbor-0042", "admin": "harbor-0042-zz9Kq7WmLp", "dock": "Vt8qLw-harbor-0042"}
     root = tmp_path / "ws"

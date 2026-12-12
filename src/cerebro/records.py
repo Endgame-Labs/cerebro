@@ -7,7 +7,7 @@ citing it. It writes no article and no front matter: inputs are append-only, and
   words handed over as data: what states something becomes facts, and what asks for a change becomes a proposal. A
   sentence the sort cannot place, or a tell with no decision model to sort it, writes nothing, and the reply asks for
   it again with `as`, `kind` and `target`.
-- **Facts.** The facts layer draws a told record's facts, which the tell's target reads, so its next run is due. The record waits on `RETRY` until its facts land, under a claim that keeps two processes from extracting it.
+- **Facts.** The facts layer draws a told record's facts once the tell has answered, which the tell's target reads, so its next run is due. The record waits on `RETRY` until its facts land, under a claim that keeps two processes from extracting it.
 - **The proposals log.** A proposal is a row of the store's `proposals` log, and its state is its latest row by id: a
   decision is a new row, never an edit. A caller's is accepted as it is filed, and any other waits for a caller.
 - **Applying.** An accepted admit, edit, archive, merge or split is applied at once, through `curate.apply`, the
@@ -32,6 +32,7 @@ import os
 import re
 import socket
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -42,6 +43,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import prompts
 from .article import Article, Identity, fields, made_by_its_agent
+from .budget import Stopped, under
 from .caller import KIND_WORDS, Caller, check_caller, describe
 from .clock import Clock, stamp, system_clock
 from .connector import Record
@@ -63,6 +65,7 @@ __all__ = [
     "RETRY",
     "SORT_LAYER",
     "TOLD",
+    "TRIED",
     "Claimed",
     "DecideResult",
     "Decision",
@@ -89,6 +92,8 @@ __all__ = [
     "set_by",
     "settle_told",
     "tell",
+    "told_extracting",
+    "told_landed",
     "told_waiting",
     "was_retracted",
 ]
@@ -161,11 +166,10 @@ class Decision:
 
 @dataclass
 class TellResult:
-    """What a tell kept and gave: its record's id, the facts it gave, the proposals it filed, the parts handed back,
-    and a line for each thing worth saying, such as what an accepted proposal changed."""
+    """What a tell kept and gave: its record's id, the proposals it filed, the parts handed back, and a line for each
+    thing worth saying, such as what an accepted proposal changed. Its facts come out after it answers."""
 
     record: str | None
-    facts: list[str] = field(default_factory=list)
     proposals: list[str] = field(default_factory=list)
     returned: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -224,22 +228,31 @@ def _kind(kind: str) -> str:
     return f"article.{plain}" if f"article.{plain}" in KINDS else plain
 
 
+def _kind_of(data: dict[str, Any]) -> str:
+    return _kind(str(data.get("kind", "")))
+
+
+def _status_of(data: dict[str, Any]) -> str:
+    return str(data.get("status") or WAITING)
+
+
 def proposal_from(data: dict[str, Any]) -> Proposal:
     """A proposal from its latest row, which may hold fewer fields."""
     by = _who(data.get("by")) or Caller("", "agent")
-    return Proposal(id=str(data["id"]), kind=_kind(str(data.get("kind", ""))), target=str(data.get("target", "")),
+    return Proposal(id=str(data["id"]), kind=_kind_of(data), target=str(data.get("target", "")),
                     by=by, at=str(data.get("at", "")), payload=dict(data.get("payload") or {}),
                     cites=[str(c) for c in data.get("cites") or []],
-                    reason=str(data.get("reason", "")), status=str(data.get("status") or WAITING),
+                    reason=str(data.get("reason", "")), status=_status_of(data),
                     decided_by=_who(data.get("decided_by")), decided_at=str(data.get("decided_at", "")),
                     decision_reason=str(data.get("decision_reason", "")),
                     applied=dict(data.get("applied") or {}))
 
 
-def proposals(store: Store, status: str | None = None) -> list[Proposal]:
-    """Every proposal at its latest row, oldest first, or those of one status."""
-    found = [proposal_from(row.data) for row in store.latest("proposals")]
-    return [p for p in found if status is None or p.status == status]
+def proposals(store: Store, status: str | None = None, kind: str | None = None) -> list[Proposal]:
+    """Every proposal at its latest row, oldest first, or those of one status, or of one kind: a row is read as a
+    proposal only once it is kept."""
+    return [proposal_from(row.data) for row in store.latest("proposals")
+            if (status is None or _status_of(row.data) == status) and (kind is None or _kind_of(row.data) == kind)]
 
 
 def propose(store: Store, proposal: Proposal) -> Proposal:
@@ -392,7 +405,7 @@ def _may_take_back(store: Store, extraction: Extraction | None, caller: Caller, 
 def instructions_on(store: Store, article: str) -> list[Proposal]:
     """The instructions that stand on an article for its writers, oldest first: each accepted one a person or an
     outside agent gave it, and the one a curator's admit gave it, which a person's takes the place of."""
-    return [p for p in proposals(store, ACCEPTED) if p.kind == "article.instruct" and p.target == article]
+    return [p for p in proposals(store, ACCEPTED, "article.instruct") if p.target == article]
 
 
 def set_by(store: Store, article: str) -> list[str]:
@@ -427,8 +440,8 @@ def _apply(store: Store, extraction: Extraction | None, proposal: Proposal, at: 
         return {"at": at, "withdrew": withdrew}, f"Withdrew {', '.join(withdrew)}."
     if kind == "article.instruct":
         if proposal.by.kind == "person":
-            for row in proposals(store, ACCEPTED):  # a caller's word takes the place of a curator's, for good
-                if row.kind == "article.instruct" and row.target == target and row.by.kind == "agent":
+            for row in proposals(store, ACCEPTED, "article.instruct"):  # a caller's word takes a curator's place
+                if row.target == target and row.by.kind == "agent":
                     propose(store, replace(row, status=WITHDRAWN, decided_by=proposal.by, decided_at=at,
                                            decision_reason=f"{proposal.id}, a caller's instruction, took its "
                                                            "place"))
@@ -464,10 +477,9 @@ def retracted_records(store: Store) -> dict[str, tuple[str, str]]:
     """When the latest accepted `record.retract` of each record it names was decided, and when the latest a caller
     decided was, or "" when no caller decided one, by record id."""
     found: dict[str, tuple[str, str]] = {}
-    for p in proposals(store, ACCEPTED):
-        if p.kind == "record.retract":
-            latest, by_caller = found.get(p.target, ("", ""))
-            found[p.target] = (max(latest, p.decided_at), max(by_caller, p.decided_at if decided_by_caller(p) else ""))
+    for p in proposals(store, ACCEPTED, "record.retract"):
+        latest, by_caller = found.get(p.target, ("", ""))
+        found[p.target] = (max(latest, p.decided_at), max(by_caller, p.decided_at if decided_by_caller(p) else ""))
     return found
 
 
@@ -517,6 +529,8 @@ def _take_back(store: Store, extraction: Extraction | None, proposal: Proposal,
     if id in (store.state(RETRY) or []):  # taken back before its facts came out: no pass extracts it now
         with store.exclusive():
             store.set_state(RETRY, [w for w in store.state(RETRY) or [] if w != id])
+            if id in (tried := store.state(TRIED) or []):
+                store.set_state(TRIED, [w for w in tried if w != id] or None)
             claims = store.state(CLAIMED) or {}
             if id in claims and not _lives(claims[id], datetime.fromisoformat(at)):  # its facts are retracted below
                 store.set_state(CLAIMED, {k: v for k, v in claims.items() if k != id})
@@ -557,6 +571,7 @@ def retract(store: Store, extraction: Extraction | None, caller: Caller, id: str
     id = (id or "").strip()
     if not id:
         raise InputError("retract needs an id: pass a fact's fact_ id, a record's r_ id, or an accepted proposal's p_ id")
+    told_landed(store, record=id)  # its facts under way here come out first, so it withdraws them whatever the timing
     row = _proposal(store, id)
     if row is not None and row.kind == "record.expire":
         return _take_back_expire(store, caller, row, reason, stamp(clock()))
@@ -703,7 +718,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
     """Cut text into sentences, each `text[start:end]` with no white space at either end. One ends at a line break,
     or at a period, an exclamation or a question mark before white space or the end, with any closing quote or
     bracket after it. A period after an abbreviation or an initial ends nothing."""
-    from .ground import abbreviated  # grounding imports this module through evidence: its rule loads here
+    from .ground import abbreviated  # grounding imports this module through gather: its rule loads here
     out: list[tuple[int, int]] = []
     start = 0
     for match in SENTENCE_END.finditer(text):
@@ -864,6 +879,7 @@ def _sort(decider: Decider, ledger: Ledger | None, model: ModelSpec, text: str, 
 # -- a told record's facts, extracted under a claim -----------------------------------------------------------------
 
 RETRY = own_key("failed", "tell")  # the state key of told records whose facts did not come out yet, which each pass tries again
+TRIED = own_key("tried", "tell")  # the told records whose extraction a pass tried and that failed: status's failed ones
 CLAIMED = own_key("extracting", "tell")  # the told records whose extraction is under way: by whom, and until when
 CLAIM_LAPSE = 1800  # seconds a claim holds past its last renewal, as a pass's lease does
 CLAIM_RENEW = 300.0  # seconds between two renewals of a claim, while its holder extracts
@@ -982,7 +998,15 @@ def _revoke(extraction: Extraction, id: str) -> list[str]:
     it stated, as a caller took it back, which a take-back cut partway left replaced and not yet retracted. Gives
     their ids."""
     extraction.withdraw(TOLD, id)
-    taken = [f.id for f in extraction.facts(source=TOLD, record=id, latest=False) if f.status != "retracted"]
+    # a held write reads before its withdraws land, so the told records it took back already count as gone too
+    read = {f.id: {f.record, *(q.record for q in f.quotes if q.record)}
+            for f in extraction.facts(source=TOLD, record=id, latest=False) if f.status != "retracted"}
+    held = extraction if isinstance(extraction, _HeldFacts) else None
+    if held is not None:
+        held.seen.update(read)
+        read = held.seen
+    gone = {r for s, r in held.records if s == TOLD} if held is not None else {id}
+    taken = [f for f, records in read.items() if records <= gone and (held is None or f not in held.withdrawn)]
     for fact_id in taken:
         extraction.retract(fact_id)
     return taken
@@ -1001,22 +1025,21 @@ def _drop_own(extraction: Extraction, id: str, facts: list[Fact], theirs: bool) 
             extraction.retract(fact.id)
 
 
-def extract_told(store: Store, extraction: Extraction, record: Record, at: str, held: str = "",
+def extract_told(store: Store, extraction: Extraction, record: Record, at: str,
                  clock: Clock = system_clock) -> list[str]:
     """Turn a told record into facts, which its target reads, and give their ids. A sorted record gives facts of its
     fact parts alone, so what it asked for is never read as something it stated.
 
     The record waits on `RETRY` from the write that kept it, and leaves it in the write that settles it, so a
     process that ends at any step between leaves it for a later pass. Its extraction is claimed for the process first,
-    or `held` is the claim the caller took, so no two extract it at once: `Claimed` when another holds it or it waits
-    no more. The claim is renewed by `clock` while the extraction runs. A holder whose claim lapsed, as one stopped or
-    asleep, pays for no extraction once it knows, and one that learns it after its extraction retracts the facts that
-    extraction gave and raises `Claimed`: the record is the new holder's, or taken back. Whether the claim is still
-    its own and whether the record still waits are read in the one write that settles it, so no takeover lands
-    between.
+    so no two extract it at once: `Claimed` when another holds it or it waits no more. The claim is renewed by `clock`
+    while the extraction runs. A holder whose claim lapsed, as one stopped or asleep, pays for no extraction once it
+    knows, and one that learns it after its extraction retracts the facts that extraction gave and raises `Claimed`:
+    the record is the new holder's, or taken back. Whether the claim is still its own and whether the record still
+    waits are read in the one write that settles it, so no takeover lands between.
     Only a retract takes a claimed record off `RETRY`: its facts are retracted before its claim is given back, so a
     process cut between leaves the claim for `settle_told`."""
-    token, settled, taken_back = held or _take(store, record.id, datetime.fromisoformat(at)), False, False
+    token, settled, taken_back = _take(store, record.id, datetime.fromisoformat(at)), False, False
     try:
         words = _fact_words(record)
         with _renewing(store, record.id, token, clock):
@@ -1029,6 +1052,8 @@ def extract_told(store: Store, extraction: Extraction, record: Record, at: str, 
             theirs = lost and not waits and not was_retracted(record, retracted_records(store))
             if not lost and not taken_back:
                 store.set_state(RETRY, [w for w in store.state(RETRY) or [] if w != record.id])
+                if record.id in (tried := store.state(TRIED) or []):  # whichever process brought its facts in
+                    store.set_state(TRIED, [w for w in tried if w != record.id] or None)
                 _let_go(store, record.id, token)
                 settled = True
         if lost:
@@ -1045,7 +1070,7 @@ def extract_told(store: Store, extraction: Extraction, record: Record, at: str, 
                 with store.brief_wait():
                     _let_go(store, record.id, token)
             except StoreBusy:
-                pass  # a claim not in `_HELD` is taken over at once, so a busy store need not hold up the tell
+                pass  # a claim not in `_HELD` is taken over at once, so a busy store need not hold up the process
         _HELD.discard(token)
     return [] if taken_back else [fact.id for fact in facts]
 
@@ -1068,75 +1093,70 @@ def settle_told(store: Store, extraction: Extraction, now: datetime) -> dict[str
     return failed
 
 
+def told_extracting(claims: Any, now: datetime) -> set[str]:
+    """The told records a live process extracts now, by the claims on them, which no pass need try again."""
+    return {str(id) for id, claim in (claims or {}).items() if _lives(claim, now)}
+
+
 def told_waiting(store: Store) -> list[str]:
     """The ids of the told records that wait for a pass to extract their facts: those whose extraction failed, was
     cut, or is under way now."""
     return [str(id) for id in store.state(RETRY) or []]
 
 
-def _keep(store: Store, record: Record, at: str, filed: Callable[[], None] | None = None) -> str:
+def _keep(store: Store, record: Record, filed: Callable[[], None] | None = None) -> None:
     """Keep a told record with the proposals `filed` writes of it, and when it has words to extract, its place on
-    `RETRY` and this process's claim on its extraction, all in one write, so no end of the process leaves it kept and
-    unread, and a tell refused as busy left nothing and sent again is filed once. Gives the claim, or "" for a record
-    with nothing to extract."""
+    `RETRY`, all in one write, so no end of the process leaves it kept and unread, and a tell refused as busy left
+    nothing and sent again is filed once."""
     with store.exclusive():
         store.keep(record)
         if filed is not None:
             filed()
-        if record.extract != "facts":
-            return ""
-        token = uuid.uuid4().hex
-        _HELD.add(token)
-        try:
+        if record.extract == "facts":
             store.set_state(RETRY, [*(store.state(RETRY) or []), record.id])
-            held = _holder(token, datetime.fromisoformat(at))
-            store.set_state(CLAIMED, {**(store.state(CLAIMED) or {}), record.id: held})
-        except BaseException:
-            _HELD.discard(token)
-            raise
-    return token
 
 
-def _keep_facts(store: Store, extraction: Extraction | None, record: Record, at: str, result: TellResult,
-                token: str, clock: Clock) -> None:
-    """Give a told record's facts: the facts layer turns its words into facts now, or a later pass does when it fails,
-    is cut, or there is no facts layer yet."""
-    try:
-        if extraction is None:
-            _let_go(store, record.id, token)
-            why = "this workspace has no facts layer"
-        else:
-            try:
-                result.facts = extract_told(store, extraction, record, at, held=token, clock=clock)
-                return
-            except Claimed:
-                try:
-                    if record.id in (store.state(RETRY) or []):
-                        said = "so another process took it over, and it or a later pass extracts its facts"
-                    elif extraction.facts(source=record.source, record=record.id):
-                        said = "so another process took it over and gave its facts"
-                    else:
-                        said = "and it was taken back meanwhile, so none of its facts stand"
-                except Exception:  # noqa: BLE001 - what stands cannot be read now: say only what this tell did
-                    said = "so this tell gave up the facts it extracted to the process that holds the record now"
-                result.notes.append(f"Kept {record.id}; its extraction was held up past its claim, {said}.")
-                return
-            except StoreBusy as error:
-                if record.id in (store.state(RETRY) or []):
-                    result.notes.append(f"Kept {record.id}; its facts follow at the next pass, since another "
-                                        "process, such as a pass, is writing the store now.")
-                    return
-                why = f"{type(error).__name__}: {error}"
-            except Exception as error:  # noqa: BLE001 - the words are kept, and a later pass extracts them
-                why = f"{type(error).__name__}: {error}"
-        if record.id in (store.state(RETRY) or []):
-            result.notes.append(f"Kept {record.id}; its facts did not come out yet ({why}), and a later pass "
-                                "extracts them.")
-        else:
-            result.notes.append(f"Kept {record.id}; it was taken back while its facts came out ({why}), and a later "
-                                "pass retracts any it gave.")
-    finally:
-        _HELD.discard(token)
+_AFTER: dict[threading.Thread, tuple[Store, str]] = {}  # the extractions of the tells this process answered, under
+# way, with their store and record
+_AFTER_LOCK = threading.Lock()
+
+
+def _extract_after(store: Store, extraction: Extraction | None, record: Record, result: TellResult,
+                   clock: Clock) -> None:
+    """Extract a told record's facts once its tell has answered, on a thread `told_landed` waits for, under the
+    workspace's stop, so no model call starts once serve stops or a Ctrl-C ends the wait. One that fails or is cut
+    leaves the record on `RETRY`, which `status` names and the next pass extracts. What holds the extraction back
+    before the reply, as no facts layer or a spent cap, the reply says."""
+    why = "this workspace has no facts layer" if extraction is None else extraction.held_back()
+    if extraction is None or why:
+        result.notes.append(f"Kept {record.id}; its facts did not come out yet ({why}), and a later pass extracts them.")
+        return
+
+    def extract() -> None:
+        try:
+            with under(store):
+                extract_told(store, extraction, record, record.at, clock)
+        except (Exception, Stopped):  # noqa: BLE001, S110 - the record waits on RETRY for the next pass
+            pass
+        finally:
+            with _AFTER_LOCK:
+                _AFTER.pop(threading.current_thread(), None)
+
+    thread = threading.Thread(target=extract, name="cerebro-tell-facts")
+    with _AFTER_LOCK:
+        _AFTER[thread] = (store, record.id)
+    thread.start()
+
+
+def told_landed(store: Store, within: float | None = None, record: str | None = None) -> bool:
+    """Wait for the facts of the tells this process answered on `store`, or of its one told `record`, to come out,
+    `within` seconds at most, and give whether they all did."""
+    with _AFTER_LOCK:
+        threads = [thread for thread, (kept, id) in _AFTER.items() if kept is store and record in (None, id)]
+    ends = None if within is None else time.monotonic() + within
+    for thread in threads:
+        thread.join(None if ends is None else max(0.0, ends - time.monotonic()))
+    return not any(thread.is_alive() for thread in threads)
 
 
 # -- tell -----------------------------------------------------------------------------------------------------------
@@ -1336,11 +1356,11 @@ def _tell_as(store: Store, extraction: Extraction | None, caller: Caller, text: 
                     extract="facts" if lane == FACT else "", **_targets_keys(article))
     result = TellResult(record.id)
     if lane == FACT:
-        token = _keep(store, record, at)
-        _keep_facts(store, extraction, record, at, result, token, clock)
+        _keep(store, record)
+        _extract_after(store, extraction, record, result, clock)
     else:
         held = _HeldFacts(extraction) if extraction is not None else None
-        _keep(store, record, at, lambda: _file(store, held, caller, str(kind), planned, record, at, result, root))
+        _keep(store, record, lambda: _file(store, held, caller, str(kind), planned, record, at, result, root))
         _released(store, held)
     return result
 
@@ -1403,11 +1423,11 @@ def _tell_sorted(store: Store, extraction: Extraction | None, caller: Caller, te
         for part, planned in asked:
             _file(store, held, caller, part.kind, planned, record, at, result, root)
 
-    token = _keep(store, record, at, filed)
-    if stated:
-        _keep_facts(store, extraction, record, at, result, token, clock)
+    _keep(store, record, filed)
     result.notes += lines
-    _released(store, held)
+    _released(store, held)  # a take-back lands before the facts the same tell states
+    if stated:
+        _extract_after(store, extraction, record, result, clock)
     return result
 
 
@@ -1422,14 +1442,17 @@ class _NotApplied(CerebroError):
 
 class _HeldFacts:
     """The facts layer as a decide or a tell sees it while its write lands: reads go to `inner`, and a fact it
-    withdraws reads as withdrawn and is held in `withdrawn`, to be withdrawn once the store has kept the whole write,
-    since the store's undo does not reach the facts layer. `rows` holds each retract the write filed, as it is filed
-    once its facts are withdrawn."""
+    withdraws reads as withdrawn and is held in `withdrawn`, and a record it withdraws in `records`, as (source, id),
+    to be withdrawn once the store has kept the whole write, the records first, since the store's undo does not reach
+    the facts layer and no other writer waits on the facts layer's writes. `rows` holds each retract the write filed,
+    as it is filed once its facts are withdrawn."""
 
     def __init__(self, inner: Any):
         self.inner = inner
         self.withdrawn: list[str] = []
+        self.records: list[tuple[str, str]] = []
         self.rows: list[Proposal] = []
+        self.seen: dict[str, set[str]] = {}  # the records of each fact a take-back in the write read
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
@@ -1442,6 +1465,10 @@ class _HeldFacts:
 
     def retract(self, fact_id: str) -> None:
         self.withdrawn.append(fact_id)
+
+    def withdraw(self, source: str, record: str) -> list[str]:
+        self.records.append((source, record))
+        return []
 
 
 def _landing(extraction: Any, row: Proposal) -> Proposal:
@@ -1457,13 +1484,18 @@ def _release(store: Store, held: _HeldFacts) -> dict[str, Exception]:
     """Withdraw the facts `held` holds, now the store has kept the write, and file as applied each retract whose facts
     all went. Gives each fact the facts layer kept, with its error: its retract waits for a pass to finish."""
     kept: dict[str, Exception] = {}
+    for source, record in held.records:
+        try:
+            held.inner.withdraw(source, record)
+        except Exception as error:  # noqa: BLE001 - the store kept the write: the rest go on
+            kept[record] = error
     for fact in held.withdrawn:
         try:
             held.inner.retract(fact)
         except Exception as error:  # noqa: BLE001 - the store kept the write: the rest go on
             kept[fact] = error
     for row in held.rows:
-        if not kept.keys() & set(row.applied.get("withdrew", [])):
+        if not kept.keys() & {row.target, *row.applied.get("withdrew", [])}:
             propose(store, row)
     return kept
 
@@ -1472,7 +1504,7 @@ def _released(store: Store, held: _HeldFacts | None) -> None:
     """`_release` for a tell, which says so when a fact stayed, as `retract` does."""
     kept = _release(store, held) if held is not None else {}
     for fact, error in kept.items():
-        row = next(r for r in held.rows if fact in r.applied.get("withdrew", []))  # type: ignore[union-attr]
+        row = next(r for r in held.rows if fact in {r.target, *r.applied.get("withdrew", [])})  # type: ignore[union-attr]
         raise CerebroError(_partway(row.target, row.kind, error)) from error
 
 
@@ -1568,14 +1600,15 @@ def _decided(store: Store, extraction: Extraction | None, caller: Caller, entrie
         if fault := _fault(store, caller, id, row, root, yes):
             result.answers[id], result.notes[id] = fault
             continue
-        held = (len(extraction.withdrawn), len(extraction.rows)) if isinstance(extraction, _HeldFacts) else None
+        held = (len(extraction.withdrawn), len(extraction.rows), len(extraction.records)) \
+            if isinstance(extraction, _HeldFacts) else None
         try:
             with store.exclusive():
                 note = _accept(store, extraction, caller, decision, row, at) if yes else \
                     _reject(store, extraction, caller, decision, row, at)  # type: ignore[arg-type]
         except _NotApplied as error:
             if held is not None:  # what it would have withdrawn from the facts layer goes with it
-                del extraction.withdrawn[held[0]:], extraction.rows[held[1]:]  # type: ignore[union-attr]
+                del extraction.withdrawn[held[0]:], extraction.rows[held[1]:], extraction.records[held[2]:]  # type: ignore[union-attr]
             now = store.article(follow(row.target, redirects(store)))  # type: ignore[union-attr]
             result.answers[id], result.notes[id] = (  # an admit of an article in the working set fails on that alone
                 ("already decided", f"{id} admits {now.identity.id}, which is in the working set already")

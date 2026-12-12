@@ -22,9 +22,9 @@ from cerebro.caller import Caller
 from cerebro.cli import main
 from cerebro.compile import _Grounding
 from cerebro.connector import Record
-from cerebro.evidence import gather, render
 from cerebro.expiry import marks, revision
 from cerebro.fakes import FakeExtraction, MemoryStore
+from cerebro.gather import gather, render
 from cerebro.lookup import StoreLookup
 from cerebro.mcp import render_query, render_read
 from cerebro.records import (
@@ -136,7 +136,7 @@ def test_a_person_accepts_an_expire_and_every_reader_is_shown_its_facts_marked_o
 
 
 def test_a_decision_reruns_the_writers_whose_evidence_holds_the_documents_facts(workspace: PolicyWorkspace) -> None:
-    from cerebro.evidence import digest
+    from cerebro.gather import digest
 
     old, new, _ = documents(workspace)
     workspace.store.create(Identity("knowledge/discount-policy", "knowledge", "Discount policy", keys=TOPIC))

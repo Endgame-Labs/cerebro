@@ -17,7 +17,7 @@ from cerebro.caller import Caller
 from cerebro.clock import Clock, stamp
 from cerebro.fakes import FakeConnector, FakeExtraction, MemoryStore, ScriptedRun
 from cerebro.lookup import reads
-from cerebro.records import _slug, proposals
+from cerebro.records import _slug, proposals, told_landed
 from cerebro.run import WROTE_NOTHING, AgentRun
 
 ON = datetime(2026, 11, 18, 9, tzinfo=UTC)  # a day after the notes, so no window leaves one out
@@ -685,8 +685,8 @@ def test_a_tell_whose_extraction_failed_is_kept_and_extracted_by_a_later_pass(tm
     cerebro = workspace(tmp_path, extraction=CapOnce(), notes=FakeConnector("notes", []))
     cerebro.store.create(Identity("reports/alder", "reports", "Alder"))
     told = cerebro.tell(Caller("you", "person"), "The renewal moved to March.", "reports/alder", as_="fact")
-    assert told.facts == [] and "a later pass extracts them" in told.notes[0]
-    assert cerebro.store.record(told.record) is not None
+    told_landed(cerebro.store)
+    assert cerebro.store.record(told.record) is not None and cerebro.store.state("cerebro:failed:tell") == [told.record]
     assert cerebro.run_once().extracted == 1 and len(reads(cerebro.store, cerebro.extraction, "reports/alder")) == 1
     assert cerebro.store.state("cerebro:failed:tell") == []
 
@@ -1535,6 +1535,35 @@ def test_a_retract_that_lands_mid_read_is_taken_back_with_the_store_free_and_a_c
     assert extraction.facts(record=kept.id) == []
 
 
+def test_a_tell_that_takes_back_a_told_record_withdraws_it_with_the_store_free_and_a_crash_leaves_it_for_the_next_pass(
+        tmp_path: Path) -> None:
+    you, held, wrote = Caller("you", "person"), {}, threading.Event()
+
+    class Crash(BaseException):
+        """The process ends."""
+
+    class Holding(FakeExtraction):
+        def withdraw(self, source: str, record: str) -> list[str]:
+            if not held.get("crashed"):
+                held["crashed"] = True
+                writer = threading.Thread(target=lambda: (cerebro.store.set_state("beside", 1), wrote.set()))
+                writer.start()
+                writer.join(10)
+                held["landed"] = wrote.is_set()  # another writer landed while the record was withdrawn
+                raise Crash
+            return super().withdraw(source, record)
+
+    extraction = Holding()
+    cerebro = kept_items(tmp_path, extraction)
+    told = cerebro.tell(you, "The south gate opens at six.", as_="fact").record
+    told_landed(cerebro.store)
+    with pytest.raises(Crash):
+        cerebro.tell(you, "not so", target=told, as_="proposal", kind="record.retract")
+    assert held["landed"] and extraction.facts(record=told)
+    cerebro.run_once()
+    assert extraction.facts(record=told) == []
+
+
 def test_a_pass_withdraws_what_an_earlier_pass_saved_of_a_retracted_record_and_stopped_before_it_checked(
         tmp_path: Path) -> None:
     from cerebro.caller import Caller
@@ -1860,7 +1889,7 @@ def test_a_field_its_record_no_longer_gives_is_shown_retired_to_the_articles_wri
     from cerebro.agent import load_agent
     from cerebro.article import Property
     from cerebro.caller import Caller
-    from cerebro.evidence import gather, render
+    from cerebro.gather import gather, render
 
     (tmp_path / "settings.yaml").write_text("{}\n")
     (tmp_path / "agents" / "things").mkdir(parents=True)

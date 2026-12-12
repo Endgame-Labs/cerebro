@@ -10,7 +10,7 @@ layer: no network and no model call.
   file: each run that starts adds a line to it.
 - `SERVE_CHILD_LET_GO` giving seconds: a stop's give-back of the leases takes that long, as on a machine under load.
 - `SERVE_CHILD_SLOW` giving seconds, or a range such as `0-4`: the facts of a record that says "slowly" take that long
-  to extract, as a model's extraction during a `tell` does.
+  to extract, and a told record's facts that long to withdraw, so a `retract` of a tell is a slow call.
 - `SERVE_CHILD_RAISE`: the facts layer raises an error with that text whenever it is asked for facts, so a whole pass
   fails with it, a refusal with `SERVE_CHILD_RAISE_KIND=cerebro`. `SERVE_CHILD_SERVER_RAISE`: the HTTP server fails
   with that text as it starts.
@@ -29,15 +29,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from cerebro import Cerebro, cli, mcp
+from cerebro import Cerebro, cli, mcp, runner
 from cerebro.agent import Agent, Budget
 from cerebro.budget import cancelling
 from cerebro.clock import stamp, system_clock
 from cerebro.connector import Record
 from cerebro.errors import CerebroError
-from cerebro.evidence import Evidence
 from cerebro.facts import Extracted, Fact
 from cerebro.fakes import FakeExtraction, ScriptedRun
+from cerebro.gather import Evidence
 from cerebro.run import STOPPED, AgentRun, Run, Usage, block_model_requests
 
 LEASES_BACK = threading.Event()  # set as a stop gives this process's leases back
@@ -53,8 +53,8 @@ def _let_go(workspace: Cerebro) -> int:
     return given
 
 
-_real_let_go = cli.let_go
-cli.let_go = _let_go
+_real_let_go = runner.let_go
+runner.let_go = _let_go
 if os.environ.get("SERVE_CHILD_JOIN"):
     cli.JOIN = float(os.environ["SERVE_CHILD_JOIN"])
 if os.environ.get("SERVE_CHILD_STOP_WAIT"):
@@ -92,14 +92,24 @@ class Scripted(AgentRun):
         return ScriptedRun(write).run(agent, evidence, tools, budget)
 
 
+def _slowly() -> None:
+    low, _, high = os.environ.get("SERVE_CHILD_SLOW", "0").partition("-")  # seconds, or a range to draw from
+    time.sleep(random.uniform(float(low), float(high)) if high else float(low))
+
+
 class Slow(FakeExtraction):
-    """Extracts a record that says "slowly" in `SERVE_CHILD_SLOW` seconds, and every other at once."""
+    """Extracts a record that says "slowly", and withdraws a told record, in `SERVE_CHILD_SLOW` seconds, and does
+    every other at once."""
 
     def extract(self, record: Record) -> Extracted:
         if "slowly" in (record.body or ""):
-            low, _, high = os.environ.get("SERVE_CHILD_SLOW", "0").partition("-")  # seconds, or a range to draw from
-            time.sleep(random.uniform(float(low), float(high)) if high else float(low))
+            _slowly()
         return super().extract(record)
+
+    def withdraw(self, source: str, record: str) -> list[str]:
+        if source == "tell":
+            _slowly()
+        return super().withdraw(source, record)
 
     def facts(self, **kwargs: Any) -> list[Fact]:
         if said := os.environ.get("SERVE_CHILD_RAISE"):

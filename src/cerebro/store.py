@@ -93,7 +93,7 @@ LOGS = ("proposals", "merges", "agent-runs", "mcp-requests", "spend")
 
 OPEN_WAIT = 2.0  # seconds an open that must write waits for another process's write before it says the store is busy
 
-CONTRACT = 2  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
+CONTRACT = 3  # the version of what `Store` asks of a store: a release that changes what a store must do raises it
 
 
 class StoreError(CerebroError, ValueError):
@@ -608,6 +608,11 @@ class Store:
         nest. `decide` reads a proposal's state and applies it inside one, so a proposal is applied once."""
         raise NotImplementedError
 
+    def whole_write(self) -> AbstractContextManager[None]:
+        """`exclusive`, but a nested write in the block that fails undoes the whole block, so a store may send the
+        block's writes together and read what they say at its end. The default is `exclusive`."""
+        return self.exclusive()
+
     # -- what the facts layer dropped
     def keep_drops(self, document: str, drops: dict[str, Any] | None) -> None:
         """Keep what the facts layer's checks dropped from one document at its last extraction, in place of what was
@@ -626,7 +631,8 @@ class Store:
 
     def changed_since(self, cursor: int) -> tuple[list[tuple[str, str]], int]:
         """What was written after `cursor`, as (kind, id) pairs, each once in the order of its last write, and the
-        cursor to pass next. Kinds are `article`, `record`, `log`, and `state`."""
+        cursor to pass next: the store's own, which is below `cursor` when the store went back, as a restore takes it.
+        Kinds are `article`, `record`, `log`, and `state`."""
         raise NotImplementedError
 
     # -- backing the store up, for cerebro upgrade
@@ -665,6 +671,11 @@ class Store:
     def brief_wait(self, seconds: float = OPEN_WAIT) -> AbstractContextManager[None]:
         """A block in which this thread's writes wait at most `seconds` for another process's, then raise `StoreBusy`.
         The default leaves writes as they are."""
+        return nullcontext()
+
+    def ahead(self, *reads: Callable[[], object]) -> AbstractContextManager[None]:
+        """A block in which each of the queries `reads` make was sent beforehand, together, and the first read in the
+        block that makes one takes its answer. The default sends nothing ahead: each read asks the store itself."""
         return nullcontext()
 
     def writer(self) -> Store:
@@ -991,15 +1002,11 @@ def _look(path: Path) -> None:
     another program's file keeps its bytes and is never called busy. A file that cannot be read so is left to the
     open, which says what is wrong with it."""
     try:
-        with path.open("rb") as file:
-            head = file.read(100)
+        if not path.stat().st_size:
+            return
     except OSError:
         return
-    if not head:
-        return
-    if not head.startswith(b"SQLite format 3\x00"):
-        raise _not_a_store(path, "file is not a database")
-    try:
+    try:  # through SQLite: on POSIX, closing any other descriptor of the file drops every lock this process holds on it
         db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=OPEN_WAIT)
         try:
             owner = db.execute("pragma application_id").fetchone()[0]
@@ -1007,7 +1014,16 @@ def _look(path: Path) -> None:
             tables = {row[0] for row in db.execute("select name from sqlite_master where type = 'table'")}
         finally:
             db.close()
-    except sqlite3.Error:
+    except sqlite3.Error as error:
+        if getattr(error, "sqlite_errorname", "") == "SQLITE_NOTADB":
+            raise _not_a_store(path, "file is not a database") from None
+        if path.with_name(path.name + "-wal").exists():
+            return  # in WAL mode, so maybe held open by this process, and a raw read would drop its locks
+        try:
+            with path.open("rb") as file:
+                head = file.read(100)
+        except OSError:
+            return
         # Unread, as while its program holds it exclusively: its header still names its owner, and a store is never
         # in a rollback journal, so a file in one that is not marked as a store is another program's.
         owner = int.from_bytes(head[68:72], "big")
@@ -1061,37 +1077,24 @@ def unwritable_line(path: Path | None, error: sqlite3.Error) -> str:
 
 
 class _Later:
-    """Log rows written after the answer they log, so a row never holds a reply: at once when the store is free, else,
-    in order, on a thread that writes on the store's `writer` and waits `seconds` at most for another process's write.
-    Rows that still cannot land are dropped, and the count is said in one line on standard error, the server's own
-    output."""
+    """Log rows written after the answer they log, so a row never holds a reply: in order, on a thread that writes
+    on the store's `writer` while rows wait, and waits `seconds` at most for another process's write. Rows that still
+    cannot land are dropped, and the count is said in one line on standard error, the server's own output."""
 
     def __init__(self, store: Store, seconds: float):
         self.store, self.seconds = store, seconds
         self.rows: queue.Queue[tuple[str, dict[str, Any]] | None] = queue.Queue()
-        self.lock, self.waiting, self.dropped = threading.Lock(), 0, 0
+        self.lock, self.dropped, self.waiting = threading.Lock(), 0, 0  # rows put and not yet landed or dropped
+        self.done = threading.Condition(self.lock)
         self.thread: threading.Thread | None = None
 
     def append(self, log: str, data: dict[str, Any]) -> None:
         data = self.store.logged(log, data)  # in the caller's thread, so the writer's thread keeps it as it is
         with self.lock:
-            now = not self.waiting
-        if now:  # outside the lock, so a write that waits on the store never holds another thread's row
-            try:
-                with self.store.brief_wait(0):
-                    self.store._append(log, data)
-                return
-            except StoreBusy:
-                pass
-            except StoreError as error:
-                with self.lock:
-                    self._drop(1, str(error))
-                return
-        with self.lock:
-            self.waiting += 1
             if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._write, name="cerebro-log-rows", daemon=True)
                 self.thread.start()
+            self.waiting += 1
             self.rows.put((log, data))
 
     def _drop(self, rows: int, why: str) -> None:
@@ -1115,15 +1118,24 @@ class _Later:
             except Exception as error:  # noqa: BLE001 - a row is never worth the answers after it
                 with self.lock:
                     self._drop(len(rows), f"another process held the store past {self.seconds:g} seconds"
-                               if isinstance(error, StoreBusy) else f"{type(error).__name__}: {error}")
-            with self.lock:
-                self.waiting -= len(rows)
+                               if isinstance(error, StoreBusy) else str(error) if isinstance(error, StoreError)
+                               else f"{type(error).__name__}: {error}")
             for _ in batch:
                 self.rows.task_done()
-            if len(rows) < len(batch):
-                if own is not None and own is not self.store:
-                    own.close()
-                return
+            with self.lock:  # the lock `append` puts under, so no row is left with no thread to write it
+                self.waiting -= len(rows)
+                self.done.notify_all()
+                if len(rows) == len(batch) and not self.rows.empty():
+                    continue
+                self.thread = None
+            if own is not None and own is not self.store:
+                own.close()
+            return
+
+    def landed(self) -> None:
+        """Wait until the rows waiting have landed or been dropped, as long as a write of them may wait."""
+        with self.lock:
+            self.done.wait_for(lambda: self.waiting == 0, self.seconds + 1)
 
     def finish(self) -> None:
         """Let rows still waiting land in their wait, as the process ends."""
@@ -1144,6 +1156,13 @@ def append_later(store: Store, log: str, data: dict[str, Any]) -> None:
         if later is None or later.store is not store:
             later = _later[id(store)] = _Later(store, OPEN_WAIT)
     later.append(log, data)
+
+
+def landed(store: Store) -> None:
+    """Wait for the rows `append_later` put for `store` in this process to land, so a read of their log sees them."""
+    later = _later.get(id(store))
+    if later is not None and later.store is store:
+        later.landed()
 
 
 def _finish_later() -> None:
@@ -1771,7 +1790,7 @@ class SQLiteStore(Store):
             rows = db.execute("select kind, id from changes where seq > ? group by kind, id order by max(seq)",
                               (cursor,)).fetchall()
             later = db.execute("select coalesce(max(seq), 0) from changes").fetchone()[0]
-        return [(kind, id) for kind, id in rows], max(int(later), cursor)
+        return [(kind, id) for kind, id in rows], int(later)
 
 
 # The search index's tables, made when an index first opens a store, beside the store's own. A row's text sits in

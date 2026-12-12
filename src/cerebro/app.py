@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import html
+import json
 import os
 import re
 import sys
@@ -39,13 +40,13 @@ from .apps import App, Exposed, bind, check_apps, collect
 from .article import Identity, made_by_its_agent, pending
 from .bridge import Bridge, Refused
 from .budget import LAYERS, Held, Ledger, Metered, Spend
+from .budget import stop as stop_calls
 from .caller import Caller
 from .clock import Clock, pinned, system_clock
 from .compile import Compiled, _workspace, compile_article, fixed
 from .connector import Ask, Connector, Listing, Offer, Ours, Record, RecordNotFound, masking, one_line, tls
 from .connectors import CONNECTORS
 from .connectors.mcp_oauth import LiveToken, Login, SignInError, is_login
-from .connectors.mcp_source import McpSource
 from .connectors.mcp_source_client import Credentials, McpClient, reach
 from .curate import (
     Curated,
@@ -59,10 +60,10 @@ from .curate import (
     working_set,
 )
 from .errors import CerebroError
-from .evidence import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .facts import EMBED, Extraction, FactoidExtraction, bridged, decides_apart, kind_notices
 from .facts import STATE as FACTS_STATE
 from .gateway import NO_KEY, Gateway, read_providers
+from .gather import BUILTIN, STDERR_BYTES, Finished, Launch, start
 from .ground import TALLY
 from .judge import JudgeDecider
 from .lookup import (
@@ -93,7 +94,7 @@ from .project import (
     read_ours,
 )
 from .reach import depth_of, reach_of, reads_of, unread_first
-from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_waiting
+from .records import SLUG_MOST, TOLD, Proposal, Review, proposals, review, told_landed, told_waiting
 from .reply import outside
 from .rerank import RERANK_CALL_SECONDS, DecisionReranker, read_rerank
 from .run import (
@@ -136,6 +137,7 @@ from .store import (
     SchemaError,
     Store,
     behind_line,
+    landed,
     login_parts,
     open_store,
     release,
@@ -409,11 +411,23 @@ def _decisions(name: str, entries: Any) -> list[str | Decision] | None:
             for e in entries if isinstance(e, (str, dict))]
 
 
+SECRET_HEADER = re.compile("auth|key|token|secret|password|cookie", re.IGNORECASE)  # in the name of a header that holds a secret
+
+
 def environment_mask() -> Mask:
-    """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, and of
-    every token by its shape: what masks a line even when no workspace opens."""
+    """A mask of each key Cerebro can take from the environment, a plan's sign-in too, before any is read, of each
+    value of a header that holds a secret, by its name, among those Factoid adds to the requests of a provider Cerebro
+    uses from its `<PROVIDER>_HEADERS`, and of every token by its shape: what masks a line even when no workspace
+    opens. Any other header's value, such as a title, stays readable."""
     mask = Mask()
     mask.add(*(os.environ.get(name, "") for name in [*(p.variable for p in PROVIDERS.values()), SIGN_IN]))
+    for name in PROVIDERS:
+        with contextlib.suppress(ValueError):  # not JSON: Factoid refuses it in a line that never quotes it
+            headers = json.loads(os.environ.get(f"{name.upper().replace('-', '_')}_HEADERS") or "{}")
+            if isinstance(headers, dict):
+                # each word longer than the shortest value masked, as the token after a scheme word such as Bearer
+                mask.add(*(part for header, value in headers.items() if SECRET_HEADER.search(str(header))
+                           for part in (str(value), *(w for w in str(value).split() if len(w) > MIN_SCRUB_LENGTH))))
     return mask
 
 
@@ -477,7 +491,8 @@ class Cerebro:
             self.mcp_open: Callable[..., McpClient] = McpClient  # how an MCP session opens, from a `Reach`, likewise
             self._mcp: dict[str, McpClient] = {}
             self._mcp_lock = threading.Lock()
-            sources = load_sources(self.root, {kind: functools.partial(CONNECTORS[kind].build, app=self) for kind in KINDS})
+            sources = load_sources(self.root, {kind: lambda source, root, kind=kind: CONNECTORS[kind].build(
+                source, root, app=self) for kind in KINDS})  # a kind's module loads when a source of it is built
             self._logins.update(logins_of(sources.files, store_names(self.root)[1]))
             if self.every is not None:
                 self.every.refresh()  # read again with each source's own parse
@@ -644,16 +659,25 @@ class Cerebro:
 
     def close(self) -> None:
         """Close the store, the Factoid app the workspace built, if it built one, every MCP session a source opened, and
-        the HTTP client if one was opened here."""
+        the HTTP client if one was opened here, once the facts of the tells it answered have come out."""
+        try:
+            told_landed(self.store)
+        except BaseException:  # a Ctrl-C, or the exit a signal raises: no model call starts after it
+            stop_calls(self.store)
+            told_landed(self.store)  # each call under way keeps its spend and gives back its claim, and the tell waits
+            raise
         if self._own_extraction and self.extraction is not None:
             self.extraction.close()  # type: ignore[attr-defined]
+        landed(self.store)  # the request log rows still being written land before the store closes
         self.store.close()
         with self._mcp_lock:
             sessions, self._mcp = list(self._mcp.values()), {}
         for session in sessions:
             session.close()
+        mcp = sys.modules.get(f"{__package__}.connectors.mcp_source")  # not loaded: no MCP source was built
         for connector in self.connectors.values():
-            if isinstance(connector.inner if isinstance(connector, Masked) else connector, McpSource):
+            if mcp is not None and isinstance(connector.inner if isinstance(connector, Masked) else connector,
+                                              mcp.McpSource):
                 connector.close()
         if self._http is not None and self._own_http:
             self._http.close()
@@ -757,7 +781,7 @@ class Cerebro:
         return masked_error(error, mask)
 
     def start_script(self, launch: Launch) -> Finished:
-        """Run a `script` evidence line's script, as `evidence.start` does, and mask what it is given on its input
+        """Run a `script` evidence line's script, as `gather.start` does, and mask what it is given on its input
         and what it printed of every value the secrets store holds, read or not, so a script that reads a key from a
         file hands no model its value. A test sets `script_start` to stand in for the process."""
         mask = self.mask_every()
@@ -1286,21 +1310,23 @@ class Cerebro:
         return outside(self.masked(self._call(caller, name, args)))
 
     def _call(self, caller: Caller, name: str, args: dict[str, Any]) -> Any:
-        from pydantic import ValidationError  # pydantic and the MCP layer load only once a tool is called
-
-        from .mcp import QueryArguments, TellArguments
+        from pydantic import ValidationError  # pydantic loads only once a tool is called
 
         try:
             if name == "find":
                 _takes(name, args, "name", need=("name",))
                 return self.find(caller, args["name"])
             if name == "query":
+                from .mcp import QueryArguments  # the MCP layer loads only for the operations whose arguments it shapes
+
                 shaped = QueryArguments.model_validate(args).model_dump_one_level()
                 return self.query(caller, shaped["source"], shaped["filters"], **shaped["options"])
             if name == "read":
                 _takes(name, args, "ids", "matching", need=("ids",))
                 return self.read(caller, args["ids"], args.get("matching"))
             if name == "tell":
+                from .mcp import TellArguments
+
                 told = TellArguments.model_validate(args).model_dump_one_level()
                 return self.tell(caller, told["text"], told["target"], told["lane"], told["kind"])
             if name == "decide":
@@ -1415,8 +1441,7 @@ class Cerebro:
             "tells_waiting_ids": waiting,
             "instructions": [{"article": p.target, "by": p.by.name, "kind": p.by.kind, "at": p.at,
                               "text": str(p.payload.get("text", ""))}
-                             for p in sorted((p for p in proposals(self.store, "accepted")
-                                              if p.kind == "article.instruct"),
+                             for p in sorted(proposals(self.store, "accepted", "article.instruct"),
                                              key=lambda p: p.by.kind == "agent")],  # a person's first
             "expires": [{"id": item.proposal.id, "target": item.proposal.target, "title": item.title,
                          "reason": item.proposal.reason, "by": item.proposal.by.name}

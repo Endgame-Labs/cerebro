@@ -5,15 +5,20 @@ from __future__ import annotations
 
 import json
 import re
+import signal
+import sys
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import anyio
+from conftest import requests_logged
 from mcp import Client
 from mcp.types import Implementation
 from starlette.testclient import TestClient
+from test_busy_store_process import Space, Stdio
 
 from cerebro import Caller, Cerebro, Record
 from cerebro.agent import load_agents
@@ -21,6 +26,8 @@ from cerebro.article import Compilation, Identity, Property
 from cerebro.fakes import FakeExtraction, MemoryStore
 from cerebro.lookup import QueryResult, ReadResult
 from cerebro.mcp import render_query, render_read, server
+from cerebro.records import CLAIMED, RETRY
+from cerebro.store import SQLiteStore
 
 YOU = Caller("you", "person")
 NOW = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
@@ -107,7 +114,7 @@ def test_a_reply_holds_the_data_and_text_for_a_model_and_every_call_is_logged(tm
     assert "facts of projects/apollo" not in text and "facts" not in read.structured_content  # evidence brings them
     assert refused.is_error and "\n" not in refused.content[0].text
     assert "window selects a log's lines or facts by time" in refused.content[0].text
-    rows = [row.data for row in workspace.store.rows("mcp-requests")]
+    rows = [row.data for row in requests_logged(workspace.store)]
     assert [(r["tool"], r["result"], r["caller"]) for r in rows] == [
         ("query", "hit", "mcp"), ("find", "miss", "mcp"), ("read", "hit", "mcp"), ("query", "miss", "mcp")]
     assert rows[0] == {"at": "2026-11-17T12:00:00Z", "tool": "query", "caller": "mcp", "result": "hit",
@@ -130,7 +137,7 @@ def test_order_by_orders_a_collection_newest_first_by_its_field_and_refuses_a_fi
                                                         "- projects/apollo: Apollo (stage: open)"]
     assert not refused.is_error and "warning: no article of projects has a field size to order by, so they come in " \
         "the default order: check its name, or order by one they hold, such as due, stage" in refused.content[0].text
-    assert workspace.store.rows("mcp-requests")[0].data["args"] == {"from": "projects", "order_by": "due"}
+    assert requests_logged(workspace.store)[0].data["args"] == {"from": "projects", "order_by": "due"}
 
 
 def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib(tmp_path: Path) -> None:
@@ -140,7 +147,7 @@ def test_the_request_log_keeps_each_argument_sent_and_cuts_a_long_one_at_one_kib
 
     workspace = workspace_at(tmp_path / "workspace")
     over_mcp(workspace, calls)
-    cut, zero = (row.data["args"] for row in workspace.store.rows("mcp-requests"))
+    cut, zero = (row.data["args"] for row in requests_logged(workspace.store))
     assert cut["name"].endswith("… (1800 bytes)") and len(cut["name"].split("…")[0].encode()) == 1024
     assert zero == {"from": "projects", "limit": 0}
 
@@ -276,7 +283,7 @@ def test_the_request_log_bounds_keys_lists_and_rows_and_can_be_turned_off(tmp_pa
 
     workspace = workspace_at(tmp_path / "workspace")
     over_mcp(workspace, calls)
-    rows = [row.data for row in workspace.store.rows("mcp-requests")]
+    rows = [row.data for row in requests_logged(workspace.store)]
     assert all(len(json.dumps(row)) <= 16 * 1024 for row in rows)
     assert rows[1]["result"] == "miss"
     assert request_log_on({}) and request_log_on({"CEREBRO_NO_REQUEST_LOG": "0"})
@@ -285,7 +292,7 @@ def test_the_request_log_bounds_keys_lists_and_rows_and_can_be_turned_off(tmp_pa
         request_log_on({"CEREBRO_NO_REQUEST_LOG": "yes"})
     quiet = workspace_at(tmp_path / "quiet")
     over_mcp(quiet, lambda client: client.call_tool("find", {"name": "Apollo"}), log=False)
-    assert quiet.store.rows("mcp-requests") == []
+    assert requests_logged(quiet.store) == []
 
 
 def test_after_an_article_too_large_for_a_reply_the_next_still_comes_back_whole() -> None:
@@ -313,7 +320,7 @@ def test_a_miss_a_curator_should_hear_of_carries_signal_admit(tmp_path: Path) ->
         await client.call_tool("read", {"ids": ["projects/apollo"]})
 
     over_mcp(workspace, calls)
-    assert [row.data.get("signal") for row in workspace.store.rows("mcp-requests")] == [
+    assert [row.data.get("signal") for row in requests_logged(workspace.store)] == [
         "admit", "admit", None, None, "admit", None]
 
 
@@ -342,7 +349,7 @@ def test_a_client_that_names_itself_as_a_curator_is_the_local_caller_and_decides
     assert not decided.is_error and not found.is_error
     row = workspace.store.rows("proposals")[-1].data
     assert (row["status"], row["decided_by"]["name"]) == ("accepted", "mcp")
-    assert [row.data["caller"] for row in workspace.store.rows("mcp-requests")] == ["mcp", "mcp"]
+    assert [row.data["caller"] for row in requests_logged(workspace.store)] == ["mcp", "mcp"]
 
 
 def test_a_read_of_a_retracted_record_says_it_was_retracted_and_nothing_else(tmp_path: Path) -> None:
@@ -405,7 +412,7 @@ def test_a_request_over_http_that_the_gate_named_no_caller_for_is_refused_and_ne
         assert "carries no token" in str(error)
     else:
         raise AssertionError("served")
-    assert workspace.store.rows("mcp-requests") == []
+    assert requests_logged(workspace.store) == []
 
 
 # -- what a client is told when it connects ---------------------------------------------------------------------------
@@ -483,3 +490,65 @@ def test_a_tool_call_a_fault_ends_gives_its_client_one_line_and_its_server_one_l
     line = "Error executing tool find: RuntimeError: the index went away"
     assert reply.is_error and reply.content[0].text == line
     assert capfd.readouterr().err.splitlines() == [f"cerebro: {line}"]
+
+
+SLOW_FACTS = """
+import os, sys, time
+from dataclasses import replace
+sys.path.insert(0, sys.argv[1])
+log = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+os.environ |= {"FIREWORKS_API_KEY": "fw_dummy", "TYPESAFE_API_KEY": "ts_dummy"}
+import slow_models
+from cerebro import cli
+from cerebro.app import Cerebro
+from cerebro.models import PROVIDERS
+PROVIDERS["fireworks"] = replace(PROVIDERS["fireworks"], at_once=4)  # so Factoid's calls queue behind its threads
+
+def opened(root=None, *args, **options):
+    workspace = Cerebro(root, *args, **options)
+    slow_models.install(workspace, 1.2)
+    found = workspace.extraction
+    while hasattr(found, "handler"):
+        found = found.handler
+    transport = found.app.client._http._transport
+    answer = transport.handler
+
+    def logged(request):
+        os.write(log, f"start {time.monotonic()}\\n".encode())
+        try:
+            return answer(request)
+        finally:
+            os.write(log, f"end {time.monotonic()}\\n".encode())
+
+    transport.handler = logged
+    return workspace
+
+cli.open_workspace = opened
+sys.argv = ["cerebro", *sys.argv[3:]]
+cli.main()
+"""
+
+
+def test_cerebro_mcp_its_client_ends_while_a_tells_facts_come_out_ends_quietly_keeping_each_calls_spend(
+        tmp_path: Path) -> None:
+    """An MCP client closes the session after a tell, then sends SIGTERM, as the SDK does 2 s later, while the facts'
+    model calls run: the process ends with status 0 and no line, each call that ran keeps its spend row, the claim is
+    given back, and the record waits for the next pass."""
+    space, log = Space(tmp_path / "ws", tmp_path / "config"), tmp_path / "calls"
+    space.cerebro = [sys.executable, "-c", SLOW_FACTS, str(Path(__file__).parent), str(log)]
+    mcp = Stdio(space)
+    text = "\n\n".join(f"Alder shipped part {chr(65 + i)} on day {i + 1}." for i in range(24))
+    reply, _ = mcp.call("tell", {"text": text, "target": "things/alder", "as": "fact"})
+    id = reply["structuredContent"]["record"]
+    assert mcp.server.stdin is not None
+    mcp.server.stdin.close()
+    deadline = time.monotonic() + 30
+    while (log.read_text() if log.exists() else "").count("start") < 5 and time.monotonic() < deadline:
+        time.sleep(0.02)  # some of its calls under way, more queued
+    mcp.server.send_signal(signal.SIGTERM)
+    err = mcp.close()
+    assert mcp.server.returncode == 0 and "Traceback" not in err and "Aborted" not in err, err
+    with SQLiteStore(space.file) as store:
+        spent = [row for row in store.rows("spend") if row.data["run"] == id and row.data["usd"]]
+        assert len(spent) == log.read_text().count("end") > 0
+        assert store.state(RETRY) == [id] and not store.state(CLAIMED)

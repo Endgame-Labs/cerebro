@@ -48,8 +48,8 @@ from cerebro import evals, scaffold
 from cerebro.app import Cerebro
 from cerebro.article import MARK, cut, passages
 from cerebro.budget import LOG
-from cerebro.evidence import CITE
 from cerebro.first_run import run as first_run
+from cerebro.gather import CITE
 from cerebro.ground import split_sentences, unmarked
 from cerebro.lookup import reads
 from cerebro.models import HttpDecider, ModelSpec

@@ -18,11 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from . import __version__
 from .private import make_folder, write_file
-from .secrets import secrets_dir
 
 OFF = "CEREBRO_NO_UPDATE_CHECK"
 URL = "https://api.github.com/repos/Endgame-Labs/cerebro/releases/latest"
@@ -37,12 +34,16 @@ def off() -> bool:
 
 
 def cache() -> Path:
+    from .secrets import secrets_dir
+
     return secrets_dir().parent / "latest.json"
 
 
 def fetch() -> str:
     """The latest release's version, its tag with no leading v. A tag that is not a version is no answer, so nothing
     else of the reply, such as a link, is ever kept or printed."""
+    import httpx
+
     reply = httpx.get(URL, headers={"User-Agent": f"cerebro/{__version__}"}, timeout=TIMEOUT)
     reply.raise_for_status()
     version = str(reply.json()["tag_name"]).removeprefix("v")
@@ -97,13 +98,13 @@ def refresh() -> Callable[[], None]:
 def notice() -> str:
     """The line that says a newer release is out, or "" when none is known to be."""
     found = known().get("version")
-    if off() or not _newer(found, __version__):
+    if off() or not newer(found, __version__):
         return ""
     return (f"cerebro {found} is out, you have {__version__}: install it with uv tool upgrade cerebro-core, "
             "then run cerebro upgrade")
 
 
-def _newer(found: Any, have: str) -> bool:
+def newer(found: Any, have: str) -> bool:
     """Whether release `found` comes after `have`, each a version. A `dev` tree is never behind."""
     if not all(isinstance(v, str) and VERSION.fullmatch(v) for v in (found, have)):
         return False

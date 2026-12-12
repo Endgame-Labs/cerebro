@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+from conftest import requests_logged
 from mcp import Client
 from test_api import call, refusal
 from test_mcp import NOW, workspace_at
@@ -55,7 +56,7 @@ def test_every_tool_but_query_refuses_an_argument_it_does_not_take_by_name_and_r
         *((True, f'{act}: unknown field "bogus"') for act in ("admit", "edit", "archive", "merge", "split")),
         (True, 'decide: unknown field "bogus"')]
     assert workspace.store.rows("proposals") == [] and workspace.store.records(TOLD) == []
-    assert workspace.store.rows("mcp-requests") == []  # refused before the tool runs, so not a row of the log
+    assert requests_logged(workspace.store) == []  # refused before the tool runs, so not a row of the log
 
 
 def test_an_apps_tool_refuses_an_argument_it_does_not_take_and_keeps_nothing(tmp_path: Path) -> None:

@@ -285,6 +285,7 @@ def test_a_read_of_every_save_gives_a_replaced_fact_on_the_key_and_never_a_retra
 def test_a_tell_to_a_keyless_article_and_one_to_the_path_merged_into_it_reach_its_evidence() -> None:
     from cerebro.caller import Caller
     from cerebro.lookup import reads
+    from cerebro.records import told_landed
 
     store, extraction = MemoryStore(), FakeExtraction()
     for id, title in (("projects/atlas", "Atlas"), ("projects/atlas-old", "Atlas old")):
@@ -294,4 +295,6 @@ def test_a_tell_to_a_keyless_article_and_one_to_the_path_merged_into_it_reach_it
     store.append("merges", {"at": "2026-11-18T09:00:00Z", "redirect": "projects/atlas-old", "to": "projects/atlas",
                             "path": "projects/atlas-old"})
     later = lookup.tell(you, "Atlas hired a designer.", "projects/atlas-old", as_="fact")
-    assert sorted(f.id for f in reads(store, extraction, "projects/atlas")) == sorted([*first.facts, *later.facts])
+    told_landed(store)
+    told = [f.id for f in extraction.facts(record=first.record) + extraction.facts(record=later.record)]
+    assert sorted(f.id for f in reads(store, extraction, "projects/atlas")) == sorted(told) and len(told) == 2

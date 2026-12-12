@@ -36,6 +36,7 @@ from cerebro.store import (
     StoreSettingsError,
     Where,
     append_later,
+    landed,
     open_store,
     store_exists,
 )
@@ -185,6 +186,35 @@ def test_two_processes_writing_fields_compilations_and_log_rows_to_one_file_lose
             (name, n) for name in ("cli", "serve") for n in range(40))
 
 
+CLOSER = """
+import fcntl, os, sqlite3, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+try:  # the bytes a close takes before it deletes the WAL, which is all an older SQLite checks, such as 3.45
+    fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 510, 0x40000002)
+    print("taken")
+except (BlockingIOError, PermissionError):
+    print("held")
+os.close(fd)
+db = sqlite3.connect(sys.argv[1])
+db.execute("select count(*) from sqlite_master")
+db.close()
+"""
+
+
+def test_a_command_in_another_process_leaves_the_wal_of_a_store_held_open_here(tmp_path: Path) -> None:
+    path = tmp_path / "cerebro.sqlite"
+    with SQLiteStore(path) as store:
+        store.set_state("seen", 1)
+        append_later(store, "mcp-requests", {"tool": "read"})  # its thread opens a writer on the file, as mcp does
+        landed(store)
+        other = subprocess.run([sys.executable, "-c", CLOSER, str(path)], capture_output=True, text=True, check=True,
+                               timeout=30)
+        assert other.stdout == "held\n"
+        assert path.with_name(path.name + "-wal").exists() and path.with_name(path.name + "-shm").exists()
+        store.set_state("seen", 2)
+        assert store.state("seen") == 2
+
+
 def test_a_file_of_another_schema_version_or_program_is_refused_with_what_to_do(tmp_path: Path) -> None:
     old = tmp_path / "old.sqlite"
     SQLiteStore(old).close()
@@ -251,7 +281,7 @@ class ShelfStore(MemoryStore):
 
 
 class OlderShelfStore(ShelfStore):
-    contract = CONTRACT - 1
+    contract = 2  # its changed_since may give the cursor it was passed, not its own
 
 
 class UnmarkedShelfStore(ShelfStore):
@@ -285,9 +315,9 @@ def test_a_store_a_package_gives_by_name_opens_by_that_name_unless_it_was_made_f
             assert type(store) is ShelfStore
     named = f"{__name__}:ShelfStore"  # as module:Class, its package found once it says it holds this module
     for name, made, then in (
-            ("older", f"shelf 0.1.0, made for store contract {CONTRACT - 1} and cerebro-core<99,>=0.0.1", "shelf"),
+            ("older", "shelf 0.1.0, made for store contract 2 and cerebro-core<99,>=0.0.1", "shelf"),
             ("later", f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later"),
-            (f"{__name__}:OlderShelfStore", f"made for store contract {CONTRACT - 1}", "version of it"),
+            (f"{__name__}:OlderShelfStore", "made for store contract 2", "version of it"),
             (named, f"later 0.1.0, made for store contract {CONTRACT} and cerebro-core<99,>=98", "later")):
         if name == named:
             (tmp_path / "later-0.1.0.dist-info" / "top_level.txt").write_text(f"{__name__}\n")
@@ -466,17 +496,37 @@ def test_a_token_check_beside_another_writer_of_a_store_that_is_not_sqlite_answe
         _at_once(lambda: Tokens(store, lambda: datetime.datetime(2026, 11, 2, tzinfo=datetime.UTC)).check(f"Bearer {made.token}"))
 
 
-def test_a_request_log_row_on_a_store_that_is_not_sqlite_lands_masked_after_the_answer_once_the_store_is_free() -> None:
+def test_a_request_log_row_lands_masked_after_the_answer_even_on_a_free_store() -> None:
     store = HeldStore()
     store.scrub = lambda text: text.replace("sk-123456", "[secret]")
-    with store.beside.other:
-        _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find", "args": {"name": "sk-123456"}}))
-        assert store.rows("mcp-requests") == []
-    for _ in range(100):
-        if store.rows("mcp-requests"):
-            break
-        time.sleep(0.02)
+    written, free = store._append, threading.Event()
+    store._append = lambda log, data: (free.wait(5), written(log, data))[1]  # type: ignore[method-assign]
+    _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find", "args": {"name": "sk-123456"}}))
+    free.set()
+    landed(store)
     assert [row.data for row in store.rows("mcp-requests")] == [{"tool": "find", "args": {"name": "[secret]"}}]
+
+
+def test_a_request_log_row_still_being_written_lands_before_the_workspace_closes(tmp_path: Path) -> None:
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    free = threading.Event()
+    with Cerebro(tmp_path, trusted=True) as workspace:
+        store = workspace.store
+        store.writer = lambda: (free.wait(5), store)[1]  # type: ignore[method-assign]  # its write not begun
+        append_later(store, "mcp-requests", {"tool": "find", "at": "2026-11-17T12:00:00Z"})
+        threading.Timer(0.1, free.set).start()
+    with Cerebro(tmp_path, trusted=True) as workspace:
+        assert [row.data["tool"] for row in workspace.store.rows("mcp-requests")] == ["find"]
+
+
+def test_a_query_of_the_request_log_sees_the_row_of_the_call_before_it(tmp_path: Path) -> None:
+    store, free = HeldStore(), threading.Event()
+    store.writer = lambda: (free.wait(5), store)[1]  # type: ignore[method-assign]  # its write not begun
+    (tmp_path / "settings.yaml").write_text("{}\n")
+    with Cerebro(tmp_path, store=store) as workspace:
+        append_later(store, "mcp-requests", {"tool": "find", "at": "2026-11-17T12:00:00Z"})
+        threading.Timer(0.1, free.set).start()  # the row is still being written as the query starts
+        assert [row["tool"] for row in workspace.query(YOU, "mcp-requests").items] == ["find"]
 
 
 def test_a_request_log_row_a_store_refuses_is_dropped_and_said_and_the_answer_goes_out(
@@ -486,7 +536,12 @@ def test_a_request_log_row_a_store_refuses_is_dropped_and_said_and_the_answer_go
             raise StoreError("the connection to the store was lost: the next try connects again")
 
     append_later(Refusing(), "mcp-requests", {"tool": "find"})
-    assert "1 request log row dropped so far: the connection to the store was lost" in capsys.readouterr().err
+    said = ""
+    for _ in range(100):  # said by the thread that writes the rows, after the answer
+        if "dropped" in (said := said + capsys.readouterr().err):
+            break
+        time.sleep(0.02)
+    assert "1 request log row dropped so far: the connection to the store was lost" in said
 
 
 def test_a_store_that_gives_its_own_search_index_is_searched_with_it(tmp_path: Path) -> None:
@@ -512,4 +567,8 @@ def test_a_request_log_row_written_inside_another_threads_exclusive_block_holds_
     time.sleep(0.05)
     _at_once(lambda: append_later(store, "mcp-requests", {"tool": "find"}))
     first.join(1)
+    for _ in range(100):  # the rows land after the answers they log
+        if len(store.rows("mcp-requests")) == 2:
+            break
+        time.sleep(0.02)
     assert not first.is_alive() and len(store.rows("mcp-requests")) == 2

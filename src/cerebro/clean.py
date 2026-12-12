@@ -32,6 +32,7 @@ cleaned text holds a value the mask now sees.
 
 from __future__ import annotations
 
+import functools
 import html
 import re
 import unicodedata
@@ -41,11 +42,10 @@ from difflib import SequenceMatcher
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
-from markdown_it import MarkdownIt
-from markdown_it.common.utils import normalizeReference
-from markdown_it.token import Token
-
 if TYPE_CHECKING:
+    from markdown_it import MarkdownIt
+    from markdown_it.token import Token
+
     from .article import Citation
 
 __all__ = ["MASK_WORDS", "Cleaned", "clean", "inert", "label", "land", "land_heading", "land_line", "masked",
@@ -310,13 +310,15 @@ DEEP = 48  # blocks nested this deep or deeper are written flat: the parser read
 DEEPISH = re.compile(rf"^[ \t>*+\-0-9.)]{{{DEEP - 8},}}", re.MULTILINE)
 
 
-def _parser() -> MarkdownIt:
+@functools.cache
+def parser() -> MarkdownIt:
+    """The block parser every pass reads text with, made at its first use."""
+    from markdown_it import MarkdownIt
+
     md = MarkdownIt("commonmark", {"maxNesting": DEEP + 8}).enable("table").disable("inline")  # blocks alone
     md.validateLink = lambda url: True  # a renderer that checks no link target is what a reader may have
     return md
 
-
-PARSER = _parser()
 
 
 def _front_matter(lines: list[str]) -> tuple[int, int] | None:
@@ -338,7 +340,7 @@ def underlined_as_atx(text: str) -> str:
     over a rule, as a writer means it: a blank line goes between them."""
     lines: list[str | None] = list(text.split("\n"))
     front = _front_matter(text.split("\n"))
-    tokens = PARSER.parse(text, {})
+    tokens = parser().parse(text, {})
     for tok, inline in pairwise(tokens):
         if tok.type != "heading_open" or tok.markup not in ("=", "-") or not tok.map:
             continue
@@ -477,7 +479,7 @@ class _Pass:
 
     def characters(self, text: str) -> str:
         lines = text.split("\n")
-        tokens = PARSER.parse(text, {})
+        tokens = parser().parse(text, {})
         _mark_closed(tokens, lines)
         held = _verbatim_lines(tokens)
         gone = kept = 0
@@ -508,7 +510,7 @@ class _Pass:
         if not DEEPISH.search(text):
             return text  # no line's marks reach that deep
         env: dict[str, object] = {}
-        tokens = PARSER.parse(text, env)
+        tokens = parser().parse(text, env)
         if max((t.level for t in tokens), default=0) < DEEP:
             return text
         lines = text.split("\n")
@@ -546,7 +548,7 @@ class _Pass:
 
     def footnotes(self, text: str) -> str:
         lines = text.split("\n")
-        tokens = PARSER.parse(text, {})
+        tokens = parser().parse(text, {})
         _mark_closed(tokens, lines)
         held = _verbatim_lines(tokens)
         fences = {n for tok in tokens if tok.type == "fence" and tok.map for n in range(*tok.map)}
@@ -583,7 +585,7 @@ class _Pass:
         whose targets `self.refs` keeps."""
         env: dict[str, object] = {}
         lines = text.split("\n")
-        tokens = PARSER.parse(text, env)
+        tokens = parser().parse(text, env)
         drop: set[int] = set()
         for tok in tokens:
             if tok.type == "html_block" and tok.map:
@@ -592,6 +594,8 @@ class _Pass:
                     lines[n] = OPENS.sub("&lt;", lines[n])
         refs = env.get("references", {})
         assert isinstance(refs, dict)
+        from markdown_it.common.utils import normalizeReference
+
         words = {normalizeReference(word[1:-1]): word for word in MASK_WORDS}
         for name, ref in refs.items():
             if name in words and ref.get("map"):  # the mask's own words define nothing: shown as written
@@ -614,7 +618,7 @@ class _Pass:
 
     def emit(self, text: str) -> str:
         lines: list[str | None] = list(text.split("\n"))
-        tokens = PARSER.parse(text, {})
+        tokens = parser().parse(text, {})
         _mark_closed(tokens, [line or "" for line in lines])
         verbatim = set(_verbatim_lines(tokens))
         extra: dict[int, list[str]] = {}
@@ -714,7 +718,7 @@ class _Pass:
         if not tok.meta.get("closed", True):
             close = mark if not tok.level else re.sub(r"[^ >]", " ", prefix) + mark
             block = [line or "" for line in lines[start:end]] + [close]
-            found = [t for t in PARSER.parse("\n".join(block), {}) if t.type == "fence" and t.map]
+            found = [t for t in parser().parse("\n".join(block), {}) if t.type == "fence" and t.map]
             if found and found[0].map == [0, len(block)]:  # else the quote or list it sits in closes it as it ends
                 extra.setdefault(end - 1, []).append(close)
 
@@ -1053,6 +1057,8 @@ class _Inline:
 
     def link(self, i: int, image: bool, out: list[str], ends: dict[int, tuple[int, str]]) -> int | None:
         """Handle the bracket at `i` as a link or an image's, and give where to go on, or None if it is no link."""
+        from markdown_it.common.utils import normalizeReference
+
         s = self.s
         close = self.pairs[i]
         inner = s[i + 1:close]

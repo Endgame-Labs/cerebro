@@ -14,16 +14,14 @@ import os
 import re
 import shutil
 import signal
-import subprocess
 import sys
 import threading
 import time
-import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, is_dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
 from click.shell_completion import (
@@ -35,39 +33,20 @@ from click.shell_completion import (
     add_completion_class,
 )
 
-from . import clock, preview, scaffold
+from . import clock, scaffold
 from . import review as reviewing
 from . import trust as trusting
-from .agent import Agent, refusal_of, refused_ids
-from .app import Cerebro, PassResult, environment_mask
-from .budget import LAYERS, Approval, BudgetSpent, UnpricedModel, approve_line, overage, spend_digits, waits_for
-from .budget import stop as stop_calls
 from .caller import KIND_WORDS, Caller
-from .compile import Compiled, could_not_show, fixed, keep_grounding, left_alone, out_of_working_set, targets
-from .connector import one_line
 from .errors import CerebroError, Dropped
-from .forget import Outside, claims_file, left_behind, of_workspace, remove, there
 from .models import INCLUDED, PROVIDERS, ModelSpec
-from .reach import reads_line
-from .run import WROTE_NOTHING
-from .runner import (
-    DISTILLING,
-    _gone,
-    _shown,
-    failing,
-    failure,
-    left_by_hand,
-    let_go,
-    ran_by_hand,
-    refusal,
-    run_forever,
-    side_by_side,
-    stall_line,
-    stalled,
-    waiting_runs,
-    waits_by_hand,
-)
 from .shown import LINE_CAP, shell_path, shown, shown_json, shown_path
+
+if TYPE_CHECKING:
+    from .agent import Agent
+    from .app import Cerebro, PassResult
+    from .budget import Approval
+    from .compile import Compiled
+    from .forget import Outside
 
 __all__ = ["main", "open_workspace"]
 
@@ -76,10 +55,13 @@ INTERVAL = 30  # seconds between passes under serve, unless settings.yaml says s
 APPROVE = ("Approve one article's run past today's compilation budget. An article built from parts is one run, and "
            "each agent in it still stops at its own budget.")
 JOIN = 8.0  # seconds from a stop's signal to the end of its wait for the pass under way: what is left of a supervisor's 10 ends it
+CLOSED = "stopped   no request is open and no pass is under way"  # how a stop of serve ends when it cut nothing
 
 
 def open_workspace(root: Path | None) -> Cerebro:
     """The app object over the workspace at `root`. A test swaps this to hand the app its stand-ins."""
+    from .app import Cerebro
+
     return Cerebro(root)
 
 
@@ -200,6 +182,8 @@ def _refusing(fn: Callable[..., Any]) -> Callable[..., Any]:
 def _refusal(error: Exception, root: Path | None) -> click.ClickException:
     """One of `REFUSALS` as the one line a command prints for it, masked before any cut, so no part of a value is
     left where the cut fell."""
+    from .app import environment_mask
+
     every, keys = _every_value(root), environment_mask()
     mask = lambda text: keys(every(text))
     if isinstance(error, trusting.UntrustedWorkspace):
@@ -346,6 +330,9 @@ def _print(result: PassResult, said: set[str] | None = None, agents: bool = True
     """Print what a pass did. With `said`, a refusal or a notice printed before, such as what Cerebro said when it
     loaded, is not printed again, so `serve` says each once. A pass that ran no agent, as `distill`, says nothing of
     them."""
+    from .agent import refused_ids
+    from .compile import could_not_show
+
     for kind, lines in (("refused  ", result.refused), ("notice   ", result.notices)):
         for line in lines:
             if said is None or line not in said:
@@ -437,7 +424,10 @@ def _print_compiled(agent: str, article_id: str, compiled: Compiled, alone: bool
     run. An article out of the working set is left alone and is no failure,
     and one a person took out while its run was under way says what of it landed: nothing, with what it cost when
     `workspace` is given."""
+    from .compile import could_not_show
     from .ground import counted
+    from .run import WROTE_NOTHING
+    from .runner import _shown, failure
 
     key = agent if article_id == agent else f"{agent} on {article_id}"
     runs = compiled.runs or ([compiled.run] if compiled.run is not None else [])
@@ -775,6 +765,8 @@ DAILY_USD = scaffold.DAILY_USD  # each job's daily cap init writes when no answe
 
 def _run_tool(argv: Sequence[str]) -> tuple[int, str]:
     """Run a client's own command, as `claude mcp add`, and give its exit code and what it said."""
+    import subprocess
+
     try:
         done = subprocess.run(list(argv), capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
@@ -1155,6 +1147,8 @@ def init(folder: Path | None, root: Path | None, template: str | None, extractio
     At a terminal that draws, with no option given, it walks you through the rest, and run again on a workspace it
     shows what is set and offers what is not: who you are, the workspace's own domains, the models and their keys,
     the sources, the MCP clients, each written only where you say so, and the first run."""
+    from .forget import there
+
     if store is not None:  # refused before anything is asked or written
         from .store import StoreSettingsError, _named
 
@@ -1345,6 +1339,7 @@ def upgrade_command(root: Path | None, dry_run: bool, revert: bool) -> None:
     With --dry-run, it shows what it would do, and changes nothing. --revert restores the store and the facts only:
     undo changes to your agent files your own way, such as with git."""
     from . import __version__, upgrade
+    from .app import environment_mask
     from .output import Printer
 
     if dry_run and revert:
@@ -1370,6 +1365,10 @@ def status(root: Path | None, as_json: bool) -> None:
     """What is in the workspace, what today cost, and what it is missing. For a workspace you have not trusted, what
     trusting it would allow, with nothing of it imported or run."""
     from . import latest
+    from .budget import LAYERS, spend_digits
+    from .connector import one_line
+    from .reach import reads_line
+    from .runner import DISTILLING, _gone, stall_line, stalled, waiting_runs
 
     click.get_current_context().meta[ACCENT] = True
     target = (root or Path.cwd()).resolve()
@@ -1663,6 +1662,14 @@ def agents_new(id: str, root: Path | None) -> None:
 def agents_run(id: str, article: str | None, root: Path | None, show_prompt: bool, approve_overage: bool) -> None:
     """Run one agent now, as a pass's scheduled run does: a curator on its collection, a writer on each article it
     writes, or on the one ARTICLE names."""
+    from . import preview
+    from .agent import refusal_of
+    from .app import PassResult
+    from .budget import BudgetSpent, UnpricedModel, approve_line, overage
+    from .compile import fixed, left_alone, targets
+    from .run import WROTE_NOTHING
+    from .runner import left_by_hand, ran_by_hand, waits_by_hand
+
     with open_workspace(root) as workspace:
         agent = workspace.agent(id)
         if agent is None and (why := refusal_of(workspace.refused, id)):
@@ -2162,6 +2169,10 @@ def archive(articles: tuple[str, ...], root: Path | None) -> None:
 def compile(article: str | None, root: Path | None, dry_run: bool, approve_overage: bool) -> None:
     """Rebuild one article now, every part of it, whether or not what it reads moved, or each article of a collection.
     The article is named by its id or its path under articles/, a collection by its folder."""
+    from . import preview
+    from .budget import BudgetSpent, UnpricedModel, overage
+    from .runner import ran_by_hand, side_by_side
+
     if article is not None and not article:
         raise click.UsageError("Invalid value for '--article': give an article's id, its path under articles/, or a "
                                "collection's folder")
@@ -2261,6 +2272,8 @@ def _one_article(count: int, example: str) -> None:
 def _out_of_working_set(workspace: Cerebro, named: str) -> str:
     """Why `compile --article` runs nothing on the one article `named`, archived or merged away, or "" when it names a
     collection or an article in the working set."""
+    from .compile import out_of_working_set
+
     one = named.removeprefix("articles/").removesuffix(".md")
     if "/" not in one.strip("/") or workspace.writer_of(one) is None:
         return ""
@@ -2272,6 +2285,8 @@ def _refused_files(workspace: Cerebro, then: Callable[[], Any], said: bool = Fal
     """Print each agent file that did not load as a `refused` line, after the line that says the dry run stands for
     the next pass when `said`, and give them with what `then` gives. When `then` refuses the command, its one line
     is all that is said."""
+    from . import preview
+
     if said:
         _echo(preview.NEXT_PASS)
     refused = [workspace.mask_every()(line) for line in workspace.refused if line.startswith("agents/")]
@@ -2294,6 +2309,8 @@ def _capped(workspace: Cerebro, agent: Agent, article: str, error: BaseException
             capped: list[str]) -> str:
     """Print that a daily cap or a host's refusal, `error`, stopped one run of `compile --article`, keep the stop's
     own `line` and the ways past the cap to say once after the runs, and count it waiting."""
+    from .budget import approve_line, waits_for
+
     _echo(f"waiting  {article}  {agent.id}: {waits_for(error, 'compilation')}")
     if not capped:
         capped += [line, *filter(None, [approve_line(error, f"cerebro compile --article {article}")])]
@@ -2303,9 +2320,11 @@ def _capped(workspace: Cerebro, agent: Agent, article: str, error: BaseException
 def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled, capped: list[str]) -> str:
     """Print what `compile --article` did with one run, and give how it is
     counted: written, ran (it wrote nothing), fresh, waiting or failed."""
+    from .budget import UnpricedModel
+    from .compile import could_not_show, keep_grounding
     from .ground import counted
     from .run import WROTE_NOTHING
-    from .runner import unmoved
+    from .runner import failure, refusal, unmoved
 
     if compiled.left_alone:  # a person took it out of the working set while it ran, or before: said as agents run says it
         _print_compiled(agent.id, article, compiled, workspace=workspace)
@@ -2342,6 +2361,8 @@ def _by_hand(workspace: Cerebro, agent: Agent, article: str, compiled: Compiled,
 
 
 def _by_hand_failed(workspace: Cerebro, agent: Agent, article: str, error: BaseException) -> str:
+    from . import preview
+
     why = error.message if isinstance(error, click.ClickException) else preview.said(workspace, error)
     _echo(f"failed   {article}  {agent.id}: {workspace.mask_every()(' '.join(why.split()))}")
     return "failed"
@@ -2768,6 +2789,8 @@ def secrets_unset(name: str, root: Path | None) -> None:
 
 def _outside_lines(out: Outside) -> list[str]:
     """What forget would remove for one workspace, a line each, by name and never by value."""
+    from .forget import claims_file
+
     lines = [f"secrets  {', '.join(names) or 'a list of names with no secrets'} in {where}" for where, names in
              out.secrets]
     lines += [f"unread   {line}" for line in out.unread]
@@ -2782,6 +2805,8 @@ def _outside_lines(out: Outside) -> list[str]:
 
 
 def _forget_workspace(root: Path, yes: bool) -> None:
+    from .forget import of_workspace, remove
+
     real = root.resolve()
     out = of_workspace(real)
     named = f"id {shown(out.id, trusting.CAP)}" if out.id else "no id in settings.yaml"
@@ -2808,6 +2833,8 @@ def _forget_workspace(root: Path, yes: bool) -> None:
 
 
 def _forget_leftovers(folder: Path | None, yes: bool) -> None:
+    from .forget import left_behind, remove, there
+
     found = left_behind()
     if folder is not None:
         found = [out for out in found if out.folder == str(folder)]
@@ -2854,6 +2881,8 @@ def forget_command(folder: Path | None, root: Path | None, yes: bool) -> None:
     and its trust record. The folder stays. It lists each by name and asks first, and --yes removes without asking.
     With no workspace in the folder it runs in, or a FOLDER that is gone, it lists what deleted workspaces left
     behind, each with its folder and id, and removes each only on a yes typed at a terminal. Trust is not needed."""
+    from .forget import there
+
     if folder is not None and root is not None and folder.resolve() != root.resolve():
         raise _Whole(f"forget was given two folders, {folder} and --workspace {root}: give one")
     target = folder or root
@@ -3712,6 +3741,17 @@ class _ConnectUsage(click.UsageError):
 class _ConnectCommand(_Leaf):
     """`connect`, whose usage errors say what it takes and print back no word it was given."""
 
+    def get_params(self, ctx: click.Context) -> list[click.Parameter]:
+        """With the flags connectors whose login another program holds add, each for its own kind alone, read only
+        when connect runs or shows its help."""
+        from .connectors import CONNECTORS
+
+        params = super().get_params(ctx)
+        flags = [click.Option([f"--{view.flag}", f"{_FLAG}{kind}"], default=None, metavar="NAME", help=view.flag_help)
+                 for kind, built in sorted(CONNECTORS.items())
+                 if (view := getattr(built, "cli_login", None)) is not None and view.flag]
+        return [*params[:-1], *flags, params[-1]]  # before the help option, which is last
+
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         try:
             return super().parse_args(ctx, args)
@@ -3755,18 +3795,6 @@ def _known(root: Path | None, name: str) -> list[str] | None:
 _FLAG = "cli_flag_"  # the parameter name of a flag a connector adds to connect, before its kind
 
 
-def _cli_flags(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """The flags connectors whose login another program holds add to `connect`, each for its own kind alone."""
-    from .connectors import CONNECTORS
-
-    for kind, built in sorted(CONNECTORS.items(), reverse=True):
-        view = getattr(built, "cli_login", None)
-        if view is not None and view.flag:
-            fn = click.option(f"--{view.flag}", f"{_FLAG}{kind}", default=None, metavar="NAME",
-                              help=view.flag_help)(fn)
-    return fn
-
-
 def _connect_flags() -> list[str]:
     """Each flag a connector adds to `connect`, as `--name NAME`."""
     from .connectors import CONNECTORS
@@ -3783,7 +3811,6 @@ def _connect_flags() -> list[str]:
               help="Read the login from the environment variable NAME.")
 @click.option("--replace", "replace_kept", is_flag=True, help="Ask for a new login even when the kept one works.")
 @click.option("--plain", is_flag=True, help="Print plain lines: no lobby or list is drawn.")
-@_cli_flags
 @_refusing
 def connect_command(source: str | None, root: Path | None, from_stdin: bool, from_env: str | None,
                     replace_kept: bool, plain: bool, **flags: str | None) -> None:
@@ -4084,6 +4111,8 @@ def _pass_fails(result: PassResult, agents: Any = (), admitted: int = 0) -> bool
     be read fails it, whatever else landed; any other failure fails it only when nothing landed, which is no article
     written, no run of `agents` that ran, a curator's included, no fact stored or retracted, and none of `admitted`,
     the articles a first run's approval admitted."""
+    from .run import WROTE_NOTHING
+
     roles = {agent.id: agent.role for agent in agents}
     if any(key.startswith("sources/") and key.count("/") == 1 and key not in roles for key in result.failed):
         return True
@@ -4101,6 +4130,8 @@ def _print_first_run(out: Any, workspace: Cerebro | None = None, failures: dict[
     with the pass's own, and one that ran since without failing is a warning. It exits 1 as `_pass_fails` says, the
     articles its approval admitted counting as work that landed. On a terminal's `screen`, the run ends as
     `_print_end` ends it, with the pass that built."""
+    from .runner import failing
+
     root = workspace.root if workspace is not None else None
     if out.result is not None and workspace is not None:
         out.result.told.difference_update(failures or {})  # held back as it happened, so said here
@@ -4331,6 +4362,7 @@ def _stopped(screen: Any, workspace: Cerebro) -> None:
     leases this process holds are given back, so nothing of the run keeps it going; what is live is left whole, as
     it stood, and one line says it stopped and how to go on, then the command exits 130.
     Nothing else is said: no traceback."""
+    from .budget import stop as stop_calls
     from .runner import let_go
 
     stop_calls(workspace.store)
@@ -4508,8 +4540,11 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     request has `STOP_WAIT` seconds to answer, and past `JOIN` seconds from the signal the process ends whatever is
     left. A second signal ends the process by that signal, and the next start takes over the leases it held."""
     from . import latest
+    from .budget import stop as stop_calls
     from .mcp import STOP_WAIT, addresses, take_port
     from .mcp import serve as serve_mcp
+    from .records import told_landed
+    from .runner import let_go, run_forever
     from .tokens import LOOPBACK_NAMES, allowed_hosts, allowed_origins, is_loopback
 
     given, at = _where_served(workspace.settings, host, port)
@@ -4655,6 +4690,8 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
             ending(1 if failed else 130, why)  # the pass outlasted its grace: the process ends now
         if server and server[0].calls.running():
             ending(1 if failed else 0, why)  # a tool call the stop could not cancel, its caller cut off already
+        if not told_landed(workspace.store, left()):  # a tell's facts the stop could not cancel: the next pass's
+            ending(1 if failed else 0, why or ("" if cut() else CLOSED))
         for number, handler in previous.items():  # after a stop, a further signal ends the process by itself
             ending_by = not failed and handler in (signal.SIG_DFL, signal.default_int_handler)
             signal.signal(number, signal.SIG_DFL if ending_by else handler)
@@ -4664,7 +4701,7 @@ def _serving(workspace: Cerebro, holder: list[Any], host: str | None, port: int 
     elif lock is not None:
         lock.release()
     let_go(workspace)  # serve's own lease too, so a store another machine shares is free to upgrade at once
-    for line in cut() or ["stopped   no request is open and no pass is under way"]:
+    for line in cut() or [CLOSED]:
         say(line)
 
 
@@ -4884,6 +4921,7 @@ def mcp(root: Path | None) -> None:
 
             if not serve_refused((root or Path.cwd()).resolve(), refused.format_message(), reopen):
                 raise SystemExit(refused.exit_code) from None
+            signal.signal(signal.SIGTERM, _ended_quietly)
         return
     except BaseException:
         opening.close()
@@ -4891,6 +4929,13 @@ def mcp(root: Path | None) -> None:
     with opening:
         _echo(f"workspace {workspace.root}", err=True, cap=None)  # standard output carries the protocol
         serve_stdio(workspace)
+        signal.signal(signal.SIGTERM, _ended_quietly)
+
+
+def _ended_quietly(number: int, frame: Any) -> None:
+    """Once an MCP client ends its session, the SIGTERM it sends 2 s later, while closing waits for a tell's facts,
+    ends the process with status 0 and no line, as serve's stop does: closing stops the facts' model calls first."""
+    raise SystemExit(0)
 
 
 # -- version ----------------------------------------------------------------------------------------------------------
@@ -4904,13 +4949,16 @@ def version_command() -> None:
 
     build = _build()
     _echo(f"cerebro {__version__}" + (f" ({build})" if build else ""), cap=None)
-    if not latest.off() and (kept := latest.known()).get("checked") and kept.get("version"):
+    if not latest.off() and (kept := latest.known()).get("checked") and kept.get("version") and \
+            not latest.newer(latest.__version__, kept["version"]):  # one kept before this release was installed is not the latest
         _echo(f"latest  {kept['version']}, checked {datetime.fromtimestamp(kept['checked']):%Y-%m-%d %H:%M}", cap=None)
 
 
 def _build() -> str:
     """The commit this code runs from, as `git describe --tags --always --dirty` names it, when it runs in place
     from this project's own checkout; "" otherwise."""
+    import subprocess
+
     package = Path(__file__).resolve().parent
     if not _is_own_checkout(package):
         return ""
@@ -4925,6 +4973,8 @@ def _build() -> str:
 def _is_own_checkout(package: Path) -> bool:
     """Whether the package runs in place from src/ of this project's own checkout: an install inside another
     repository must not name that repository's commit."""
+    import tomllib
+
     root = package.parent.parent
     if package != root / "src" / "cerebro" or not (root / ".git").exists():
         return False

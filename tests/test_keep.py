@@ -13,7 +13,8 @@ import cerebro
 from cerebro.agent import Agent, AgentFileError, EvidenceLine, load_agent
 from cerebro.article import Compilation, Identity
 from cerebro.compile import birth, compile_article
-from cerebro.evidence import (
+from cerebro.fakes import FakeDecider, MemoryStore, ScriptedRun
+from cerebro.gather import (
     KEEP_BAR,
     KEEP_LINE,
     DecisionKeepJudge,
@@ -26,7 +27,6 @@ from cerebro.evidence import (
     gather,
     render,
 )
-from cerebro.fakes import FakeDecider, MemoryStore, ScriptedRun
 from cerebro.lookup import StoreLookup
 from cerebro.models import DEFAULTS, ModelSpec
 
@@ -292,7 +292,7 @@ def test_with_the_compilation_cap_spent_the_judge_asks_nothing_and_the_entry_loa
 
 
 def test_a_score_is_kept_per_decision_model_and_ages_from_when_it_was_scored_however_often_it_is_read() -> None:
-    from cerebro.evidence import keep_bar
+    from cerebro.gather import keep_bar
 
     store, clock, passages = MemoryStore(), Clock(), [Passage("a", "s", "Alder renewed for two years.")]
     rune = FakeDecider({"p1": 0.03})
@@ -322,7 +322,7 @@ def test_a_cached_score_makes_no_decider_call() -> None:
 def test_the_score_cache_keeps_at_most_its_bound_dropping_the_oldest_scored_first(monkeypatch: pytest.MonkeyPatch) -> None:
     import importlib
 
-    evidence = importlib.import_module("cerebro.evidence")
+    evidence = importlib.import_module("cerebro.gather")
     monkeypatch.setattr(evidence, "KEEP_CACHE_ENTRIES", 2)
     store, clock, decider = MemoryStore(), Clock(), FakeDecider()
     judge = DecisionKeepJudge(decider, store, clock)

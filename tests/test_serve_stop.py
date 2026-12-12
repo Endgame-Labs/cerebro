@@ -58,7 +58,7 @@ def test_sigterm_stops_serve_as_ctrl_c_does_and_exits_0_once_the_pass_loop_ends(
     def own(signum: int, frame: Any) -> None:
         """A handler of this test's own, so the check below cannot pass on one an earlier test left installed."""
 
-    monkeypatch.setattr(cli, "run_forever", passes)
+    monkeypatch.setattr(runner, "run_forever", passes)
     monkeypatch.setattr("cerebro.mcp.serve", server)
     taken_port(monkeypatch)
     previous = signal.signal(signal.SIGTERM, own)
@@ -91,7 +91,7 @@ def test_a_pass_still_under_way_when_serve_stops_is_cut_short(
         held.wait(5)
         kwargs["on_stop"](None)  # as the server hands itself over when a signal stops it
 
-    monkeypatch.setattr(cli, "run_forever", slow_pass)
+    monkeypatch.setattr(runner, "run_forever", slow_pass)
     monkeypatch.setattr(cli, "JOIN", 0.1)
     monkeypatch.setattr(cli, "_exit_now", lambda code, within=0: exits.append(code))
     monkeypatch.setattr(cli, "open_workspace", lambda folder: Cerebro(folder, store=store))  # no lock for the end to keep
@@ -133,7 +133,7 @@ def test_a_stop_signal_while_serve_prints_its_first_lines_still_gives_back_the_l
             os.kill(os.getpid(), signal.SIGTERM)  # serve's own handler takes it here
         real(message, *args, **kwargs)
 
-    monkeypatch.setattr(cli, "run_forever", slow_pass)
+    monkeypatch.setattr(runner, "run_forever", slow_pass)
     monkeypatch.setattr(cli, "_echo", echo)
     monkeypatch.setattr(cli, "JOIN", 0.1)
     monkeypatch.setattr(cli, "_exit_now", lambda code, within=0: exits.append(code))
@@ -158,7 +158,7 @@ def test_a_failed_pass_is_logged_on_standard_output_with_every_other_line(
         kwargs["on_error"](StoreLost("lost the connection to the database (gone)", "https://example.com/store"))
         kwargs["on_error"](StoreLost("lost the connection to the database (gone)", ""))
 
-    monkeypatch.setattr(cli, "run_forever", failing)
+    monkeypatch.setattr(runner, "run_forever", failing)
     monkeypatch.setattr("cerebro.mcp.serve", lambda *a, **k: None)
     taken_port(monkeypatch)
     result = CliRunner().invoke(main, ["serve", "--workspace", str(workspace_folder(tmp_path))])

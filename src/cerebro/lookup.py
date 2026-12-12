@@ -60,6 +60,7 @@ from .records import (
     TellResult,
     instructions_on,
     retracted_records,
+    told_waiting,
     was_retracted,
 )
 from .records import decide as decide_proposals
@@ -75,6 +76,7 @@ from .store import (
     Where,
     check_where,
     compares,
+    landed,
     order_key,
     scrubbed,
 )
@@ -400,6 +402,13 @@ def reads(store: Store, extraction: Extraction, ids: str | list[str], **filters:
     moved = redirects(store)
     articles = [found for id in sorted({follow(id, moved) for id in ([ids] if isinstance(ids, str) else ids)})
                 if (found := store.article(id)) is not None]
+    return articles_read(store, extraction, articles, moved, **filters)
+
+
+def articles_read(store: Store, extraction: Extraction, articles: list[Article], moved: dict[str, str],
+                  **filters: Any) -> list[Fact]:
+    """The facts these articles read, as `reads` gives them, for articles already read and the `redirects` read with
+    them."""
     wanted = {a.identity.id for a in articles}
     source, record, limit = filters.pop("source", None), filters.pop("record", None), filters.pop("limit", None)
     found = [f for a in articles if a.identity.keys for f in extraction.facts(keys=a.identity.keys, **filters)]
@@ -642,7 +651,8 @@ class StoreLookup(Lookup):
             result.warnings.append(f"offset {offset} is past the {result.count} matches: pass a smaller offset")
         result.items = result.items[offset:None if limit is None else offset + limit]
         shown = [f for item in result.items for f in _facts_in(item)]
-        result.stale, result.own_side = self.stale(shown), own_side(self.store, shown)
+        with self.store.ahead(lambda: self.stale(shown), lambda: own_side(self.store, shown)):
+            result.stale, result.own_side = self.stale(shown), own_side(self.store, shown)
         return result
 
     def _facts_only(self, caller: Caller, kind: str) -> bool:
@@ -827,7 +837,7 @@ class StoreLookup(Lookup):
         they would make, for a query that lists the collection with no filter and no matching: each marked `proposed`, with the
         proposal that would make it, who proposed it, and the keys it gives. None once the first run is
         decided, and none an article of the working set already is."""
-        from .held import stand_ins  # imported here: held reaches this module through evidence
+        from .held import stand_ins  # imported here: held reaches this module through gather
 
         if filters or where:
             return []
@@ -972,6 +982,7 @@ class StoreLookup(Lookup):
         literal = {k: v for k, v in filters.items() if k not in windows}
         zone = self.zone
         if source in LOGS:
+            landed(self.store)  # a caller's last call is logged after its answer: its row is read once it lands
             rows = self.store.latest(source) if source in BY_ID else self.store.rows(source)
             if source == "agent-runs":  # a run's later rows restate it whole with what it gained: its latest is the run
                 rows = sorted({row.data.get("run") or row.seq: row for row in rows}.values(),
@@ -1110,54 +1121,62 @@ class StoreLookup(Lookup):
         def ranked(facts: list[Fact]) -> list[Fact]:
             return facts if place is None else _found_first(facts, place, lambda f: f.id)
 
-        shown: set[str] = set()  # the ids of the facts the reply holds
-        moved, taken = redirects(self.store), retracted_records(self.store)
-        for id in ids:
-            article = self.store.article(_path(id))
-            gone = article.identity.id if article is not None and article.identity.status == "merged" else \
-                _path(id) if article is None else ""
-            if gone in moved:  # merged away, or a path the first run folded into another article
-                into = follow(gone, moved)
-                result.warnings.append(f"{gone} was merged into {into}: read {into} from now on")
-                article = self.store.article(into)
-            if article is not None and article.identity.id in {a.identity.id for a in result.articles}:
-                continue
-            if article is not None:
-                result.articles.append(article)
-                if not facts:  # nor with its compiled_at or facts_since_compiled
+        # the store reads an article's read makes, sent together
+        with self.store.ahead(lambda: redirects(self.store), lambda: self.store.records(TOLD),
+                              lambda: instructions_on(self.store, ""),
+                              *(lambda id=id: (self.store.article(_path(id)), self.pointing(_path(id), {})) for id in ids)):
+            shown: set[str] = set()  # the ids of the facts the reply holds
+            moved, taken = redirects(self.store), None
+            for id in ids:
+                article = self.store.article(_path(id))
+                gone = article.identity.id if article is not None and article.identity.status == "merged" else \
+                    _path(id) if article is None else ""
+                if gone in moved:  # merged away, or a path the first run folded into another article
+                    into = follow(gone, moved)
+                    result.warnings.append(f"{gone} was merged into {into}: read {into} from now on")
+                    article = self.store.article(into)
+                if article is not None and article.identity.id in {a.identity.id for a in result.articles}:
                     continue
-                mine = reads(self.store, self.extraction, article.identity.id) if self.extraction else []
-                if linked or place is not None:
-                    result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
-                if compiled := compiled_at(article):
-                    result.compiled_at[article.identity.id] = self._in_zone(compiled)
-                    after = _after_last_run(article)
-                    since = [f for f in mine if said_last(f) >= after]  # as `since` keeps them
-                    result.facts_since_compiled[article.identity.id] = len(since)
-                    if since:
-                        result.since_written[article.identity.id] = since
-                continue
-            record = self.store.record(id.strip())
-            found = self._facts_named(id.strip(), record)
-            if record is not None and self._facts_only(caller, record.source):
-                result.warnings.append(_facts_of(record, self.store.scrubbing()))
-            if retracted := record is not None and was_retracted(record, taken):
-                result.warnings.append(f"record {record.id} was retracted")
-            if found:
-                _show_once(result, ranked(found), shown)
-            elif not retracted:
-                result.missing.append(id)
-        every = result.facts + [f for fs in result.since_written.values() for f in fs]
-        result.stale = self.stale(every)
-        result.own_side = own_side(self.store, every)
-        self._what_stands_on(result)
-        for article in result.articles:
-            id, counts = article.identity.id, Counter(w.collection for w in self.pointing(article.identity.id, moved))
-            if counts:
-                result.linked_from[id] = [{"count": n, "query": agent_query(c, **{LINKED: id})
-                                           if caller.kind == "agent" else {"from": c, LINKED: id}}
-                                          for c, n in sorted(counts.items())]
-        return result
+                if article is not None:
+                    result.articles.append(article)
+                    if not facts:  # nor with its compiled_at or facts_since_compiled
+                        continue
+                    mine = articles_read(self.store, self.extraction, [article], moved) if self.extraction else []
+                    if linked or place is not None:
+                        result.linked[article.identity.id] = [f.id for f in _show_once(result, ranked(mine), shown)]
+                    if compiled := compiled_at(article):
+                        result.compiled_at[article.identity.id] = self._in_zone(compiled)
+                        after = _after_last_run(article)
+                        since = [f for f in mine if said_last(f) >= after]  # as `since` keeps them
+                        result.facts_since_compiled[article.identity.id] = len(since)
+                        if since:
+                            result.since_written[article.identity.id] = since
+                    continue
+                record = self.store.record(id.strip())
+                found = self._facts_named(id.strip(), record)
+                if record is not None and self._facts_only(caller, record.source):
+                    result.warnings.append(_facts_of(record, self.store.scrubbing()))
+                if record is not None and taken is None:  # read for a record alone: an article's read needs none
+                    taken = retracted_records(self.store)
+                if retracted := record is not None and was_retracted(record, taken):
+                    result.warnings.append(f"record {record.id} was retracted")
+                if found:
+                    _show_once(result, ranked(found), shown)
+                elif record is not None and record.id in told_waiting(self.store):
+                    result.warnings.append(f"record {record.id} is kept, and its facts have not come out yet")
+                elif not retracted:
+                    result.missing.append(id)
+            every = result.facts + [f for fs in result.since_written.values() for f in fs]
+            result.stale = self.stale(every)
+            result.own_side = own_side(self.store, every)
+            self._what_stands_on(result)
+            for article in result.articles:
+                id, counts = article.identity.id, Counter(w.collection for w in self.pointing(article.identity.id, moved))
+                if counts:
+                    result.linked_from[id] = [{"count": n, "query": agent_query(c, **{LINKED: id})
+                                               if caller.kind == "agent" else {"from": c, LINKED: id}}
+                                              for c, n in sorted(counts.items())]
+            return result
 
     def _wanted(self, field: str, value: Any) -> Where:
         """A collection's filter on `field`: a list keeps an article that meets any of its values, and none when it is

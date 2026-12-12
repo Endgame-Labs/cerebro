@@ -15,7 +15,6 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .errors import CerebroError
 
@@ -59,6 +58,8 @@ def pinned(moment: datetime) -> datetime:
 def is_zone(name: str) -> bool:
     """Whether the system's zone data, or the `tzdata` package where it is installed, knows `name`, older link names
     such as US/Pacific included."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
     if not name or name.startswith("/") or name != name.strip():
         return False
     try:

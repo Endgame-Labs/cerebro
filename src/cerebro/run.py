@@ -65,9 +65,9 @@ from .apps import ToolError
 from .budget import METER, SPENDING, BudgetSpent, MeterTurn, RoundCut, Spending, Stopped, cancelling
 from .clock import Clock, pinned, stamp, system_clock
 from .errors import ArgumentsRefused, CerebroError
-from .evidence import Evidence
 from .file import File
 from .gateway import STOP
+from .gather import Evidence
 from .models import (
     DEADLINE,
     PROVIDERS,
